@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sonar inspector</title>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --grid: #ececec;
+          --blue: #257de0; --orange: #f47230; --zone: #f3f3f3; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 10px; background: var(--bg); color: var(--text); font-size: 15px; }
+  h1 { font-size: 18px; margin: 4px 0 8px; }
+  h2 { font-size: 15px; margin: 18px 0 2px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; }
+  .box { background: var(--surface); border: 1px solid #ddd; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+  button { font-size: 15px; padding: 7px 14px; border: 1px solid #888; border-radius: 6px; background: #fff; }
+  button.go { background: #1a7f37; color: #fff; border-color: #1a7f37; }
+  select, input[type=number] { font-size: 15px; padding: 3px; } input[type=number] { width: 4.5em; }
+  .plot { position: relative; }
+  .plot canvas { width: 100%; display: block; background: var(--surface); border: 1px solid #ddd; border-radius: 4px; }
+  .plot canvas.ov { position: absolute; left: 0; top: 0; background: transparent; border-color: transparent; touch-action: none; }
+  .read { font-family: ui-monospace, monospace; font-size: 12px; color: var(--text2); min-height: 1.3em; }
+  .what { font-size: 13px; color: var(--text2); margin: 2px 0 4px; }
+  .what b { color: var(--text); font-weight: 600; }
+  .key { font-size: 12px; color: var(--text2); } .key i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin: 0 4px 0 8px; }
+  #status { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
+  .nums { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
+  input[type=range] { width: 100%; }
+</style>
+</head>
+<body>
+<h1>Sonar inspector – see what the sonar sees</h1>
+
+<div class="box">
+  <div class="row"><b>Open a recording:</b> <input type="file" id="file" accept=".wav,audio/wav"></div>
+  <div class="row"><b>or record one:</b>
+    <label>Band <select id="band">
+      <option value="17000,20000">17–20 kHz</option><option value="14000,20000">14–20 kHz</option><option value="3000,15000">3–15 kHz (audible)</option>
+    </select></label>
+    <label>Beep every <select id="every"><option value="a0.3" selected>≈0.3 s (aligned)</option><option value="a0.6">slower (≈0.6 s, aligned)</option><option value="0.3">0.3 s (old, not aligned)</option><option value="0.5">0.5 s (old, not aligned)</option></select></label>
+    <label>Length <select id="dur"><option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60" selected>60 s</option></select></label>
+    <label>Volume <input id="vol" type="range" min="0" max="100" value="100" style="width:90px;vertical-align:middle"></label>
+    <button id="recBtn" class="go">Record</button> <button id="saveBtn">Save WAV</button>
+  </div>
+  <div class="row">
+    <label>Max range <select id="maxRange"><option value="1">1 m</option><option value="2">2 m</option><option value="3" selected>3 m</option><option value="4">4 m</option></select></label>
+    <label>Speaker–mic gap <input id="gap" type="number" min="0" max="30" step="0.5" value="0"> cm</label>
+  </div>
+  <div id="status">Open a WAV saved by the sonar page (“Save WAV”), or press Record (phone media volume up, phone still).</div>
+</div>
+
+<h2>1. The beep we send</h2>
+<div class="what">A 10 ms “chirp”: its pitch sweeps up through the band. Top: the sound wave. Bottom: pitch over time (darker = louder).</div>
+<div class="plot"><canvas id="c1a" style="height:110px"></canvas></div>
+<div class="plot"><canvas id="c1b" style="height:120px"></canvas></div>
+<div class="read" id="r1"></div>
+
+<h2>2. The whole recording</h2>
+<div class="what">Everything the mic heard. Orange ticks = moments a beep was sent. Bottom: all pitches over time – beeps show as short dark streaks in the band; background noise is spread over all pitches. <b>Tap to pick a cycle.</b></div>
+<div class="plot"><canvas id="c2a" style="height:90px"></canvas><canvas class="ov" id="c2ao"></canvas></div>
+<div class="plot"><canvas id="c2b" style="height:150px"></canvas><canvas class="ov" id="c2bo"></canvas></div>
+<div class="read" id="r2"></div>
+
+<div class="box">
+  <div class="row"><button id="prev">◀</button><span id="cycTxt" style="flex:1;text-align:center">–</span><button id="next">▶</button></div>
+  <input type="range" id="cyc" min="0" max="0" value="0">
+</div>
+
+<h2>3. One cycle: the raw sound at the mic</h2>
+<div class="what">Time 0 = the moment the beep reached the mic directly from the speaker. <span class="key"><i style="background:var(--blue)"></i>what the mic recorded<i style="background:var(--orange)"></i>the beep we sent, lined up and scaled</span>. Echoes are fainter, delayed copies piled on top; 1 ms of delay = 17 cm of distance. Bottom: pitch over time – each echo is another slanted line, shifted right.</div>
+<div class="plot"><canvas id="c3a" style="height:170px"></canvas><canvas class="ov" id="c3ao"></canvas></div>
+<div class="plot"><canvas id="c3b" style="height:150px"></canvas><canvas class="ov" id="c3bo"></canvas></div>
+<div class="read" id="r3"></div>
+
+<h2>4. Sent vs received: what the phone does to the beep</h2>
+<div class="what"><span class="key"><i style="background:#999"></i>sent (shape)<i style="background:var(--blue)"></i>received (direct sound)<i style="background:#bbb;height:2px;border-top:2px dashed #bbb"></i>background noise</span>. The gap between blue and dashed is the signal-to-noise at each pitch. Where blue falls off inside the shaded band, the speaker or mic can’t produce/hear that pitch well.</div>
+<div class="plot"><canvas id="c4" style="height:190px"></canvas><canvas class="ov" id="c4o"></canvas></div>
+<div class="read" id="r4"></div>
+
+<h2>5. The echo profile (after the matched filter)</h2>
+<div class="what">The recording is compared with the sent beep at every possible delay. Each <b>peak</b> = something reflecting the beep at that straight-line distance. Grey zone = swamped by the direct sound. Dashed = noise level; peaks must stand well above it.</div>
+<div class="plot"><canvas id="c5" style="height:190px"></canvas><canvas class="ov" id="c5o"></canvas></div>
+<div class="read" id="r5"></div>
+
+<h2>6. Through the sonar’s eyes</h2>
+<div class="what">Phone in the middle, seen from above. The sonar only knows <b>how long</b> each echo took, so all it knows is the <b>distance</b>: each echo is a ring – the reflector is somewhere on it (really on a sphere: up, down, any side). Press play: the circle shows which distance the sound arriving <i>now</i> is coming from, in slow motion.</div>
+<div class="row"><button id="play">▶ Play the pulse (slow motion)</button><span id="r6" class="read"></span></div>
+<div class="plot"><canvas id="c6" style="height:360px"></canvas></div>
+
+<h2>7. Every echo across all cycles</h2>
+<div class="what">One row per cycle (top = first), distance across, darker = stronger echo. A still room gives straight vertical lines. <b>Tap a line</b> to see that echo’s raw data below.</div>
+<div class="plot"><canvas id="c7" style="height:230px"></canvas><canvas class="ov" id="c7o"></canvas></div>
+<div class="read" id="r7"></div>
+<div class="what" style="margin-top:8px"><b>Strength</b> of the selected echo, cycle by cycle:</div>
+<div class="plot"><canvas id="c7a" style="height:120px"></canvas><canvas class="ov" id="c7ao"></canvas></div>
+<div class="read" id="r7a"></div>
+<div class="what"><b>Fine distance</b> from the phase (mm, + = farther). This is the raw number all movement detection is built on. Breathing would look like a steady wave here.</div>
+<div class="plot"><canvas id="c7b" style="height:150px"></canvas><canvas class="ov" id="c7bo"></canvas></div>
+<div class="read" id="r7b"></div>
+<div class="what"><b>The echo as an arrow</b> (one dot per cycle, light → dark = early → late; centre cross = zero). Length = strength, angle = fine distance (one full turn = λ/2). A still echo is a tight dot cluster; movement makes an arc around a centre; if the arc’s centre isn’t at the cross, a still reflector is mixed in at the same distance.</div>
+<div class="plot"><canvas id="c7c" style="height:260px"></canvas></div>
+<div class="nums" id="n7"></div>
+
+<!-- ================= core (no DOM; also run by the Node test) ================= -->
+<script id="core">
+const Core = (() => {
+'use strict';
+const TAU = 2 * Math.PI;
+class FFT {
+  constructor(n) {
+    this.n = n; this.cos = new Float64Array(n / 2); this.sin = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) { this.cos[i] = Math.cos(-TAU * i / n); this.sin[i] = Math.sin(-TAU * i / n); }
+    this.rev = new Uint32Array(n);
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; this.rev[i] = j; }
+  }
+  fwd(re, im) {
+    const n = this.n, rev = this.rev;
+    for (let i = 1; i < n; i++) { const j = rev[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const half = len >> 1, step = n / len;
+      for (let i = 0; i < n; i += len) for (let k = 0; k < half; k++) {
+        const wr = this.cos[k * step], wi = this.sin[k * step], a = i + k, b = a + half;
+        const xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+      }
+    }
+  }
+}
+const ffts = {}; const getFFT = n => ffts[n] || (ffts[n] = new FFT(n));
+function median(a) { const b = Array.from(a).sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : 0.5 * (b[n / 2 - 1] + b[n / 2])) : 0; }
+
+
+// Beep interval in whole samples that is a multiple of every common audio block size (128…1024 and 10/20 ms bursts),
+// so every beep starts at the same position inside the phone's processing blocks and is treated identically.
+function gcdI(a, b) { while (b) [a, b] = [b, a % b]; return a; }
+function alignedInterval(fs, target) {
+  const burst = fs % 50 === 0 ? fs / 50 : 1, step0 = 1024 / gcdI(1024, burst) * burst;   // lcm(1024, 20 ms)
+  const step = step0 / fs <= 0.5 ? step0 : 1024;
+  return Math.max(step, Math.round(target * fs / step) * step);
+}
+// Beep-to-beep consistency: does any repeating difference between beeps (period 2–8) stand out from the noise?
+// For each period p, the spread of the per-class means (beep index mod p) of a complex echo series, divided by the spread expected from noise alone.
+function beepPattern(series) {   // series: array of [re, im] per beep
+  const n = series.length; if (n < 24) return null; let best = { p: 0, x: 0 };
+  let sc = 0; for (let i = 1; i < n; i++) sc += (series[i][0] - series[i - 1][0]) ** 2 + (series[i][1] - series[i - 1][1]) ** 2;
+  const sig = Math.sqrt(sc / (2 * (n - 1)));
+  for (let p = 2; p <= 8; p++) {
+    let mr = 0, mi = 0; for (const s of series) { mr += s[0]; mi += s[1]; } mr /= n; mi /= n;
+    const cr = new Float64Array(p), ci = new Float64Array(p), cc = new Float64Array(p);
+    series.forEach((s, i) => { cr[i % p] += s[0]; ci[i % p] += s[1]; cc[i % p]++; });
+    let sp = 0; for (let j = 0; j < p; j++) sp += (cr[j] / cc[j] - mr) ** 2 + (ci[j] / cc[j] - mi) ** 2; sp = Math.sqrt(sp / p);
+    const x = sp / (sig / Math.sqrt(n / p) + 1e-30); if (x > best.x) best = { p, x };
+  }
+  return best;   // x ≲ 2: nothing beyond noise; x ≥ 3: a real repeating difference
+}
+
+function parseWav(buf) {
+  const v = new DataView(buf), tag = o => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (v.byteLength < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a WAV file');
+  let o = 12, fmt = null, data = null, meta = null;
+  while (o + 8 <= v.byteLength) {
+    const id = tag(o), n = v.getUint32(o + 4, true), b = o + 8;
+    if (id === 'fmt ') fmt = { format: v.getUint16(b, true), ch: v.getUint16(b + 2, true), fs: v.getUint32(b + 4, true), bits: v.getUint16(b + 14, true) };
+    else if (id === 'data') data = { off: b, len: Math.min(n, v.byteLength - b) };
+    else if (id === 'LIST' && b + 4 <= v.byteLength && tag(b) === 'INFO') {
+      let p = b + 4;
+      while (p + 8 <= Math.min(b + n, v.byteLength)) {
+        const sid = tag(p), sn = v.getUint32(p + 4, true);
+        if (sid === 'ICMT') { try { meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, p + 8, Math.min(sn, v.byteLength - p - 8))).replace(/\0+$/, '').trim()); } catch (e) { } }
+        p += 8 + sn + (sn & 1);
+      }
+    }
+    o = b + n + (n & 1);
+  }
+  if (!fmt || !data) throw new Error('WAV has no audio data');
+  const bps = fmt.bits / 8, frames = Math.floor(data.len / (bps * fmt.ch)), x = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const p = data.off + i * bps * fmt.ch;
+    x[i] = fmt.format === 3 ? v.getFloat32(p, true) : fmt.bits === 16 ? v.getInt16(p, true) / 32768 : fmt.bits === 24 ? (v.getUint8(p) | v.getUint8(p + 1) << 8 | v.getInt8(p + 2) << 16) / 8388608 : fmt.bits === 32 ? v.getInt32(p, true) / 2147483648 : (v.getUint8(p) - 128) / 128;
+  }
+  return { fs: fmt.fs, x, meta };
+}
+
+function makeWav(x, fs, meta) {
+  const n = x.length, pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(x[i] * 32767)));
+  let mj = JSON.stringify(meta); if (mj.length % 2) mj += ' ';
+  const mb = new TextEncoder().encode(mj), listLen = 4 + 8 + mb.length, buf = new ArrayBuffer(44 + pcm.byteLength + 8 + listLen), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, buf.byteLength - 8, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, fs, true); v.setUint32(28, fs * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, pcm.byteLength, true); new Int16Array(buf, 44, n).set(pcm);
+  const o = 44 + pcm.byteLength; str(o, 'LIST'); v.setUint32(o + 4, listLen, true); str(o + 8, 'INFO'); str(o + 12, 'ICMT'); v.setUint32(o + 16, mb.length, true); new Uint8Array(buf, o + 20, mb.length).set(mb);
+  return buf;
+}
+
+// The beep: Hann-windowed linear chirp (identical to the sonar page). tr/ti = complex (analytic) version for the matched filter.
+function makeChirp(fs, f0, f1, ms) {
+  const M = Math.round(ms / 1000 * fs), play = new Float32Array(M), tr = new Float64Array(M), ti = new Float64Array(M), k2 = (f1 - f0) / (ms / 1000);
+  for (let k = 0; k < M; k++) { const t = k / fs, w = 0.5 - 0.5 * Math.cos(TAU * k / (M - 1)), ph = TAU * (f0 * t + 0.5 * k2 * t * t); play[k] = w * Math.cos(ph); tr[k] = play[k]; ti[k] = w * Math.sin(ph); }
+  return { M, play, tr, ti, f0, f1, ms };
+}
+
+// Matched filter: y[n] = Σ_k x[n+k]·conj(s[k]) via FFT overlap-save. Peak of |y| at n = an echo starting at sample n.
+function matchedFilter(x, ch) {
+  const M = ch.M; let N = 8192; while (N < 4 * M) N *= 2;
+  const F = getFFT(N), SR = new Float64Array(N), SI = new Float64Array(N); SR.set(ch.tr); SI.set(ch.ti); F.fwd(SR, SI);
+  const yr = new Float32Array(x.length), yi = new Float32Array(x.length), br = new Float64Array(N), bi = new Float64Array(N), V = N - M + 1;
+  for (let p = 0; p < x.length; p += V) {
+    for (let i = 0; i < N; i++) { br[i] = p + i < x.length ? x[p + i] : 0; bi[i] = 0; }
+    F.fwd(br, bi);
+    for (let i = 0; i < N; i++) { const a = br[i], b = bi[i], c = SR[i], d = SI[i]; br[i] = a * c + b * d; bi[i] = -(b * c - a * d); }
+    F.fwd(br, bi);
+    for (let n = 0; n < V && p + n < x.length; n++) { yr[p + n] = br[n] / N; yi[p + n] = -bi[n] / N; }
+  }
+  return { yr, yi };
+}
+
+function analyse(rec, opt) {
+  const fs = rec.fs, x = rec.x, c = 343, gap = opt.gapM || 0, maxRange = opt.maxRange || 3;
+  const ch = makeChirp(fs, opt.f0, opt.f1, opt.chirpMs || 10), M = ch.M;
+  const { yr, yi } = matchedFilter(x, ch), L = x.length;
+  const P2 = n => yr[n] * yr[n] + yi[n] * yi[n];
+  const smp = []; for (let n = 0; n < L - M; n += 7) smp.push(P2(n));
+  const floor = Math.max(median(smp), 1e-20);
+  const lagMax = Math.floor((2 * maxRange - gap) / c * fs), fc = (opt.f0 + opt.f1) / 2, wc = TAU * fc / fs, lambda = c / fc;
+  // beep marks: from the file's metadata, or found as strong matched-filter peaks
+  let marks = rec.meta && Array.isArray(rec.meta.beepsAtSample) ? rec.meta.beepsAtSample.filter(F => F >= 0 && F < L - M) : null, detected = false;
+  if (!marks || !marks.length) {
+    detected = true; marks = []; const thr = 1000 * floor, sep = Math.round(0.15 * fs);
+    for (let n = 0; n < L - M;) {
+      if (P2(n) > thr) { let b = n; for (let k = n; k < Math.min(L - M, n + Math.round(0.02 * fs)); k++) if (P2(k) > P2(b)) b = k; marks.push(b); n = b + sep; } else n++;
+    }
+  }
+  // playback→mic delay: median position of the strongest peak after each mark
+  const offs = [];
+  if (!detected) for (let i = 0; i < marks.length; i++) {
+    const a = marks[i], b = Math.min(L - M, i + 1 < marks.length ? marks[i + 1] : a + Math.round(0.6 * fs), a + Math.round(0.6 * fs));
+    let m = a; for (let n = a; n < b; n++) if (P2(n) > P2(m)) m = n;
+    if (P2(m) > 100 * floor) offs.push(m - a);
+  }
+  const latency = offs.length ? median(offs) : 0;
+  const zAt = (t, out) => { // demodulated, linearly interpolated matched-filter output
+    const n = Math.floor(t), f = t - n, a = -((wc * n) % TAU), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(a - wc), sb = Math.sin(a - wc);
+    const r0 = yr[n] * ca - yi[n] * sa, i0 = yr[n] * sa + yi[n] * ca, r1 = yr[n + 1] * cb - yi[n + 1] * sb, i1 = yr[n + 1] * sb + yi[n + 1] * cb;
+    out[0] = r0 + f * (r1 - r0); out[1] = i0 + f * (i1 - i0); return out;
+  };
+  const cycles = [], z = [0, 0], zd = [0, 0], w10 = Math.round(0.01 * fs);
+  for (let i = 0; i < marks.length; i++) {
+    const e = marks[i] + latency; let a = Math.max(1, e - w10), b = Math.min(L - 2, e + w10);
+    if (detected) { a = Math.max(1, marks[i] - 2); b = Math.min(L - 2, marks[i] + 2); }
+    if (b <= a) continue;
+    let idx = a; for (let n = a; n <= b; n++) if (P2(n) > P2(idx)) idx = n;
+    if (idx + lagMax + 2 >= L) continue;
+    const em = Math.sqrt(P2(idx - 1)), e0 = Math.sqrt(P2(idx)), ep = Math.sqrt(P2(idx + 1)), den = em - 2 * e0 + ep;
+    const t0 = idx + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (em - ep) / den)) : 0);
+    zAt(t0, zd); const A0 = Math.hypot(zd[0], zd[1]), inv = 1 / (A0 * A0);
+    const K = lagMax + 1, pr = new Float32Array(K), pi = new Float32Array(K), mag = new Float32Array(K);
+    for (let k = 0; k < K; k++) { zAt(t0 + k, z); pr[k] = (z[0] * zd[0] + z[1] * zd[1]) * inv; pi[k] = (z[1] * zd[0] - z[0] * zd[1]) * inv; mag[k] = Math.hypot(pr[k], pi[k]); }
+    cycles.push({ i, mark: marks[i], idx, t0, t: t0 / fs, A0, snr: 10 * Math.log10(A0 * A0 / floor), nRel: Math.sqrt(floor) / A0, pr, pi, mag });
+  }
+  const dist = k => (c * k / fs + gap) / 2, lagOf = d => (2 * d - gap) / c * fs;
+  return { fs, x, ch, yr, yi, floor, marks, detected, latency, cycles, lagMax, lambda, fc, c, gap, maxRange, dist, lagOf, minLag: Math.max(0, Math.ceil(lagOf(0.15))) };
+}
+
+function peaks(cyc, A, maxN) { // echo peaks beyond 15 cm, ≥ 12 dB above noise
+  const out = [], m = cyc.mag, thr = 4 * cyc.nRel;
+  for (let k = Math.max(1, A.minLag); k < m.length - 1; k++) if (m[k] > thr && m[k] > m[k - 1] && m[k] >= m[k + 1]) {
+    const a = m[k - 1], b = m[k], cc = m[k + 1], den = a - 2 * b + cc, d = den < 0 ? 0.5 * (a - cc) / den : 0;
+    out.push({ k, kf: k + d, distCm: A.dist(k + d) * 100, db: 20 * Math.log10(b) });
+  }
+  return out.sort((p, q) => q.db - p.db).slice(0, maxN || 12);
+}
+
+// short-time spectrum: columns of dB values (bins 0..win/2)
+function stft(x, start, end, win, hop) {
+  const F = getFFT(win), w = Float64Array.from({ length: win }, (_, i) => 0.5 - 0.5 * Math.cos(TAU * i / (win - 1)));
+  const re = new Float64Array(win), im = new Float64Array(win), cols = [];
+  for (let p = start; p + win <= end; p += hop) {
+    for (let i = 0; i < win; i++) { re[i] = (p + i >= 0 && p + i < x.length ? x[p + i] : 0) * w[i]; im[i] = 0; }
+    F.fwd(re, im); const col = new Float32Array(win / 2 + 1);
+    for (let k = 0; k <= win / 2; k++) col[k] = 10 * Math.log10(re[k] * re[k] + im[k] * im[k] + 1e-20);
+    cols.push({ t: p + win / 2, col });
+  }
+  return cols;
+}
+
+function spectrum(seg, nfft) { // power spectrum in dB of a Hann-windowed segment
+  const F = getFFT(nfft), re = new Float64Array(nfft), im = new Float64Array(nfft), n = Math.min(seg.length, nfft);
+  for (let i = 0; i < n; i++) re[i] = seg[i] * (0.5 - 0.5 * Math.cos(TAU * i / (n - 1)));
+  F.fwd(re, im); const out = new Float64Array(nfft / 2 + 1);
+  for (let k = 0; k <= nfft / 2; k++) out[k] = re[k] * re[k] + im[k] * im[k];
+  return out;
+}
+
+// fine distance (mm) of one echo slot across cycles, from the phase; unwrapped (assumes < λ/4 change per cycle)
+function fineSeries(A, k) {
+  const t = [], d = [], db = [], re = [], im = []; let prev = null, off = 0;
+  for (const cy of A.cycles) {
+    const a = Math.atan2(cy.pi[k], cy.pr[k]);
+    if (prev !== null) { const dd = a - prev; if (dd > Math.PI) off -= TAU; else if (dd < -Math.PI) off += TAU; }
+    prev = a; t.push(cy.t); d.push(-(a + off) * A.lambda / (4 * Math.PI) * 1000); db.push(20 * Math.log10(cy.mag[k] + 1e-12)); re.push(cy.pr[k]); im.push(cy.pi[k]);
+  }
+  return { t, d, db, re, im };
+}
+
+// strongest repeat in a series (resampled to a uniform grid, quadratic trend removed, at least 3 repeats in the span)
+function strongestRepeat(t, d) {
+  const n = t.length; if (n < 12) return null;
+  const diffs = []; for (let i = 1; i < n; i++) diffs.push(t[i] - t[i - 1]);
+  const dt = median(diffs), T = t[n - 1] - t[0], Ng = Math.floor(T / dt) + 1; if (Ng < 12) return null;
+  const g = new Float64Array(Ng);
+  for (let j = 0, i = 0; j < Ng; j++) { const tt = t[0] + j * dt; while (i < n - 2 && t[i + 1] < tt) i++; const f = Math.max(0, Math.min(1, (tt - t[i]) / (t[i + 1] - t[i] || 1))); g[j] = d[i] + f * (d[i + 1] - d[i]); }
+  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+  for (let j = 0; j < Ng; j++) { const u = j / Ng, u2 = u * u; s0++; s1 += u; s2 += u2; s3 += u2 * u; s4 += u2 * u2; y0 += g[j]; y1 += u * g[j]; y2 += u2 * g[j]; }
+  const A = [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]], B = [y0, y1, y2];
+  for (let i = 0; i < 3; i++) for (let r = i + 1; r < 3; r++) { const f = A[r][i] / A[i][i]; for (let cc = i; cc < 3; cc++) A[r][cc] -= f * A[i][cc]; B[r] -= f * B[i]; }
+  const q2 = B[2] / A[2][2], q1 = (B[1] - A[1][2] * q2) / A[1][1], q0 = (B[0] - A[0][1] * q1 - A[0][2] * q2) / A[0][0];
+  for (let j = 0; j < Ng; j++) { const u = j / Ng; g[j] -= q0 + q1 * u + q2 * u * u; }
+  const fmin = 3 / T, fmax = 0.5 / dt; if (!(fmax > fmin)) return null;
+  let best = 0, bf = 0; const P = [];
+  for (let m = 0; m < 300; m++) { const f = fmin + (fmax - fmin) * m / 299; let sr = 0, si = 0; for (let j = 0; j < Ng; j++) { const a = TAU * f * j * dt; sr += g[j] * Math.cos(a); si -= g[j] * Math.sin(a); } const p = sr * sr + si * si; P.push(p); if (p > best) { best = p; bf = f; } }
+  return { rate: 60 * bf, period: 1 / bf, ratio: best / Math.max(1e-30, median(P)), ppMm: 4 * Math.sqrt(best) / Ng, edge: bf <= fmin + 2 * (fmax - fmin) / 299 };
+}
+
+return { parseWav, makeWav, makeChirp, matchedFilter, analyse, peaks, stft, spectrum, fineSeries, strongestRepeat, median, alignedInterval, beepPattern };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+</script>
+
+<!-- ================= UI ================= -->
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let REC = null, A = null, cur = 0, selK = null, anim = null, cursorMs = null;
+const RAMP = ['#ffffff', '#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'].map(h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)));
+function ramp(u) { u = Math.max(0, Math.min(1, u)) * (RAMP.length - 1); const i = Math.min(RAMP.length - 2, Math.floor(u)), f = u - i; return RAMP[i].map((v, j) => Math.round(v + f * (RAMP[i + 1][j] - v))); }
+const CSS = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const status = t => { $('status').textContent = t; };
+
+// ---------- drawing helpers ----------
+function prep(id) {
+  const cv = $(id), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); return { g, w, h };
+}
+function nice(span, n) { const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; }
+function axes(g, w, h, xr, yr, opt = {}) {
+  const box = { l: opt.l ?? 42, r: w - 6, t: 6, b: h - 18 }, X = v => box.l + (v - xr[0]) / (xr[1] - xr[0]) * (box.r - box.l), Y = v => box.b - (v - yr[0]) / (yr[1] - yr[0]) * (box.b - box.t);
+  if (opt.zone) { g.fillStyle = CSS('--zone'); g.fillRect(X(opt.zone[0]), box.t, X(opt.zone[1]) - X(opt.zone[0]), box.b - box.t); }
+  g.font = '11px system-ui, sans-serif'; g.fillStyle = CSS('--text2'); g.strokeStyle = CSS('--grid'); g.lineWidth = 1;
+  // unit labels get their own space: tick labels that would collide with them are skipped
+  if (!opt.noY) { const sy = nice(yr[1] - yr[0], 4); g.textAlign = 'right'; for (let v = Math.ceil(yr[0] / sy) * sy; v <= yr[1] + 1e-9; v += sy) { const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(box.l, y); g.lineTo(box.r, y); g.stroke(); if (!(opt.yl && y < box.t + 16)) g.fillText(+v.toFixed(6) + '', box.l - 4, y + 4); } }
+  const sx = nice(xr[1] - xr[0], opt.nx || 6), xlW = opt.xl ? g.measureText(opt.xl).width + 10 : 0; g.textAlign = 'center';
+  for (let v = Math.ceil(xr[0] / sx) * sx; v <= xr[1] + 1e-9; v += sx) { const x = Math.round(X(v)) + 0.5; if (!opt.noXGrid) { g.beginPath(); g.moveTo(x, box.t); g.lineTo(x, box.b); g.stroke(); } const lbl = +v.toFixed(6) + '', lw = g.measureText(lbl).width / 2; if (x + lw < box.r - xlW + 4) g.fillText(lbl, x, h - 4); }
+  if (opt.xl) { g.textAlign = 'right'; g.fillText(opt.xl, w - 4, h - 4); }
+  if (opt.yl) { g.textAlign = 'left'; g.fillText(opt.yl, 3, box.t + 9); }
+  return { box, X, Y };
+}
+function line(g, xs, ys, X, Y, color, width = 1.5, dash) {
+  g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath();
+  let pen = false; for (let i = 0; i < xs.length; i++) { const y = ys[i]; if (!Number.isFinite(y)) { pen = false; continue; } pen ? g.lineTo(X(xs[i]), Y(y)) : g.moveTo(X(xs[i]), Y(y)); pen = true; }
+  g.stroke(); g.setLineDash([]);
+}
+function heat(g, cols, box, binLo, binHi, dbTop, range) { // cols: [{col}], draws time→x, freq→y
+  const W = cols.length, H = binHi - binLo + 1; if (!W || H < 1) return;
+  const img = new ImageData(W, H);
+  for (let x = 0; x < W; x++) for (let b = binLo; b <= binHi; b++) {
+    const c = ramp((cols[x].col[b] - (dbTop - range)) / range), o = 4 * ((binHi - b) * W + x);
+    img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+  }
+  const oc = document.createElement('canvas'); oc.width = W; oc.height = H; oc.getContext('2d').putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = W < (box.r - box.l); g.drawImage(oc, box.l, box.t, box.r - box.l, box.b - box.t);
+}
+function pct(arr, p) { const a = Float32Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.floor(p * a.length))]; }
+
+// overlay cursors + readouts
+const RO = {};
+function overlay(id, onPick) {
+  const ov = $(id + 'o'); if (!ov) return;
+  const handler = ev => {
+    const r = ov.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, info = RO[id]; if (!info) return;
+    drawCursor(id, x); if (info.read) $(info.readId).textContent = info.read(x, y);
+    if (ev.type === 'pointerdown' && onPick) onPick(x, y);
+  };
+  ov.addEventListener('pointermove', handler); ov.addEventListener('pointerdown', handler);
+}
+function drawCursor(id, x) {
+  const ov = $(id + 'o'), base = $(id); if (!ov) return;
+  ov.style.width = base.clientWidth + 'px'; ov.style.height = base.clientHeight + 'px';
+  const dpr = window.devicePixelRatio || 1; ov.width = base.width; ov.height = base.height;
+  const g = ov.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, ov.width, ov.height);
+  const info = RO[id]; if (x === null || !info) return;
+  const bx = info.box; if (x < bx.l || x > bx.r) return;
+  g.strokeStyle = '#191919'; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(x) + 0.5, bx.t); g.lineTo(Math.round(x) + 0.5, bx.b); g.stroke();
+}
+
+// ---------- loading ----------
+function bandOf() { const [f0, f1] = $('band').value.split(',').map(Number); return { f0, f1 }; }
+function load(rec, label) {
+  const keepCm = rec === REC && A && selK !== null ? A.dist(selK) * 100 : null;
+  REC = rec; let f0, f1;
+  if (rec.meta && rec.meta.band) { [f0, f1] = rec.meta.band; const opt = [...$('band').options].find(o => o.value === `${f0},${f1}`); if (opt) $('band').value = opt.value; }
+  else ({ f0, f1 } = bandOf());
+  status('Analysing…');
+  setTimeout(() => {
+    A = Core.analyse(rec, { f0, f1, chirpMs: (rec.meta && rec.meta.chirpMs) || 10, gapM: +$('gap').value / 100, maxRange: +$('maxRange').value });
+    if (!A.cycles.length) { status(`${label}: no beeps found. Wrong band? (tried ${f0 / 1000}–${f1 / 1000} kHz)`); return; }
+    const snr = Core.median(A.cycles.map(c => c.snr));
+    const gaps = A.marks.slice(1).map((v, i) => v - A.marks[i]), gi = gaps.length && gaps.every(g => g === gaps[0]) ? gaps[0] : null;
+    const kNear = (() => { let b = null; for (let k = A.minLag + 1; k < A.lagMax; k++) { const m = Core.median(A.cycles.map(c => c.mag[k])); if (b === null || m > b.m) b = { k, m }; } return b.k; })();
+    const pat = Core.beepPattern(A.cycles.map(c => [c.pr[kNear], c.pi[kNear]]));
+    const al = gi ? [128, 192, 240, 256, 480, 512, 768, 960, 1024].filter(B => gi % B === 0) : [];
+    const consist = !pat ? 'beep-to-beep consistency: recording too short to check' : pat.x >= 3 ? `beep-to-beep consistency: REPEATING DIFFERENCE every ${pat.p} beeps (${pat.x.toFixed(1)}× noise, strongest echo ${(A.dist(kNear) * 100).toFixed(0)} cm)` : `beep-to-beep consistency: OK – no repeating difference (largest ${pat.x.toFixed(1)}× noise)`;
+    status(`${label}\n${(rec.x.length / rec.fs).toFixed(1)} s at ${rec.fs} Hz · band ${f0 / 1000}–${f1 / 1000} kHz · ${A.cycles.length} beeps ${A.detected ? '(found by searching – no beep times in file)' : '(times from file)'}\n` +
+      `playback→mic delay ${(1000 * A.latency / rec.fs).toFixed(2)} ms · direct sound ${snr.toFixed(1)} dB above noise (median) · range resolution ${(343 / (2 * (f1 - f0)) * 100).toFixed(1)} cm · wavelength ${(A.lambda * 1000).toFixed(1)} mm\n` +
+      `beep interval: ${gi ? gi + ' samples (' + (gi / rec.fs).toFixed(3) + ' s), ' + (gi === Core.alignedInterval(rec.fs, gi / rec.fs) ? 'aligned (multiple of ' + al.join(', ') + ')' : 'NOT aligned (multiple of ' + (al.join(', ') || 'none') + ')') : 'irregular'}\n${consist}`);
+    $('cyc').max = A.cycles.length - 1; cur = Math.min(cur, A.cycles.length - 1); $('cyc').value = cur;
+    // default echo to inspect: strongest steady echo beyond 15 cm in the median profile
+    const K = A.lagMax + 1, med = new Float32Array(K);
+    for (let k = 0; k < K; k++) med[k] = Core.median(A.cycles.map(c => c.mag[k]));
+    let best = null; for (let k = Math.max(1, A.minLag); k < K - 1; k++) if (med[k] > med[k - 1] && med[k] >= med[k + 1] && (best === null || med[k] > med[best])) best = k;
+    A.med = med; selK = best ?? A.minLag;
+    if (keepCm !== null) { let k = Math.round(A.lagOf(keepCm / 100)), hw = Math.round(A.fs / (A.ch.f1 - A.ch.f0) / 2), kb = Math.max(A.minLag, Math.min(A.lagMax, k)); for (let j = Math.max(A.minLag, k - hw); j <= Math.min(A.lagMax, k + hw); j++) if (med[j] > med[kb]) kb = j; selK = kb; }
+    drawAll();
+  }, 20);
+}
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  try { load(Core.parseWav(await f.arrayBuffer()), f.name); } catch (e) { status('Could not read file: ' + e.message); }
+};
+for (const id of ['maxRange', 'gap']) $(id).onchange = () => REC && load(REC, 'Re-analysed');
+$('band').onchange = () => REC && !(REC.meta && REC.meta.band) && load(REC, 'Re-analysed');
+
+// ---------- recording ----------
+const WORKLET = `class R extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage({f:currentFrame,d:c.slice(0)});return true}}registerProcessor('insp-rec',R);`;
+$('recBtn').onclick = async () => {
+  const { f0, f1 } = bandOf(), ev = $('every').value, dur = +$('dur').value;
+  let ctx, stream;
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    await ctx.resume();
+    const fs = ctx.sampleRate; if (f1 > 0.47 * fs) throw new Error('sample rate too low for this band');
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
+    const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'insp-rec'), mute = ctx.createGain(); mute.gain.value = 0;
+    src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    const chunks = []; node.port.onmessage = e => chunks.push(e.data);
+    const out = ctx.createGain(); out.gain.value = Math.pow($('vol').value / 100, 2); out.connect(ctx.destination);
+    const ch = Core.makeChirp(fs, f0, f1, 10), buf = ctx.createBuffer(1, ch.M, fs); buf.copyToChannel(ch.play, 0);
+    // beep times in whole samples; 'aligned' = an interval that is a multiple of all common audio block sizes
+    const E = ev[0] === 'a' ? Core.alignedInterval(fs, +ev.slice(1)) : Math.round(+ev * fs), beeps = [];
+    for (let F = Math.round((ctx.currentTime + 0.6) * fs); F < (ctx.currentTime + 0.6 + dur) * fs; F += E) { const s = ctx.createBufferSource(); s.buffer = buf; s.connect(out); s.start(F / fs); beeps.push(F); }
+    $('recBtn').disabled = true;
+    for (let s = 0; s < dur + 1.2; s += 0.5) { status(`Recording… ${Math.min(dur, s).toFixed(1)} / ${dur} s – keep still and quiet`); await new Promise(r => setTimeout(r, 500)); }
+    stream.getTracks().forEach(t => t.stop()); await ctx.close();
+    const first = chunks[0].f, last = chunks[chunks.length - 1].f + chunks[chunks.length - 1].d.length, x = new Float32Array(last - first);
+    for (const c of chunks) x.set(c.d, c.f - first);
+    const ts = stream.getAudioTracks()[0].getSettings ? stream.getAudioTracks()[0].getSettings() : {};
+    load({ fs, x, meta: { fs, wavStartFrame: first, beepsAtSample: beeps.map(F => F - first).filter(v => v >= 0), band: [f0, f1], chirpMs: 10, window: 'hann', volume: $('vol').value + '%', source: 'inspector', intervalSamples: E, aligned: ev[0] === 'a', trackSettings: ts } }, `Recorded ${new Date().toLocaleTimeString()}`);
+  } catch (e) { status('Recording failed: ' + e.message); if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close(); }
+  $('recBtn').disabled = false;
+};
+$('saveBtn').onclick = () => {
+  if (!REC) return status('Nothing to save yet.');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Core.makeWav(REC.x, REC.fs, REC.meta || { fs: REC.fs })], { type: 'audio/wav' }));
+  a.download = 'sonar_inspect_' + new Date().toISOString().replace(/[:.]/g, '-') + '.wav'; a.click();
+};
+
+// ---------- cycle picking ----------
+function setCycle(i) { if (!A) return; cur = Math.max(0, Math.min(A.cycles.length - 1, i)); $('cyc').value = cur; drawCycle(); }
+$('cyc').oninput = () => setCycle(+$('cyc').value);
+$('prev').onclick = () => setCycle(cur - 1); $('next').onclick = () => setCycle(cur + 1);
+
+// ---------- 1. sent beep ----------
+function draw1() {
+  const ch = A.ch, fs = A.fs, ms = Array.from(ch.play, (_, i) => 1000 * i / fs);
+  let { g, w, h } = prep('c1a'); let ax = axes(g, w, h, [0, ch.ms], [-1.1, 1.1], { xl: 'ms', noXGrid: true });
+  line(g, ms, ch.play, ax.X, ax.Y, CSS('--blue'), 1);
+  ({ g, w, h } = prep('c1b'));
+  const pad = new Float32Array(ch.M + 256); pad.set(ch.play, 128);
+  const cols = Core.stft(pad, 0, pad.length, 128, 2);
+  const fhi = Math.min(fs / 2, ch.f1 + 3000), flo = Math.max(0, ch.f0 - 3000), binHz = fs / 128;
+  ax = axes(g, w, h, [-128 / fs * 1000 / 2 + 0, ch.ms + 128 / fs * 1000 / 2], [flo / 1000, fhi / 1000], { xl: 'ms', yl: 'kHz', noXGrid: true });
+  const top = Math.max(...cols.map(c => Math.max(...c.col)));
+  heat(g, cols, ax.box, Math.floor(flo / binHz), Math.ceil(fhi / binHz), top, 40);
+  $('r1').textContent = `${ch.ms} ms · ${ch.M} samples · sweeps ${ch.f0 / 1000} → ${ch.f1 / 1000} kHz · soft start/end (Hann window) so it doesn’t click`;
+}
+
+// ---------- 2. whole recording ----------
+function draw2() {
+  const x = A.x, fs = A.fs, T = x.length / fs;
+  let { g, w, h } = prep('c2a'); const ax = axes(g, w, h, [0, T], [-1, 1], { xl: 's', l: 30, noXGrid: true, nx: 5 });
+  const W = Math.round(ax.box.r - ax.box.l), per = x.length / W; let pk = 1e-6;
+  for (let i = 0; i < x.length; i += 3) pk = Math.max(pk, Math.abs(x[i]));
+  const sc = 1 / pk; g.strokeStyle = CSS('--blue'); g.lineWidth = 1; g.beginPath();
+  for (let c = 0; c < W; c++) { let lo = 1, hi = -1; for (let i = Math.floor(c * per); i < Math.floor((c + 1) * per); i++) { const v = x[i] * sc; if (v < lo) lo = v; if (v > hi) hi = v; } const px = ax.box.l + c + 0.5; g.moveTo(px, ax.Y(Math.min(1, hi))); g.lineTo(px, ax.Y(Math.max(-1, lo))); }
+  g.stroke(); g.fillStyle = CSS('--orange');
+  for (const m of A.marks) { const px = ax.X(m / fs); g.fillRect(px - 0.5, ax.box.t, 1, 5); }
+  g.fillStyle = CSS('--text2'); g.textAlign = 'left'; g.fillText(`peak ${(20 * Math.log10(pk)).toFixed(1)} dBFS (scaled to fit)`, ax.box.l + 4, ax.box.b - 3);
+  RO.c2a = { box: ax.box, readId: 'r2', read: px => `t = ${((px - ax.box.l) / (ax.box.r - ax.box.l) * T).toFixed(2)} s` };
+  ({ g, w, h } = prep('c2b'));
+  const ax2 = axes(g, w, h, [0, T], [0, fs / 2000], { xl: 's', yl: 'kHz', l: 30, noXGrid: true, nx: 5 });
+  const win = 1024, hop = Math.max(64, Math.ceil(x.length / ((ax2.box.r - ax2.box.l) * 1.5)));
+  const cols = Core.stft(x, 0, x.length, win, hop), all = []; for (const c of cols) for (let k = 0; k < c.col.length; k += 4) all.push(c.col[k]);
+  heat(g, cols, ax2.box, 0, win / 2, pct(all, 0.99995), 45);
+  g.strokeStyle = CSS('--orange'); g.lineWidth = 2; for (const f of [A.ch.f0, A.ch.f1]) { g.beginPath(); g.moveTo(ax2.box.r - 6, ax2.Y(f / 1000)); g.lineTo(ax2.box.r, ax2.Y(f / 1000)); g.stroke(); }
+  RO.c2b = { box: ax2.box, readId: 'r2', read: (px, py) => `t = ${((px - ax2.box.l) / (ax2.box.r - ax2.box.l) * T).toFixed(2)} s · ${((ax2.box.b - py) / (ax2.box.b - ax2.box.t) * fs / 2000).toFixed(1)} kHz` };
+}
+const pick2 = id => px => { const b = RO[id].box, t = (px - b.l) / (b.r - b.l) * A.x.length / A.fs; let bi = 0; A.cycles.forEach((c, i) => { if (Math.abs(c.t - t) < Math.abs(A.cycles[bi].t - t)) bi = i; }); setCycle(bi); };
+overlay('c2a', pick2('c2a')); overlay('c2b', pick2('c2b'));
+
+// ---------- 3. one cycle raw ----------
+function cycleSpanMs() { return 2 * A.maxRange / 343 * 1000 + A.ch.ms + 2; }
+function draw3() {
+  const cy = A.cycles[cur], fs = A.fs, x = A.x, ch = A.ch, t1 = cycleSpanMs(), a = Math.round(cy.t0 - 0.002 * fs), b = Math.min(x.length, Math.round(cy.t0 + t1 / 1000 * fs));
+  const ms = [], v = []; for (let n = a; n < b; n++) { ms.push((n - cy.t0) / fs * 1000); v.push(x[n]); }
+  // original beep scaled & aligned at the direct arrival (least-squares amplitude over the beep’s length)
+  const i0 = Math.round(cy.t0); let num = 0, den = 0; for (let k = 0; k < ch.M; k++) { num += x[i0 + k] * ch.play[k]; den += ch.play[k] * ch.play[k]; }
+  let sgn = num / den; const ov = Array.from(ch.play, s => s * sgn), ovt = Array.from(ch.play, (_, k) => (i0 + k - cy.t0) / fs * 1000);
+  let pk = 1e-9; for (const s of v) pk = Math.max(pk, Math.abs(s));
+  let { g, w, h } = prep('c3a'); const ax = axes(g, w, h, [-2, t1], [-pk * 1.05, pk * 1.05], { xl: 'ms' });
+  line(g, ms, v, ax.X, ax.Y, CSS('--blue'), 1); line(g, ovt, ov, ax.X, ax.Y, CSS('--orange'), 1.2);
+  RO.c3a = { box: ax.box, readId: 'r3', read: px => { const t = -2 + (px - ax.box.l) / (ax.box.r - ax.box.l) * (t1 + 2); return `t = ${t.toFixed(2)} ms → sound arriving now travelled ≈ ${(343 * t / 2 / 10).toFixed(1)} cm farther (echo distance)`; } };
+  ({ g, w, h } = prep('c3b'));
+  const win = 256, hop = 4, flo = Math.max(0, ch.f0 - 2500), fhi = Math.min(fs / 2, ch.f1 + 2500), binHz = fs / win;
+  const ax2 = axes(g, w, h, [-2, t1], [flo / 1000, fhi / 1000], { xl: 'ms', yl: 'kHz', noXGrid: true });
+  const cols = Core.stft(x, a - win / 2, b - win / 2 + win, win, hop), all = []; for (const c of cols) for (let k = Math.floor(flo / binHz); k <= fhi / binHz; k++) all.push(c.col[k]);
+  heat(g, cols, ax2.box, Math.floor(flo / binHz), Math.ceil(fhi / binHz), pct(all, 0.999), 55);
+  RO.c3b = { box: ax2.box, readId: 'r3', read: (px, py) => `t = ${(-2 + (px - ax2.box.l) / (ax2.box.r - ax2.box.l) * (t1 + 2)).toFixed(2)} ms · ${((flo + (ax2.box.b - py) / (ax2.box.b - ax2.box.t) * (fhi - flo)) / 1000).toFixed(2)} kHz` };
+  $('r3').textContent = `cycle ${cur + 1}: beep sent at ${(cy.mark / fs).toFixed(3)} s, heard ${((cy.t0 - cy.mark) / fs * 1000).toFixed(2)} ms later · direct sound peak ${(20 * Math.log10(pk)).toFixed(1)} dBFS · ${cy.snr.toFixed(1)} dB above noise`;
+}
+overlay('c3a'); overlay('c3b');
+
+// ---------- 4. sent vs received spectrum ----------
+function draw4() {
+  const cy = A.cycles[cur], fs = A.fs, x = A.x, ch = A.ch, nfft = 4096, i0 = Math.round(cy.t0);
+  const sent = Core.spectrum(ch.play, nfft), rec = Core.spectrum(x.subarray(i0, i0 + ch.M), nfft);
+  // background noise: same-length pieces from the quiet end of cycles (after echoes from max range have passed)
+  const noise = new Float64Array(nfft / 2 + 1); let nn = 0;
+  for (let j = 0; j < A.cycles.length && nn < 24; j++) {
+    const c = A.cycles[j], s = Math.round(c.t0) + A.lagMax + ch.M + Math.round(0.01 * fs), e = j + 1 < A.cycles.length ? Math.round(A.cycles[j + 1].t0) - Math.round(0.003 * fs) : x.length;
+    for (let p = s; p + ch.M <= e && nn < 24; p += ch.M * 2) { const sp = Core.spectrum(x.subarray(p, p + ch.M), nfft); for (let k = 0; k < sp.length; k++) noise[k] += sp[k]; nn++; }
+  }
+  const dbs = a => Array.from(a, v => 10 * Math.log10(v + 1e-30)), S = dbs(sent), R = dbs(rec), N = nn ? dbs(noise.map(v => v / nn)) : null;
+  const kHz = Array.from(S, (_, k) => k * fs / nfft / 1000), b0 = Math.floor(ch.f0 / (fs / nfft)), b1 = Math.ceil(ch.f1 / (fs / nfft));
+  const sMax = Math.max(...S.slice(b0, b1)), rMax = Math.max(...R.slice(b0, b1));
+  const Sn = S.map(v => v - sMax), Rn = R.map(v => v - rMax), Nn = N ? N.map(v => v - rMax) : null;
+  let { g, w, h } = prep('c4'); const ax = axes(g, w, h, [0, fs / 2000], [-80, 5], { xl: 'kHz', yl: 'dB', zone: [ch.f0 / 1000, ch.f1 / 1000] });
+  const clip = arr => arr.map(v => Math.max(-80, v));
+  if (Nn) line(g, kHz, clip(Nn), ax.X, ax.Y, '#bbbbbb', 1.5, [4, 3]);
+  line(g, kHz, clip(Sn), ax.X, ax.Y, '#999999', 1.5); line(g, kHz, clip(Rn), ax.X, ax.Y, CSS('--blue'), 1.5);
+  const third = (b1 - b0) / 3, avg = (arr, a, b) => { let s = 0, n = 0; for (let k = Math.round(a); k < Math.round(b); k++) { s += arr[k]; n++; } return s / n; };
+  const tilt = (avg(R, b1 - third, b1) - avg(S, b1 - third, b1)) - (avg(R, b0, b0 + third) - avg(S, b0, b0 + third));
+  const snrBand = Nn ? avg(Rn, b0, b1) - avg(Nn, b0, b1) : NaN;
+  RO.c4 = { box: ax.box, readId: 'r4', read: px => { const f = (px - ax.box.l) / (ax.box.r - ax.box.l) * fs / 2, k = Math.round(f / (fs / nfft)); return `${(f / 1000).toFixed(2)} kHz: sent ${Sn[k].toFixed(1)} dB · received ${Rn[k].toFixed(1)} dB · noise ${Nn ? Nn[k].toFixed(1) : '–'} dB → signal/noise ${Nn ? (Rn[k] - Nn[k]).toFixed(1) : '–'} dB`; } };
+  $('r4').textContent = `In the band: received is ${Math.abs(tilt).toFixed(1)} dB ${tilt < 0 ? 'weaker' : 'stronger'} at the top than at the bottom (compared with what was sent) · average signal/noise in band ${Number.isFinite(snrBand) ? snrBand.toFixed(1) + ' dB' : '–'} (raw, before the matched filter)`;
+}
+overlay('c4');
+
+// ---------- 5. echo profile ----------
+function draw5() {
+  const cy = A.cycles[cur], K = A.lagMax + 1, dcm = Array.from({ length: K }, (_, k) => A.dist(k) * 100), db = Array.from(cy.mag, v => 20 * Math.log10(v + 1e-12));
+  const nDb = 20 * Math.log10(cy.nRel), lo = Math.min(-60, Math.floor((nDb - 10) / 10) * 10);
+  let { g, w, h } = prep('c5'); const ax = axes(g, w, h, [0, A.maxRange * 100], [lo, 0], { xl: 'cm', yl: 'dB vs direct', zone: [0, 15] });
+  line(g, [0, A.maxRange * 100], [nDb, nDb], ax.X, ax.Y, '#999999', 1, [4, 3]);
+  line(g, dcm, db.map(v => Math.max(lo, v)), ax.X, ax.Y, CSS('--blue'), 1.5);
+  const pk = Core.peaks(cy, A, 6); g.fillStyle = CSS('--text'); g.textAlign = 'center'; g.font = '11px system-ui, sans-serif';
+  for (const p of pk) g.fillText(p.distCm.toFixed(0), ax.X(p.distCm), Math.max(12, ax.Y(p.db) - 4));
+  RO.c5 = { box: ax.box, readId: 'r5', read: px => { const d = (px - ax.box.l) / (ax.box.r - ax.box.l) * A.maxRange * 100, k = Math.max(0, Math.min(K - 1, Math.round(A.lagOf(d / 100)))); return `${d.toFixed(1)} cm: ${db[k].toFixed(1)} dB (${(db[k] - nDb).toFixed(1)} dB above noise) · phase ${(Math.atan2(cy.pi[k], cy.pr[k]) * 180 / Math.PI).toFixed(0)}°`; } };
+  $('r5').textContent = `${pk.length} echoes ≥ 12 dB above noise: ` + pk.slice().sort((p, q) => p.distCm - q.distCm).map(p => `${p.distCm.toFixed(1)} cm (${p.db.toFixed(0)} dB)`).join(', ') + '. Tap a point for values.';
+}
+overlay('c5');
+
+// ---------- 6. sonar's eye ----------
+function draw6(tMs) {
+  const cy = A.cycles[cur]; let { g, w, h } = prep('c6'); const cx = w / 2, cyy = h / 2, R = Math.min(w, h) / 2 - 14, sc = R / (A.maxRange * 100);
+  g.strokeStyle = CSS('--grid'); g.fillStyle = CSS('--text2'); g.font = '11px system-ui, sans-serif'; g.textAlign = 'left'; g.lineWidth = 1;
+  for (let d = 50; d <= A.maxRange * 100; d += 50) { g.setLineDash([3, 3]); g.beginPath(); g.arc(cx, cyy, d * sc, 0, 7); g.stroke(); g.setLineDash([]); g.fillText(d + ' cm', cx + d * sc * 0.707 + 3, cyy - d * sc * 0.707 - 2); }
+  const pk = Core.peaks(cy, A, 12), top = pk.length ? Math.max(...pk.map(p => p.db)) : 0, rNow = tMs !== undefined ? 343 * tMs / 2 / 10 : null;
+  for (const p of pk) {
+    const u = Math.max(0, Math.min(1, (p.db - top + 30) / 30)), lit = rNow !== null && rNow >= p.distCm;
+    g.strokeStyle = lit || rNow === null ? CSS('--blue') : '#c9c9c9'; g.globalAlpha = 0.25 + 0.75 * u; g.lineWidth = 1 + 3 * u;
+    g.beginPath(); g.arc(cx, cyy, p.distCm * sc, 0, 7); g.stroke(); g.globalAlpha = 1;
+  }
+  if (rNow !== null && rNow <= A.maxRange * 100) { g.strokeStyle = CSS('--orange'); g.lineWidth = 2; g.beginPath(); g.arc(cx, cyy, Math.max(1, rNow * sc), 0, 7); g.stroke(); }
+  g.fillStyle = '#191919'; g.fillRect(cx - 4, cyy - 8, 8, 16); g.fillStyle = '#fff'; g.fillRect(cx - 2, cyy - 6, 4, 2);
+  g.fillStyle = CSS('--text2'); g.textAlign = 'left';
+  g.fillText(`cycle ${cur + 1} · ${pk.length} echo rings`, 6, 14);
+}
+$('play').onclick = () => {
+  if (!A) return; if (anim) { cancelAnimationFrame(anim); anim = null; }
+  const span = 2 * A.maxRange / 343 * 1000, slow = 300, start = performance.now();
+  const step = () => {
+    const tMs = (performance.now() - start) / slow;
+    draw6(tMs); cursorAll(Math.min(tMs, span));
+    $('r6').textContent = `${tMs.toFixed(2)} ms after the beep reached the mic directly (×${slow} slower) → echoes now arriving come from ${(343 * tMs / 2 / 10).toFixed(0)} cm`;
+    if (tMs < span + 0.3) anim = requestAnimationFrame(step); else { anim = null; draw6(); cursorAll(null); }
+  };
+  step();
+};
+function cursorAll(tMs) {
+  if (tMs === null) { drawCursor('c3a', null); drawCursor('c5', null); return; }
+  const b3 = RO.c3a.box, t1 = cycleSpanMs(); drawCursor('c3a', b3.l + (tMs + 2) / (t1 + 2) * (b3.r - b3.l));
+  const b5 = RO.c5.box, d = 343 * tMs / 2 / 10; drawCursor('c5', b5.l + d / (A.maxRange * 100) * (b5.r - b5.l));
+}
+
+// ---------- 7. all cycles ----------
+function draw7() {
+  const K = A.lagMax + 1, n = A.cycles.length;
+  let { g, w, h } = prep('c7'); const ax = axes(g, w, h, [0, A.maxRange * 100], [0, 1], { xl: 'cm', noY: true, l: 6, noXGrid: true });
+  const img = new ImageData(K, n);
+  for (let r = 0; r < n; r++) { const m = A.cycles[r].mag; for (let k = 0; k < K; k++) { const c = ramp((20 * Math.log10(m[k] + 1e-12) + 60) / 60), o = 4 * (r * K + k); img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255; } }
+  const oc = document.createElement('canvas'); oc.width = K; oc.height = n; oc.getContext('2d').putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = false; const x0 = ax.X(A.dist(0) * 100), x1 = ax.X(A.dist(K - 1) * 100);
+  g.drawImage(oc, x0, ax.box.t, x1 - x0, ax.box.b - ax.box.t);
+  const rowOf = py => Math.max(0, Math.min(n - 1, Math.floor((py - ax.box.t) / (ax.box.b - ax.box.t) * n)));
+  RO.c7 = { box: ax.box, readId: 'r7', read: (px, py) => { const d = (px - ax.box.l) / (ax.box.r - ax.box.l) * A.maxRange * 100, k = Math.max(0, Math.min(K - 1, Math.round(A.lagOf(d / 100)))), r = rowOf(py); return `${d.toFixed(1)} cm · cycle ${r + 1} · ${(20 * Math.log10(A.cycles[r].mag[k] + 1e-12)).toFixed(1)} dB`; }, rowOf };
+  drawCursor('c7', ax.X(A.dist(selK) * 100));
+  draw7sel();
+}
+overlay('c7', (px, py) => {
+  const b = RO.c7.box, d = (px - b.l) / (b.r - b.l) * A.maxRange * 100; let k = Math.max(A.minLag, Math.min(A.lagMax, Math.round(A.lagOf(d / 100))));
+  const hw = Math.round(A.fs / (A.ch.f1 - A.ch.f0) / 2); let kb = k;   // snap to the nearest echo peak (within half a resolution cell)
+  for (let j = Math.max(A.minLag, k - hw); j <= Math.min(A.lagMax, k + hw); j++) if (A.med[j] > A.med[kb]) kb = j;
+  selK = kb; draw7sel(); setCycle(RO.c7.rowOf(py)); drawCursor('c7', b.l + A.dist(kb) * 100 / (A.maxRange * 100) * (b.r - b.l));
+});
+function draw7sel() {
+  const k = selK, S = Core.fineSeries(A, k), t0 = S.t[0], ts = S.t.map(t => t - t0), T = Math.max(1e-3, ts[ts.length - 1]);
+  let { g, w, h } = prep('c7a'); let lo = Math.floor(Math.min(...S.db) / 5) * 5 - 1, hi = Math.ceil(Math.max(...S.db) / 5) * 5 + 1;
+  let ax = axes(g, w, h, [0, T], [lo, hi], { xl: 's', yl: 'dB' }); line(g, ts, S.db, ax.X, ax.Y, CSS('--blue'), 1.5);
+  RO.c7a = { box: ax.box, readId: 'r7a', read: px => { const t = (px - ax.box.l) / (ax.box.r - ax.box.l) * T; let i = 0; ts.forEach((v, j) => { if (Math.abs(v - t) < Math.abs(ts[i] - t)) i = j; }); return `t = ${ts[i].toFixed(2)} s · ${S.db[i].toFixed(1)} dB`; } };
+  ({ g, w, h } = prep('c7b'));
+  const dmin = Math.min(...S.d), dmax = Math.max(...S.d), padd = Math.max(0.05, 0.1 * (dmax - dmin));
+  ax = axes(g, w, h, [0, T], [dmin - padd, dmax + padd], { xl: 's', yl: 'mm' }); line(g, ts, S.d, ax.X, ax.Y, CSS('--blue'), 1.5);
+  if (S.d.length < 200) { g.fillStyle = CSS('--blue'); for (let i = 0; i < ts.length; i++) { g.beginPath(); g.arc(ax.X(ts[i]), ax.Y(S.d[i]), 2, 0, 7); g.fill(); } }
+  RO.c7b = { box: ax.box, readId: 'r7b', read: px => { const t = (px - ax.box.l) / (ax.box.r - ax.box.l) * T; let i = 0; ts.forEach((v, j) => { if (Math.abs(v - t) < Math.abs(ts[i] - t)) i = j; }); return `t = ${ts[i].toFixed(2)} s · ${S.d[i].toFixed(3)} mm`; } };
+  // phasor scatter
+  ({ g, w, h } = prep('c7c'));
+  const m = Math.max(1e-9, ...S.re.map(Math.abs), ...S.im.map(Math.abs)) * 1.1, side = Math.min(w, h) - 20, cx = w / 2, cyy = h / 2, sc = side / 2 / m;
+  g.strokeStyle = CSS('--grid'); g.lineWidth = 1; g.strokeRect(cx - side / 2, cyy - side / 2, side, side);
+  g.strokeStyle = '#999'; g.beginPath(); g.moveTo(cx - 6, cyy); g.lineTo(cx + 6, cyy); g.moveTo(cx, cyy - 6); g.lineTo(cx, cyy + 6); g.stroke();
+  const N = S.re.length;
+  for (let i = 0; i < N; i++) { const c = ramp(0.25 + 0.75 * i / Math.max(1, N - 1)); g.fillStyle = `rgb(${c})`; g.beginPath(); g.arc(cx + S.re[i] * sc, cyy - S.im[i] * sc, 2.5, 0, 7); g.fill(); }
+  g.fillStyle = CSS('--text2'); g.font = '11px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(`echo at ${(A.dist(k) * 100).toFixed(1)} cm · box half-width = ${(20 * Math.log10(m)).toFixed(0)} dB`, cx - side / 2 + 4, cyy - side / 2 + 13);
+  // numbers
+  const dd = []; for (let i = 1; i < S.d.length; i++) dd.push(S.d[i] - S.d[i - 1]);
+  const sd = a => { const mu = a.reduce((s, v) => s + v, 0) / a.length; return Math.sqrt(a.reduce((s, v) => s + (v - mu) ** 2, 0) / a.length); };
+  const noise = dd.length ? sd(dd) / Math.SQRT2 : NaN, rep = Core.strongestRepeat(S.t, S.d);
+  const lam4 = A.lambda / 4 * 1000, bigSteps = dd.filter(v => Math.abs(v) > lam4 / 2).length;
+  $('n7').textContent =
+    `Echo at ${(A.dist(k) * 100).toFixed(1)} cm, ${S.d.length} cycles over ${T.toFixed(1)} s
+strength: median ${Core.median(S.db).toFixed(1)} dB vs direct (${(Core.median(S.db) - 20 * Math.log10(Core.median(A.cycles.map(c => c.nRel)))).toFixed(1)} dB above noise)
+fine distance: total range ${(dmax - dmin).toFixed(2)} mm · typical change from one cycle to the next ${noise.toFixed(3)} mm
+  (for a still echo this is pure measurement noise; real movement adds to it)
+steps bigger than λ/8 (${(lam4 / 2).toFixed(1)} mm) between cycles: ${bigSteps} → ${bigSteps ? 'phase may have wrapped; fine distance unreliable there' : 'tracking unambiguous'}
+` + (rep ? `strongest repeat: ${rep.rate.toFixed(1)}/min (period ${rep.period.toFixed(1)} s), ${rep.ppMm.toFixed(2)} mm, peak ${rep.ratio.toFixed(0)}× the spectrum median${rep.edge ? ' – at the slowest edge: likely slow drift, not a repeat' : ''}` : 'strongest repeat: recording too short');
+}
+overlay('c7a'); overlay('c7b');
+
+// ---------- draw all ----------
+function drawCycle() {
+  const cy = A.cycles[cur]; $('cycTxt').textContent = `cycle ${cur + 1} of ${A.cycles.length} · ${cy.t.toFixed(2)} s`;
+  draw3(); draw4(); draw5(); draw6();
+  if (RO.c2a) { const b = RO.c2a.box; drawCursor('c2a', b.l + cy.t / (A.x.length / A.fs) * (b.r - b.l)); }
+}
+function drawAll() { draw1(); draw2(); drawCycle(); draw7(); }
+window.addEventListener('resize', () => { if (A) drawAll(); });
+</script>
+</body>
+</html>
