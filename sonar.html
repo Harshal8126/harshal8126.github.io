@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phone sonar – breathing</title>
 <style>
-  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --grid: #ececec; --blue: #257de0; --orange: #f47230; --violet: #8a63d2; --zone: #eeeeee; --red: #b42318; }
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --grid: #ececec; --blue: #257de0; --orange: #f47230; --violet: #8a63d2; --zone: #eeeeee; --zone2: #fbe3cf; --red: #b42318; }
   body { font-family: system-ui, sans-serif; margin: 0; padding: 10px; background: var(--bg); color: var(--text); font-size: 15px; }
   h1 { font-size: 18px; margin: 4px 0 8px; } h2 { font-size: 15px; margin: 16px 0 4px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; }
@@ -20,7 +20,7 @@
   .person { border: 1px solid #ddd; border-left: 6px solid var(--blue); border-radius: 6px; padding: 6px 10px; margin: 6px 0; background: #fff; cursor: pointer; }
   .person.sel { background: #eef5ff; }
   .person .big { font-size: 20px; font-weight: 600; margin: 2px 0; }
-  .person .big.still { color: var(--red); } .person .big.moving { color: #b54708; } .person .big.irregular { color: #555; }
+  .person .big.still { color: var(--red); } .person .big.moving { color: #b54708; } .person .big.settling { color: #8a6d00; } .person .big.irregular { color: #555; }
   #events { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
   details { margin: 8px 0; } summary { cursor: pointer; font-weight: 600; } li { margin: 3px 0; font-size: 14px; } ol, ul { padding-left: 20px; }
 </style>
@@ -38,13 +38,13 @@
     <label>Max range <select id="maxRange"><option value="2">2 m</option><option value="3" selected>3 m</option><option value="4">4 m</option></select></label>
     <label>Speaker–mic gap <input id="gap" type="number" min="0" max="30" step="0.5" value="0"> cm</label>
   </div>
-  <div class="muted">Set the phone’s media volume up. Put the phone still on a table. Results start after 20 s.</div>
+  <div class="muted">Set the phone’s media volume up. Put the phone still on a table. A steady breather shows up after about 20 s of calm.</div>
 </div>
 <div class="box"><div id="status">Not running.</div><div id="warn"></div></div>
 
 <h2>Breathing</h2>
 <div id="people"><div class="muted">–</div></div>
-<div class="muted" id="waveTitle">Breathing movement (selected person), last 60 s – grey = no breathing movement</div>
+<div class="muted" id="waveTitle">Breathing movement (selected person), last 60 s – grey = no breathing movement, orange = body movement (left out)</div>
 <canvas id="wave" style="height:170px"></canvas>
 <div class="muted" style="margin-top:6px">Rate of each breath, last 5 min</div>
 <canvas id="rates" style="height:140px"></canvas>
@@ -61,7 +61,9 @@
 <summary>How to use</summary>
 <ol>
   <li>Phone flat and still on a table, media volume up. Press <b>Start</b>.</li>
-  <li>After 20 s, anyone breathing steadily in range appears as a person with distance, rate and depth. Breathing seen via bounces (walls, ceiling) at other distances is grouped with the same person (“also seen at”).</li>
+  <li>Anyone breathing steadily in range appears as a person with distance, rate and depth – after about 12 s of calm breathing plus 6 s of confirmation (slow breathers need a little longer). Breathing seen via bounces (walls, ceiling) at other distances is grouped with the same person (“also seen at”).</li>
+  <li>When someone moves, their card shows <b>Moving</b>, then <b>Settling</b> until their echo has been calm for 12 s; only then is a rate shown again. Movement never enters the rate.</li>
+  <li>If most echoes in the room are moving (people walking, a crowd, a fan blowing on things), the page says <b>too much movement around the phone</b> and doesn’t look for new people until it calms down.</li>
   <li>“No breathing movement” starts when their echo has been still (≤ 0.15 mm) for a few seconds, and the timer runs until movement returns.</li>
   <li>“Save WAV” keeps the last 60 s of raw sound – open it in the Sonar inspector to look at everything in detail.</li>
 </ol>
@@ -74,12 +76,14 @@
   <li><b>Beep timing:</b> phones process sound in fixed blocks (128–1024 samples, or 10/20 ms), and a beep’s exact shape depends slightly on where in a block it starts. The beep interval is therefore a whole number of samples that is a multiple of all common block sizes (15 360 samples = 0.32 s at 48 kHz), so every beep and its echoes are treated identically. A consistency check reports any remaining repeating difference between beeps (period 2–8, compared with noise).</li>
   <li><b>Echoes:</b> peaks of the mean echo strength over the last ≤ 60 s that are ≥ 12 dB above noise (from 15 cm to max range).</li>
   <li><b>Movement of each echo:</b> phase → distance (λ/4π per radian), unwrapped beep to beep; band-pass = minus a 10 s moving average (drift), then a 0.9 s moving average (jitter). Reported depths are divided by this filter’s gain at the breathing rate.</li>
-  <li><b>Rhythm:</b> over the last 20 s, the best sinusoid between 8 and 30 per minute. Rhythmic if it explains ≥ 40% of the movement, is ≥ 0.25 mm peak-to-peak, its spectral peak is ≥ 6× the band median, and it is not at the band edge.</li>
-  <li><b>People:</b> rhythmic echoes with the same rate (±1.5/min) and correlated movement (|r| ≥ 0.4) are one person; the clearest one is “their” echo. A new person must be seen in 3 analyses in a row (≈ 3 s). A new rhythm matching a known person’s echo is added to that person. People who show a rhythm or a pause less than 30% of the time are dropped.</li>
-  <li><b>States</b> (from the person’s own echo, last 4 s): <i>no breathing movement</i> if movement &lt; max(0.06, min(0.15, 25% of their usual)) mm rms; <i>breathing</i> if rhythmic; <i>moving</i> if &gt; 2.5× usual or several &gt; 3 mm jumps; otherwise <i>movement without a breathing rhythm</i>. Start and end of a pause are found by looking back at when the movement actually stopped/returned (1.5–3 s rolling rms). Pauses shorter than 5 s are not logged.</li>
+  <li><b>Body movement:</b> breathing changes an echo by at most ~0.85 mm rms from one beep to the next (measured: normal 0.2–0.35, deep breath 0.6); moving bodies, walking people and crowds give 1–3.5 mm with jumps. A beep is marked as movement if its step is &gt; λ/8 (2.3 mm at 17–20 kHz) or the rms step over ±3 beeps is &gt; 1 mm (scaled up for longer wavelengths), or &gt; 2.5× that echo’s own usual pace (30th percentile) for a steady deep breather; 1.5 s either side is added for settling. Each calm stretch is band-passed on its own, so movement never leaks into the calm stretch next to it.</li>
+  <li><b>Rhythm:</b> only on the latest calm stretch of each echo, its last ≤ 20 s, once it is ≥ 12 s long and holds ≥ 2.5 breaths at the found rate (so 9/min needs 17 s): the best sinusoid between 8 and 30 per minute. Rhythmic if it explains ≥ 40% of the movement, is ≥ 0.25 mm peak-to-peak, its spectral peak is ≥ 6× the median of the band outside its own main lobe, and it is not at the band edge.</li>
+  <li><b>Too much movement around:</b> if ≥ 70% of the solid echoes (≥ 20 dB above noise) are moving – until it falls below 50% – no new people are found.</li>
+  <li><b>People:</b> rhythmic echoes with the same rate (±1.5/min) and correlated movement (|r| ≥ 0.4) are one person; “their” echo is the nearest one whose rhythm is about as clear as the best (≥ 85%), since bounces travel further – or, within 8 cm of it, the one moving most (a static object right next to the body carries only a weak copy) – and a known person keeps their echo. A new person must be seen in every analysis for ≥ 6 s with the rate steady within 2.5/min (drifting echoes wander in rate). A new rhythm matching a known person’s echo is added to that person. People whose echo, when calm, shows a rhythm or a pause less than 30% of the time are dropped; moving and settling don’t count against them.</li>
+  <li><b>States</b> (from the person’s own echo): <i>moving</i> while it is marked as movement; <i>no breathing movement</i> if its calm stretch is ≥ 3 s long and its last 4 s move &lt; max(0.06, min(0.15, 25% of their usual)) mm rms (usual = their clean breathing); <i>settling</i> while the calm stretch is &lt; 12 s; <i>breathing</i> if rhythmic; otherwise <i>movement without a breathing rhythm</i>. Start and end of a pause are found by looking back at when the movement actually stopped/returned (1.5–3 s rolling rms). Pauses shorter than 5 s are not logged.</li>
   <li><b>Breaths:</b> peak → trough → peak of the band-passed movement while breathing; depth = drop from peaks to trough, divided by the band-pass filter’s known gain at that breath’s rate (≈ 0.8 at 15/min) so it reads as unfiltered movement (mm along the line to the phone, not lung volume).</li>
   <li><b>Phone moved:</b> only from the motion sensors (rotation &gt; 2.5 °/s or acceleration &gt; 0.25 m/s²): beeps are skipped while it moves, then history and people restart.</li>
-  <li><b>Limits:</b> distance is straight-line in any direction; two people at the same rate and distance cannot be separated; this is an experiment, not a medical device.</li>
+  <li><b>Limits:</b> distance is straight-line in any direction; two people at the same rate and distance cannot be separated; a body within ~10 cm (range resolution) of a stronger object merges with it, so its depth reads too small; a pause can only be reported for someone already found breathing; this is an experiment, not a medical device.</li>
 </ol>
 </details>
 <details>
@@ -287,74 +291,124 @@ function rhythm(y, dt) {
   let best = { p: 0, f: 0 }; const T = n * dt, F0 = 8 / 60, F1 = 30 / 60, P = [];
   for (let f = F0; f <= F1 + 1e-9; f += 0.0025) { let sr = 0, si = 0; for (let i = 0; i < n; i++) { const a = TAU * f * i * dt; sr += (y[i] - mu) * Math.cos(a); si += (y[i] - mu) * Math.sin(a); } const p = sr * sr + si * si; P.push(p); if (p > best.p) best = { p, f }; }
   const amp = 2 * Math.sqrt(best.p) / n;   // sinusoid amplitude
-  return { rate: 60 * best.f, ppMm: 2 * amp / bpGain(best.f, dt), R: vr > 0 ? Math.min(1, amp * amp / 2 / vr) : 0, sharp: best.p / Math.max(1e-30, median(P)), edge: best.f < F0 + 0.006 || best.f > F1 - 0.006, T };
+  // sharpness: peak vs the median of the band outside its own main lobe (|f − best| > 1/T), so it means the same for 12 s and 20 s windows
+  const out = []; P.forEach((p, i) => { if (Math.abs(F0 + i * 0.0025 - best.f) > 1 / T) out.push(p); });
+  return { rate: 60 * best.f, ppMm: 2 * amp / bpGain(best.f, dt), R: vr > 0 ? Math.min(1, amp * amp / 2 / vr) : 0, sharp: best.p / Math.max(1e-30, median(out.length ? out : P)), edge: best.f < F0 + 0.006 || best.f > F1 - 0.006, T };
 }
 const rms = a => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / Math.max(1, a.length));
 function corr(a, b) { const n = Math.min(a.length, b.length); let ma = 0, mb = 0; for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; } ma /= n; mb /= n; let s = 0, sa = 0, sb = 0; for (let i = 0; i < n; i++) { s += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; } return s / Math.sqrt(sa * sb + 1e-30); }
 
+// Movement detection and rhythm window (explicit, measured on real recordings):
+//   breathing changes an echo by ≤ ~0.85 mm rms from beep to beep (deep breath ~0.6, normal 0.2–0.35);
+//   body movement, people walking, crowds: 1–3.5 mm rms with jumps > λ/8. So a beep is 'disturbed' if its step > λ/8
+//   or the rolling (±3 beeps) step rms > 1 mm (scaled up for longer wavelengths), padded by 1.5 s each side.
+//   Rhythm is judged only on the latest undisturbed stretch: its last ≤ 20 s, once it is ≥ 12 s long and holds ≥ 2.5 breaths
+//   (so slow rates need longer: 9/min needs 17 s).
+const MIN_CLEAN = 12, WIN = 20, PAD_S = 1.5;
+
 function analyzeBreathing(H, L, extraKs) {
   const n = H.length; if (n < 2) return { status: 'collecting', slots: [], have: 0 };
-  const T = H[n - 1].t - H[0].t; if (T < 20) return { status: 'collecting', slots: [], have: T };
-  const dt = T / (n - 1), K = L.K;
+  const T = H[n - 1].t - H[0].t; if (T < MIN_CLEAN) return { status: 'collecting', slots: [], have: T };
+  const dt = T / (n - 1), K = L.K, lmm = L.lambda * 1000, thrStep = lmm / 8, thrRoll = Math.max(1, lmm / 18.5), pad = Math.round(PAD_S / dt), nWin = Math.round(WIN / dt) + 1;
   // bad cycles: hold the last good profile (explicit approximation)
   const src = []; let last = H.find(h => !h.bad) || H[0]; for (const h of H) { if (!h.bad) last = h; src.push(last); }
   // echo slots: peaks of the mean echo strength ≥ 12 dB above noise
-  const mm = new Float64Array(K); for (const h of src) for (let k = 0; k < K; k++) mm[k] += h.mag[k] / n;
+  // median (not mean) strength per distance, so a few loud seconds (a hand near the phone) don't decide which echoes exist
+  const mm = new Float64Array(K), col = new Float32Array(n);
+  for (let k = 0; k < K; k++) { for (let i = 0; i < n; i++) col[i] = src[i].mag[k]; col.sort(); mm[k] = n % 2 ? col[n >> 1] : 0.5 * (col[n / 2 - 1] + col[n / 2]); }
   const nRel = median(src.map(h => h.nRel)), slots = [];
-  const n20 = Math.min(n, Math.round(20 / dt) + 1), n4 = Math.min(n, Math.round(4 / dt) + 1);
+  const n4 = Math.min(n, Math.round(4 / dt) + 1), n3 = Math.round(3 / dt);
   const evalK = (k, peak) => {
     const re = Float64Array.from(src, h => h.pr[k]), im = Float64Array.from(src, h => h.pi[k]);
     const d = new Float64Array(n); let prev = null, off = 0; const k2mm = -L.lambda / (4 * Math.PI) * 1000;
     for (let i = 0; i < n; i++) { const a = Math.atan2(im[i], re[i]); if (prev !== null) { const dd = a - prev; if (dd > Math.PI) off -= TAU; else if (dd < -Math.PI) off += TAU; } prev = a; d[i] = (a + off) * k2mm; }
-    const y = bandpass(d, dt), y20 = y.subarray(n - n20), rh = rhythm(y20, dt);
-    let jumps = 0; for (let i = n - n4 + 3; i < n; i++) if (Math.abs(d[i] - d[i - 3]) > 3) jumps++;
-    return { k, peak, distCm: L.dist(k) * 100, db: 20 * Math.log10(mm[k]), snrDb: 20 * Math.log10(mm[k] / nRel), y, rms4: rms(y.subarray(n - n4)), rms20: rms(y20), jumps, ...rh,
-      rhythmic: peak && rh.R >= 0.4 && rh.ppMm >= 0.25 && rh.sharp >= 6 && !rh.edge };
+    // disturbed beeps (big step, or fast movement over ±3 beeps), padded by 1.5 s
+    const st = new Float64Array(n); for (let i = 1; i < n; i++) st[i] = Math.abs(d[i] - d[i - 1]);
+    const dis = new Uint8Array(n), roll = new Float64Array(n);
+    for (let i = 1; i < n; i++) { let s = 0, c = 0; for (let j = Math.max(1, i - 3); j <= Math.min(n - 1, i + 3); j++) { s += st[j] * st[j]; c++; } roll[i] = Math.sqrt(s / c); }
+    // a steady deep breather moves faster than 1 mm/beep all the time: the limit rises to 2.5× this echo's own usual pace (30th percentile)
+    const rs = Array.from(roll.subarray(1)).sort((a, b) => a - b), thrK = Math.max(thrRoll, 2.5 * (rs[Math.floor(0.3 * (rs.length - 1))] || 0));
+    for (let i = 1; i < n; i++) if (st[i] > thrStep || roll[i] > thrK) for (let j = Math.max(0, i - pad); j <= Math.min(n - 1, i + pad); j++) dis[j] = 1;
+    // band-pass each stretch separately, so movement never leaks into the quiet stretches next to it
+    const y = new Float64Array(n); let runStart = 0;
+    for (let i = 0; i < n;) { let j = i; while (j + 1 < n && dis[j + 1] === dis[i]) j++; y.set(bandpass(d.subarray(i, j + 1), dt), i); runStart = i; i = j + 1; }
+    const disturbedNow = dis[n - 1] === 1, cleanS = disturbedNow ? 0 : (n - 1 - runStart) * dt;
+    const yw = y.subarray(disturbedNow ? n - Math.min(n, nWin) : Math.max(runStart, n - nWin)), rh = rhythm(yw, dt);
+    const r4 = y.subarray(disturbedNow ? n - n4 : Math.max(runStart, n - n4));
+    let moving4 = 0; for (let i = n - n4; i < n; i++) moving4 += dis[i]; moving4 /= n4;
+    return { k, peak, distCm: L.dist(k) * 100, db: 20 * Math.log10(mm[k]), snrDb: 20 * Math.log10(mm[k] / nRel), y, yw, dis, disturbedNow, cleanS,
+      runStartT: H[runStart].t, rms4: rms(r4), canBeStill: !disturbedNow && n - runStart >= n3, rms20: rms(yw), moving4, ...rh,
+      rhythmic: peak && !disturbedNow && cleanS >= MIN_CLEAN && Math.min(cleanS, WIN) * rh.rate / 60 >= 2.5 && rh.R >= 0.4 && rh.ppMm >= 0.25 && rh.sharp >= 6 && !rh.edge };
   };
   const byK = {};
   for (let k = Math.max(L.lagMin, 1); k < K - 1; k++) if (mm[k] > mm[k - 1] && mm[k] >= mm[k + 1] && mm[k] > 4 * nRel) { const sl = evalK(k, true); slots.push(sl); byK[k] = sl; }
   for (const k of extraKs || []) if (!byK[k] && k >= 1 && k < K - 1) byK[k] = evalK(k, false);   // people's own echoes, even if not a peak now
+  // whole scene: share of solid echoes (≥ 20 dB above noise, so noise can't look like movement) moving now; the tracker turns this into 'too much movement around'
+  const solid = slots.filter(s => s.snrDb >= 20), nMov = solid.filter(s => s.disturbedNow).length, movShare = solid.length >= 3 ? nMov / solid.length : 0;
   // diagnostic: is there any repeating beep-to-beep difference on the strongest echo? (should be none with aligned beeps)
   const strongest = slots.reduce((b, x) => (!b || x.db > b.db ? x : b), null);
   const pattern = strongest ? beepPattern(src.map(h => [h.pr[strongest.k], h.pi[strongest.k]])) : null;
-  return { status: 'ok', slots, byK, n, dt, T, t0: H[0].t, tEnd: H[n - 1].t, pattern, nRel };
+  return { status: 'ok', slots, byK, n, dt, T, t0: H[0].t, tEnd: H[n - 1].t, pattern, nRel, nMov, nSolid: solid.length, movShare };
 }
+const tailCorr = (a, b) => { const m = Math.min(a.length, b.length); return m < 8 ? 0 : corr(a.subarray(a.length - m), b.subarray(b.length - m)); };
 
 // ---------------- people: group echoes that share one rhythm, keep state over time ----------------
 class Tracker {
   constructor(L) { this.L = L; this.reset(); }
-  reset() { this.people = []; this.events = []; this.nextId = 1; this.log = []; }
+  reset() { this.people = []; this.events = []; this.nextId = 1; this.log = []; this.busy = false; this.busyN = 0; this.busyOn = false; }
   phoneMoved(t) { this.events.push({ t, text: 'phone moved – people reset' }); for (const p of this.people) p.lost = true; this.people = []; }
   update(r, t) {
     if (r.status !== 'ok') return;
     const dt = r.dt, near = (a, b, cm) => Math.abs(a - b) <= cm;
+    // 0. too much movement around: ≥ 70% of echoes moving (measured: calm rooms ≤ 50%, a crowd 60–100%), until it falls below 50%.
+    //    Nobody new is found meanwhile; announced after 3 analyses in a row.
+    r.busy = r.movShare >= 0.7 || (this.busy && r.movShare >= 0.5); this.busy = r.busy;
+    this.busyN = r.busy ? (this.busyN || 0) + 1 : 0; this.calmN = r.busy ? 0 : (this.calmN || 0) + 1;
+    if (this.busyN === 3 && !this.busyOn) { this.busyOn = true; this.events.push({ t, text: `too much movement around the phone – ${r.nMov} of ${r.nSolid} echoes moving` }); }
+    if (this.calmN === 3 && this.busyOn) { this.busyOn = false; this.events.push({ t, text: 'movement around the phone settled' }); }
     // 1. groups of rhythmic echoes (same rate ±1.5/min and correlated movement) = one breathing source
     const rh = r.slots.filter(s => s.rhythmic).sort((a, b) => b.ppMm * b.R - a.ppMm * a.R), groups = [];
     for (const s of rh) {
-      const y20 = s.y.subarray(s.y.length - Math.round(20 / dt));
-      const g = groups.find(g => Math.abs(g.rate - s.rate) <= 1.5 && Math.abs(corr(g.y20, y20)) >= 0.4);
-      if (g) g.slots.push(s); else if (groups.length < 4) groups.push({ main: s, rate: s.rate, y20, slots: [s] });
+      const g = groups.find(g => Math.abs(g.rate - s.rate) <= 1.5 && Math.abs(tailCorr(g.yw, s.yw)) >= 0.4);
+      if (g) g.slots.push(s); else if (groups.length < 4) groups.push({ main: s, rate: s.rate, yw: s.yw, slots: [s] });
     }
+    // the group's main echo = the nearest of those with about the clearest rhythm (R ≥ 0.85× the best): the straight line to the
+    // body is the shortest path, bounces are longer. (Nearest alone is not reliable – near clutter, e.g. the mattress, can carry
+    // a weaker, inverted copy of a far person's breathing.)
+    // Within ±8 cm of that nearest one, the echo with the largest breathing movement (pp·R) is taken: a static object within the
+    // range resolution of the body picks up only a weak copy of the movement.
+    for (const g of groups) { const bR = Math.max(...g.slots.map(s => s.R)), n0 = g.slots.filter(s => s.R >= 0.85 * bR).reduce((a, b) => (b.distCm < a.distCm ? b : a));
+      g.main = g.slots.filter(s => Math.abs(s.distCm - n0.distCm) <= 8).reduce((a, b) => (b.ppMm * b.R > a.ppMm * a.R ? b : a)); }
     // 2. match groups to known people: a group belongs to a person if it contains an echo within 4 cm of that person's echo.
     //    New groups must be seen in 3 analyses in a row (within 4 cm) before they become a person.
     const used = new Set(); this.cands = this.cands || [];
     for (const g of groups) {
       let p = null, ps = null;
+      // a known person keeps their echo unless another echo in the same group is clearly clearer (R ≥ 1.2×)
+      // a known person keeps their own echo (switching between copies made people jump between distances and lose holds)
       for (const q of this.people) { if (used.has(q.id)) continue; const s2 = g.slots.find(s => near(s.distCm, q.distCm, 4)); if (s2) { p = q; ps = s2; break; } }
       if (!p) { // same rhythm and correlated with a known person's own echo → another path to that person
         for (const q of this.people) { if (used.has(q.id)) continue; const o = r.byK[q.k]; if (!o) continue;
-          const oy = o.y.subarray(o.y.length - Math.round(20 / dt)); if (Math.abs(o.rate - g.rate) <= 1.5 && Math.abs(corr(g.y20, oy)) >= 0.4) { p = q; ps = o; break; } }
+          if (Math.abs(o.rate - g.rate) <= 1.5 && Math.abs(tailCorr(g.yw, o.y)) >= 0.4) { p = q; ps = o; break; } }
+      }
+      if (!p) { // a rhythm at a distance where a known person was last seen via a bounce = that person (e.g. while their own echo settles)
+        for (const q of this.people) { if (used.has(q.id) || !r.byK[q.k]) continue;
+          if (g.slots.some(s => (q.seenAt || []).some(x => near(x.d, s.distCm, 6)))) { p = q; ps = r.byK[q.k]; break; } }
       }
       if (!p) {
-        let c = this.cands.find(c => near(c.distCm, g.main.distCm, 4) && t - c.lastT <= 1.6);
-        if (c) { c.count++; c.lastT = t; c.distCm = g.main.distCm; } else { c = { distCm: g.main.distCm, count: 1, lastT: t }; this.cands.push(c); }
-        if (c.count < 3 || this.people.length >= 3) continue;
+        if (r.busy) continue;   // no new people while the whole scene is moving
+        let c = this.cands.find(c => t - c.lastT <= 1.6 && g.slots.some(s => near(c.distCm, s.distCm, 4)));
+        if (c) { c.count++; c.lastT = t; c.distCm = g.main.distCm; c.rMin = Math.min(c.rMin, g.rate); c.rMax = Math.max(c.rMax, g.rate); }
+        else { c = { distCm: g.main.distCm, count: 1, firstT: t, lastT: t, rMin: g.rate, rMax: g.rate }; this.cands.push(c); }
+        if (c.rMax - c.rMin > 2.5) { c.count = 1; c.firstT = t; c.rMin = c.rMax = g.rate; }   // rate wandered: a drifting echo, start over
+        if (c.count < 3 || t - c.firstT < 6 || this.people.length >= 3) continue;
         this.cands = this.cands.filter(x => x !== c);
         p = { id: this.nextId++, distCm: g.main.distCm, typical: g.main.rms20, state: 'breathing', since: t, breaths: [], holdStart: null, firstT: t }; ps = g.main;
         this.people.push(p); this.events.push({ t, text: `person ${p.id} found at ${p.distCm.toFixed(0)} cm` });
       }
       used.add(p.id); p.distCm = ps.distCm; p.k = ps.k; p.rate = g.rate; p.ppMm = ps.ppMm; p.R = ps.R; p.copies = g.slots.map(s => s.distCm); p.lastRhythm = t;
-      p.typical = 0.8 * p.typical + 0.2 * ps.rms20;
+      p.seenAt = (p.seenAt || []).filter(x => t - x.t < 60).concat(g.slots.map(s => ({ d: s.distCm, t })));   // every distance this person's rhythm showed at in the last 60 s
+      if (p.seenAt.length > 400) p.seenAt.splice(0, p.seenAt.length - 400);
     }
     this.cands = this.cands.filter(c => t - c.lastT <= 1.6);
     // 3. state of every person, from their own echo
@@ -363,19 +417,21 @@ class Tracker {
       p.slot = s; const thr = Math.min(0.15, Math.max(0.06, 0.25 * p.typical));   // 'still' = movement below this (mm rms over 4 s)
       let st;
       if (!s) st = 'lost';
-      else if (s.rms4 < thr) st = 'still';
+      else if (s.disturbedNow) st = 'moving';                    // body movement: left out of the rhythm
+      else if (s.canBeStill && s.rms4 < thr) st = 'still';       // needs ≥ 3 s of quiet echo
+      else if (s.cleanS < MIN_CLEAN) st = 'settling';            // after movement: waiting for 12 s of undisturbed echo (bounce copies may still hold the movement)
       else if (used.has(p.id)) st = 'breathing';
-      else if (s.rms4 > 2.5 * p.typical || s.jumps > 2) st = 'moving';
       else st = 'irregular';
-      p.rms4 = s ? s.rms4 : 0;
-      if (st === 'still' && p.state !== 'still') { // when did the stillness start? walk back while the rolling 3 s rms stays below the threshold
+      p.rms4 = s ? s.rms4 : 0; p.cleanS = s ? s.cleanS : 0;
+      if (st === 'still' && p.state !== 'still') { // when did the stillness start? walk back while the trailing 1.5 s rms stays below 1.3× the threshold
+        // (the stillness itself is already confirmed over 4 s; the looser limit only places its start, which the band-pass blurs)
         const y = s.y; let i = y.length - 1; const w = Math.round(1.5 / dt);
-        while (i - w > 0 && rms(y.subarray(i - w, i + 1)) < thr) i -= Math.max(1, Math.round(0.3 / dt));
-        p.holdStart = r.tEnd - (y.length - 1 - i) * dt;
+        while (i - w > 0 && rms(y.subarray(i - w, i + 1)) < 1.3 * thr) i -= Math.max(1, Math.round(0.3 / dt));
+        p.holdStart = r.tEnd - (y.length - 1 - i) * dt; p.stillT = r.tEnd;
       }
       if (p.state === 'still' && st !== 'still' && p.holdStart !== null) {
-        // when did movement come back? first moment after the start where the rolling 1.5 s rms exceeds the threshold
-        let endT = t; if (s) { const y = s.y, w = Math.round(0.75 / dt); for (let i = Math.max(w, Math.round((p.holdStart - r.t0) / dt)); i < y.length - w; i++) if (rms(y.subarray(i - w, i + w + 1)) >= thr) { endT = r.t0 + i * dt; break; } }
+        // when did movement come back? first moment after the confirmed-still stretch began where the rolling 1.5 s rms exceeds the threshold
+        let endT = t; if (s) { const y = s.y, w = Math.round(0.75 / dt), from = Math.max(p.holdStart, p.stillT || p.holdStart); for (let i = Math.max(w, Math.round((from - r.t0) / dt)); i < y.length - w; i++) if (rms(y.subarray(i - w, i + w + 1)) >= thr) { endT = r.t0 + i * dt; break; } }
         p.lastHold = { start: p.holdStart, end: endT }; this.holds = this.holds || []; if (endT - p.holdStart >= 5) this.holds.push({ id: p.id, start: p.holdStart, end: endT });
         const dur = endT - p.holdStart; if (dur >= 5) this.events.push({ t, text: `person ${p.id}: breathing movement back after ${dur.toFixed(0)} s` });
         p.holdStart = null;
@@ -383,13 +439,15 @@ class Tracker {
       if (st === 'still' && p.holdStart !== null && t - p.holdStart >= 5 && !p.holdAnnounced) { this.events.push({ t, text: `person ${p.id}: no breathing movement since ${(t - p.holdStart).toFixed(0)} s` }); p.holdAnnounced = true; }
       if (st !== 'still') p.holdAnnounced = false;
       if (st !== p.state) { p.state = st; p.since = t; }
-      p.nAna = (p.nAna || 0) + 1; if (st === 'breathing' || st === 'still') p.nGood = (p.nGood || 0) + 1;
+      if (st === 'breathing' && s.cleanS >= MIN_CLEAN) p.typical = 0.8 * p.typical + 0.2 * s.rms20;   // usual breathing movement of their own echo, only from clean breathing
+      // moving / settling are interruptions, not evidence against a person; only 'irregular' counts against
+      if (st === 'breathing' || st === 'still') p.nGood = (p.nGood || 0) + 1; else if (st === 'irregular') p.nIrr = (p.nIrr || 0) + 1;
       if (s && st === 'breathing') this._breaths(p, s, r);
     }
     // 4. forget people with no rhythm for 90 s
     for (const p of this.people) { if (p.state === 'lost') p.lostSince = p.lostSince ?? t; else p.lostSince = null; }
-    // a breathing source shows a rhythm (or a pause) most of the time; mostly irregular for 15 s+ = not a person
-    const notBreather = p => t - p.firstT >= 15 && (p.nGood || 0) < 0.3 * (p.nAna || 1);
+    // a breathing source shows a rhythm (or a pause) most of the time it can be judged; mostly irregular over 15+ judged analyses = not a person
+    const notBreather = p => { const g = p.nGood || 0, b = p.nIrr || 0; return g + b >= 15 && g < 0.3 * (g + b); };
     const gone = p => t - p.lastRhythm > 90 || (p.lostSince !== null && p.lostSince !== undefined && t - p.lostSince > 10) || notBreather(p);
     for (const p of this.people) if (gone(p)) this.events.push({ t, text: notBreather(p) ? `person ${p.id} dropped (no steady breathing rhythm)` : `person ${p.id} lost` });
     this.people = this.people.filter(p => !gone(p));
@@ -410,7 +468,7 @@ class Tracker {
     const peaks = ex.filter(e => e.max);
     for (let i = 1; i < peaks.length; i++) {
       const a = peaks[i - 1], b = peaks[i], tr = ex.find(e => !e.max && e.t > a.t && e.t < b.t);
-      if (!tr || b.t > r.tEnd - 1.5 || a.t < r.tEnd - 15 || a.t < p.firstT - 20) continue;
+      if (!tr || b.t > r.tEnd - 1.5 || a.t < r.tEnd - 15 || a.t < p.firstT - 20 || a.t < s.runStartT) continue;
       const len = b.t - a.t, depth = (a.y + b.y) / 2 - tr.y; if (len < 1.5 || len > 15 || depth < minDepth) continue;
       if (p.breaths.some(x => Math.abs(x.t - a.t) < 0.6)) continue;
       if (p.breaths.length && a.t < p.breaths[p.breaths.length - 1].t) continue;
@@ -517,6 +575,7 @@ function nice(span, n) { const raw = span / n, p = Math.pow(10, Math.floor(Math.
 function axes(g, w, h, xr, yr, o = {}) {
   const box = { l: 40, r: w - 6, t: 6, b: h - 18 }, X = v => box.l + (v - xr[0]) / (xr[1] - xr[0]) * (box.r - box.l), Y = v => box.b - (v - yr[0]) / (yr[1] - yr[0]) * (box.b - box.t);
   if (o.zones) { g.fillStyle = CSS('--zone'); for (const [a, b] of o.zones) g.fillRect(X(Math.max(xr[0], a)), box.t, X(Math.min(xr[1], b)) - X(Math.max(xr[0], a)), box.b - box.t); }
+  if (o.zones2) { g.fillStyle = CSS('--zone2'); for (const [a, b] of o.zones2) g.fillRect(X(Math.max(xr[0], a)), box.t, Math.max(1, X(Math.min(xr[1], b)) - X(Math.max(xr[0], a))), box.b - box.t); }
   g.font = '11px system-ui, sans-serif'; g.strokeStyle = CSS('--grid'); g.fillStyle = CSS('--text2'); g.lineWidth = 1;
   const sy = nice(yr[1] - yr[0], 4); g.textAlign = 'right';
   for (let v = Math.ceil(yr[0] / sy) * sy; v <= yr[1] + 1e-9; v += sy) { const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(box.l, y); g.lineTo(box.r, y); g.stroke(); if (!(o.yl && y < box.t + 16)) g.fillText(+v.toFixed(3) + '', box.l - 4, y + 4); }
@@ -525,7 +584,8 @@ function axes(g, w, h, xr, yr, o = {}) {
   if (o.xl) { g.textAlign = 'right'; g.fillText(o.xl, w - 4, h - 4); } if (o.yl) { g.textAlign = 'left'; g.fillText(o.yl, 3, box.t + 9); }
   return { box, X, Y };
 }
-const stateText = p => p.state === 'breathing' ? `Breathing · ${p.rate.toFixed(0)} /min` : p.state === 'still' ? `No breathing movement · ${Math.max(0, live.hist.length ? live.hist[live.hist.length - 1].t - p.holdStart : 0).toFixed(0)} s` : p.state === 'moving' ? 'Moving' : p.state === 'lost' ? 'Echo lost' : 'Movement without a breathing rhythm';
+const stateText = p => p.state === 'breathing' ? `Breathing · ${p.rate.toFixed(0)} /min` : p.state === 'still' ? `No breathing movement · ${Math.max(0, live.hist.length ? live.hist[live.hist.length - 1].t - p.holdStart : 0).toFixed(0)} s`
+  : p.state === 'moving' ? 'Moving' : p.state === 'settling' ? `Settling after movement · ${Math.floor(p.cleanS || 0)} of 12 s` : p.state === 'lost' ? 'Echo lost' : 'Movement without a breathing rhythm';
 
 function drawAll() {
   if (!live) return; drawStatus(); drawPeople(); drawWave(); drawRates(); drawEvents(); drawTrace(); drawWF();
@@ -534,7 +594,8 @@ function drawStatus() {
   const c = lastCycle, r = live.result, L = [];
   L.push(`Signal: ${c ? 'direct ' + c.snr.toFixed(0) + ' dB above noise' : '–'} · delay ${c ? c.latencyMs.toFixed(1) + ' ms' : '–'} · mic peak ${micPeak > 0 ? (20 * Math.log10(micPeak)).toFixed(0) : '–'} dBFS · beep every ${live.every.toFixed(3)} s (${live.E} samples)`);
   L.push(`Motion sensors: ${motion.avail && performance.now() - motion.lastEv < 1000 ? 'active' : 'not available'} · beep-to-beep consistency: ${!r.pattern ? '–' : r.pattern.x >= 3 ? 'repeating difference every ' + r.pattern.p + ' beeps (' + r.pattern.x.toFixed(1) + '× noise)' : 'OK'}`);
-  L.push(r.status === 'ok' ? `Analysing last ${r.T.toFixed(0)} s · ${r.slots.length} echoes · ${r.slots.filter(s => s.rhythmic).length} with a breathing rhythm` : `Collecting… ${(r.have || 0).toFixed(0)} of 20 s`);
+  L.push(r.status === 'ok' ? `Analysing last ${r.T.toFixed(0)} s · ${r.slots.length} echoes · ${r.slots.filter(s => s.rhythmic).length} with a breathing rhythm · ${r.nMov} of ${r.nSolid} solid echoes moving` : `Collecting… ${(r.have || 0).toFixed(0)} of 12 s`);
+  if (r.status === 'ok' && r.busy) L.push('TOO MUCH MOVEMENT AROUND THE PHONE – breathing can’t be measured until it calms down');
   $('status').textContent = L.join('\n');
   const w = c ? c.warn.slice() : []; if (c && c.snr < 30) w.push('weak beep – raise phone media volume'); if (micPeak > 0.98) w.push('mic clipping – lower volume');
   $('warn').textContent = w.join(' · ');
@@ -543,7 +604,7 @@ function drawStatus() {
 }
 function drawPeople() {
   const P = live.tracker.people.filter(p => p.state !== 'lost' || true), el = $('people');
-  if (!P.length) { el.innerHTML = `<div class="muted">${live.result.status === 'ok' ? 'No steady breathing found yet.' : 'Collecting… (needs 20 s)'}</div>`; return; }
+  if (!P.length) { const r = live.result; el.innerHTML = `<div class="muted">${r.status !== 'ok' ? 'Collecting… (needs 12 s)' : r.busy ? 'Too much movement around the phone to find breathing – waiting for it to calm down.' : 'No steady breathing found yet (needs about 12 s of calm breathing, then 6 s to confirm).'}</div>`; return; }
   if (selId === null || !P.some(p => p.id === selId)) selId = P[0].id;
   el.innerHTML = P.map((p, i) => {
     const col = CSS(PCOL[(p.id - 1) % 3]), copies = (p.copies || []).filter(d => Math.abs(d - p.distCm) > 3).map(d => d.toFixed(0));
@@ -557,12 +618,15 @@ function drawWave() {
   const { g, w, h } = prep('wave'), r = live.result, p = selPerson();
   if (r.status !== 'ok' || !p || !r.byK[p.k]) { g.fillStyle = CSS('--text2'); g.font = '12px system-ui'; g.fillText('–', 10, 20); return; }
   const y = r.byK[p.k].y, t = Array.from(y, (_, i) => r.t0 + i * r.dt - r.tEnd);
-  const lim = Math.max(0.3, ...Array.from(y, Math.abs)) * 1.1;
+  const dis0 = r.byK[p.k].dis; let ym = 0.3; for (let i = 0; i < y.length; i++) if (!dis0[i]) ym = Math.max(ym, Math.abs(y[i]));
+  const lim = ym * 1.1;   // scaled to the calm stretches; movement is clipped at the edges
   const zones = (live.tracker.holds || []).filter(z => z.id === p.id).map(z => [z.start - r.tEnd, z.end - r.tEnd]);
   if (p.state === 'still' && p.holdStart !== null) zones.push([p.holdStart - r.tEnd, 0]);
-  const ax = axes(g, w, h, [t[0], 0], [-lim, lim], { zones, xl: 's', yl: 'mm', xf: v => v.toFixed(0) });
-  g.strokeStyle = CSS(PCOL[(p.id - 1) % 3]); g.lineWidth = 2; g.beginPath(); t.forEach((tt, i) => i ? g.lineTo(ax.X(tt), ax.Y(y[i])) : g.moveTo(ax.X(tt), ax.Y(y[i]))); g.stroke();
-  $('waveTitle').textContent = `Breathing movement of person ${p.id} (echo at ${p.distCm.toFixed(0)} cm), last ${r.T.toFixed(0)} s – grey = no breathing movement`;
+  const dis = r.byK[p.k].dis, mz = []; for (let i = 0; i < dis.length; i++) if (dis[i]) { let j = i; while (j + 1 < dis.length && dis[j + 1]) j++; mz.push([t[i], t[j]]); i = j; }
+  const ax = axes(g, w, h, [t[0], 0], [-lim, lim], { zones, zones2: mz, xl: 's', yl: 'mm', xf: v => v.toFixed(0) });
+  const yc = v => Math.max(-lim, Math.min(lim, v));
+  g.strokeStyle = CSS(PCOL[(p.id - 1) % 3]); g.lineWidth = 2; g.beginPath(); t.forEach((tt, i) => i ? g.lineTo(ax.X(tt), ax.Y(yc(y[i]))) : g.moveTo(ax.X(tt), ax.Y(yc(y[i])))); g.stroke();
+  $('waveTitle').textContent = `Breathing movement of person ${p.id} (echo at ${p.distCm.toFixed(0)} cm), last ${r.T.toFixed(0)} s – grey = no breathing movement, orange = body movement (left out)`;
 }
 function drawRates() {
   const { g, w, h } = prep('rates'), now = live.hist.length ? live.hist[live.hist.length - 1].t : 0, ax = axes(g, w, h, [-300, 0], [0, 35], { xl: 's', yl: '/min', xf: v => v.toFixed(0) });
