@@ -49,7 +49,7 @@
       <label>Phone <select id="sonarMode"><option value="near" selected>Near you – 20–80 cm away (sonar)</option><option value="contact">On your body – no sonar, works while travelling</option><option value="room">In the room – up to 3 m (sonar)</option></select></label>
     </div>
     <div class="row">
-      <label>Sound <select id="bed"><option value="pink">Pink noise (waves)</option><option value="tanpura">Tanpura</option></select></label>
+      <label>Sound <select id="bed"><option value="auto" selected>Garden → raga → silence</option><option value="nature">Stream and birds</option><option value="raga">Tanpura and flute (raga)</option><option value="pink">Pink noise (waves)</option><option value="tanpura">Tanpura only</option></select></label>
       <label>Length <select id="len"><option value="480">8 min</option><option value="720" selected>12 min</option><option value="960">16 min</option><option value="1200">20 min</option></select></label>
     </div>
     <div class="row">
@@ -63,19 +63,30 @@
       </div>
       <label class="muted"><input type="checkbox" id="showDbg"> show measurement details on the session screen</label>
     </details>
+    <details><summary>Try one idea (testing)</summary>
+      <div class="row"><label>Ideas <select id="only">
+        <option value="all" selected>Everything</option><option value="classic">Classic guide only (no new ideas)</option>
+        <option value="nature">Only: birds that thin out as you calm</option><option value="raga">Only: raga phrases on the breath-out</option>
+        <option value="reward">Only: sound grows warmer + sigh bloom</option><option value="rock">Only: rock and settle</option>
+        <option value="rain">Only: rain that clears as you settle</option><option value="tour">Only: body tour in tones</option>
+        <option value="silence">Only: silent ending</option><option value="brace">Only: softening when tense</option></select></label></div>
+      <div class="muted">The breath guide always runs. Birds need “Garden” or “Stream”, raga phrases need “Garden” or “Tanpura and flute” – unless you test them alone.</div>
+    </details>
   </div>
   <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
   <div id="err"></div>
   <details>
     <summary>How a session works</summary>
     <ol>
-      <li><b>Opening (≈45 s):</b> three Oms and a bell, while the sonar quietly finds your breathing.</li>
-      <li><b>Listening:</b> a steady sound while it learns your natural pace, depth and how long you breathe in vs out.</li>
-      <li><b>Mirroring (≈1 min):</b> the sound rises as you breathe in and falls as you breathe out – it follows you.</li>
-      <li><b>Guiding:</b> the sound starts arriving a little slower than you, stretching the out-breath first. Each time your breath has followed for 3 breaths it slows by about 6%. If your breath doesn’t follow for 4 breaths it eases back; a pace you can’t follow twice becomes your limit for this session. It stops at the slowest pace you chose.</li>
-      <li><b>Depth:</b> a fuller breath makes the sound brighter. If your breaths get much bigger than at the start (more air per minute than at the start, which can make you dizzy), the sound turns gentler and the pace holds.</li>
-      <li><b>Releasing (≈1.5 min):</b> the guide fades out and the sound follows you again – this shows whether your breathing stays slow on its own.</li>
-      <li><b>Closing:</b> a bell and an Om, then a summary.</li>
+      <li><b>Opening (≈45 s):</b> three Oms and a bell, while the phone quietly finds your breathing.</li>
+      <li><b>Rock and settle:</b> the sound swings gently left and right like a pendulum and comes to rest – it keeps swinging while you still move, and settles as you settle. A soft rain fades as you become still and comes back gently if you move a lot (one twitch changes nothing).</li>
+      <li><b>Body tour:</b> one soft tone on each breath-out, rising step by step from the feet to the crown, then one chord for the whole body. Just let each part soften as the tone sounds.</li>
+      <li><b>Listening and mirroring:</b> it learns your pace, then the sound rises as you breathe in and falls as you breathe out. In “Garden”, birds and a stream; they thin out – fewer, lower, sparser – as your breath slows and your body is still.</li>
+      <li><b>Guiding:</b> the sound arrives a little slower than you. After 3 breaths that follow (or 2 that follow closely) it slows by 5%; if you don’t follow for 4 breaths it eases back; a pace you can’t follow twice becomes today’s limit. A flute phrase falls home on each breath-out. A long, unhurried breath-out makes the sound warmer, a layer at a time; a hurried one just pauses that. A spontaneous sigh gets a soft shimmer.</li>
+      <li><b>Safety:</b> if your breaths get much bigger (more air per minute than at the start, which can make you dizzy) the sound turns gentler and the pace holds. If you seem tense (quick shallow breaths, or fine shaking when the phone is on you) a soft falling wind plays and the pace holds.</li>
+      <li><b>Releasing (≈1 min):</b> the guide fades; the sound follows you again and sinks as you stay still.</li>
+      <li><b>Silence (≈2 min):</b> almost no sound (a faint bed stays). How you breathe here is the honest result.</li>
+      <li><b>Closing:</b> a bell at the end of a breath-out and an Om, then a summary. Sit for a moment and rise slowly.</li>
     </ol>
     <div class="muted">A relaxation experiment, not a medical device. If you feel dizzy or uncomfortable, just breathe normally – or hold Stop.</div>
   </details>
@@ -112,7 +123,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function corr(a, b) { const n = Math.min(a.length, b.length); if (n < 4) return 0; const ma = mean(a), mb = mean(b); let s = 0, sa = 0, sb = 0; for (let i = 0; i < n; i++) { s += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; } return s / Math.sqrt(sa * sb + 1e-30); }
 function skew(a) { const m = mean(a), s = sd(a); return s > 0 ? mean(a.map(v => ((v - m) / s) ** 3)) : 0; }
 
-const P = { OPEN: 'opening', LISTEN: 'listening', MIRROR: 'mirroring', LEAD: 'guiding', RELEASE: 'releasing', CLOSE: 'closing', DONE: 'done' };
+const P = { OPEN: 'opening', LISTEN: 'listening', MIRROR: 'mirroring', LEAD: 'guiding', RELEASE: 'releasing', SILENCE: 'silence', CLOSE: 'closing', DONE: 'done' };
 
 // Every number used below, in one place.
 const CFG = {
@@ -120,9 +131,13 @@ const CFG = {
   lpTau: 0.45,       // s – smoothing of the live breath signal (≈0.5 s lag)
   hyst: 0.3,         // a turning point counts once the signal has come back by 30% of the recent breath size
   hystMin: 0.06,     // mm – …but at least this much
-  stepUp: 1.06,      // pace step: breath period × 1.06 (≈6% slower)
+  stepUp: 1.05,      // pace step: breath period × 1.05 (≈5% slower) – a glide path, not a staircase
   followTol: 0.15,   // a breath 'follows' if its length is within ±15% of the guide's
-  followN: 3,        // breaths followed in a row before slowing further
+  followN: 3,        // breaths followed in a row before slowing further…
+  tightTol: 0.10,    // …or only 2 in a row when both are within ±10%
+  sighX: 1.7,        // a breath this many times the recent median depth = a sigh
+  braceRate: 0.85, braceDepth: 0.75,   // tense: breaths ≥15% shorter AND ≥25% shallower than the minute before, without body movement
+  jitX: 1.8,         // contact mode: fine shaking of the phone (tremor/heartbeat band) this many times your own usual level = tense
   missN: 4,          // breaths missed in a row before easing back
   guardV: 1.3,       // over-breathing guard: depth/length (air per minute) above 1.3× the start
   fiEnd: 0.4,        // inhale share the guide moves towards (4 s in : 6 s out)
@@ -134,12 +149,17 @@ class Coach {
     this.L = o.lengthS || 720; this.targetRate = o.targetRate || 6;
     this.unit = o.unit || 'mm';   // 'mm' = sonar (distance), '°' = contact mode (tilt of the phone on the body)
     this.U = this.unit === '°' ? { hystMin: 0.008, minDepth: 0.03, minSpan: 0.01 } : { hystMin: CFG.hystMin, minDepth: 0.08, minSpan: 0.05 };
-    this.openS = o.openS ?? 45; this.listenMaxS = o.listenMaxS ?? 150; this.mirrorS = o.mirrorS ?? 60; this.releaseS = o.releaseS ?? 100; this.closeS = o.closeS ?? 45;
+    this.openS = o.openS ?? 45; this.listenMaxS = o.listenMaxS ?? 150; this.mirrorS = o.mirrorS ?? 60; this.closeS = o.closeS ?? 45;
+    this.silenceS = o.silenceS ?? (this.L >= 700 ? 120 : 75);   // the silent ending: no guide, almost no sound – how you breathe here is the honest result
+    this.releaseS = o.releaseS ?? (this.silenceS > 0 ? (this.L >= 700 ? 70 : 60) : 100);
+    this.braceHold = o.braceHold ?? true;   // hold the pace while you seem tense
     this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
     this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
     this.pol = -1; this.polSrc = 'assumed'; this.polVotes = 0; this.polScore = 0;   // pol −1: breathing in moves the chest towards the phone (phone in front)
     this.base = null; this.pacer = null; this.minPacerRate = null; this.fc = 0; this.nf = 0; this.backs = {}; this.ceilT = null; this.guard = false; this.bright = 1;
     this.pacHist = []; this.follow = []; this.log = []; this.events = []; this.lastLogE = -1; this.allBreaths = []; this.summary = null;
+    // stillness: body-movement episodes (start times), the last moving moment, sighs, tense spells
+    this.moveEvents = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
   _resetSignal() { this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; }
@@ -208,6 +228,15 @@ class Coach {
       const dv = u.map((x, k) => x - this.u0[k]); this.var3 = this.var3 || [0, 0, 0]; for (let k = 0; k < 3; k++) this.var3[k] += 0.01 * (dv[k] * dv[k] - this.var3[k]);
       const kk = this.var3.indexOf(Math.max(...this.var3)); v = Math.asin(clamp(dv[kk], -1, 1)) * 180 / Math.PI;
     }
+    if (bin.w) {   // fine shaking: change of rotation rate from one 0.1 s bin to the next (tremor, heartbeat), smoothed over ~2 s
+      const calmBin = !jump && speed < 5 && bin.t > this.moveUntil + 4;   // not during or just after a body movement (that shakes the phone too)
+      if (this.prevW && calmBin) { const j = Math.hypot(bin.w[0] - this.prevW[0], bin.w[1] - this.prevW[1], bin.w[2] - this.prevW[2]); this.jit += 0.05 * (Math.min(j, 3) - this.jit); }
+      this.prevW = bin.w.slice();
+      if (calmBin) { this.jitN = (this.jitN || 0) + 1; if (this.jitN % 5 === 0) { this.jitHist.push(this.jit); if (this.jitHist.length > 240) this.jitHist.shift(); } }
+      const jb = this.jitHist.length >= 60 ? pct(this.jitHist, 0.3) : null;
+      this.jitTense = jb !== null && jb > 0 && this.jit > CFG.jitX * jb && calmBin;
+      if (this.jitTense) { this.jitRun = (this.jitRun || 0) + dt; if (this.jitRun >= 5) this._brace(bin.t, 'fine shaking'); } else this.jitRun = 0;
+    }
     this.spd = this.spd || []; this.spd.push(speed); if (this.spd.length > 10) this.spd.shift(); const roll = Math.sqrt(mean(this.spd.map(x => x * x)));
     this.rolls.push(roll); if (this.rolls.length > 600) this.rolls.shift();
     this._push(bin.t, v, jump || roll > Math.max(5, 2.5 * pct(this.rolls, 0.3)) || this.trkState === 'moving', dt);
@@ -219,7 +248,7 @@ class Coach {
     this.slow += (1 - Math.exp(-dt / CFG.hpTau)) * (d - this.slow);
     this.lpv += (1 - Math.exp(-dt / CFG.lpTau)) * ((d - this.slow) - this.lpv);
     this.sig.push({ t, v: this.lpv }); while (this.sig.length && this.sig[0].t < t - 45) this.sig.shift();
-    if (disturbed) this.moveUntil = t + 1.5;
+    if (disturbed) { if (t >= this.moveUntil) this.moveEvents.push(t); this.lastMoveT = t; this.moveUntil = t + 1.5; if (this.moveEvents.length > 2000) this.moveEvents.shift(); }
     this.movingNow = t < this.moveUntil;
     if (this.movingNow) { this.distSince = true; this.cand = null; return; }   // breaths across movement are not used
     this._turning(t, this.lpv);
@@ -241,6 +270,12 @@ class Coach {
     this.ext.push({ t: c.t, v: c.v, max: c.max, dist: this.distSince }); this.distSince = false; if (this.ext.length > 300) this.ext.shift();
     this.cand = next;
     this._polarityFromShape();
+    // a sigh: a breath-in much bigger than the recent ones – noticed at its top, so the sound can answer during its long breath-out
+    const n = this.ext.length; if (n >= 2 && !this._isStart(this.ext[n - 1]) && !this.ext[n - 2].dist && this.breaths.length >= 4) {
+      const amp = Math.abs(this.ext[n - 1].v - this.ext[n - 2].v), md = med(this.breaths.slice(-6).map(b => b.depth));
+      const lastS = this.sighs.length ? this.sighs[this.sighs.length - 1].t : -1e9;
+      if (md > 0 && amp >= CFG.sighX * md && this.lastT - this.ext[n - 1].t < 3 && this.ext[n - 1].t - lastS > 20) { this.sighs.push({ t: this.ext[n - 1].t, x: amp / md }); this.ev(this.ext[n - 1].t, `a sigh (${(amp / md).toFixed(1)}× a usual breath)`); }
+    }
     const b = this._breathEndingAt(this.ext.length - 1);
     if (b) { this.breaths.push(b); this.allBreaths.push(b); this._onBreath(b); }
   }
@@ -307,16 +342,27 @@ class Coach {
     return ph < p.fi ? 0.5 - 0.5 * Math.cos(Math.PI * ph / p.fi) : 0.5 + 0.5 * Math.cos(Math.PI * (ph - p.fi) / (1 - p.fi));
   }
   // after each breath while guiding: follow → slower; miss → ease back; too much air → hold
+  _brace(t, why) {
+    if (!this.bracing) { this.braceN++; this.ev(t, `you seem tense (${why}) – the sound softens${this.braceHold && this.phase === P.LEAD ? ', pace held' : ''}`); }
+    this.bracing = true; this.braceUntil = Math.max(this.braceUntil, t + 15);
+  }
   _onBreath(b) {
     const t = b.t + b.T;
     if (this.base) this.bright = clamp(b.depth / this.base.depth, 0.6, 1.5);
+    // tense: the last 3 breaths clearly shorter and shallower than the minute before, while the body is still
+    if (this.base && this.breaths.length >= 8 && (this.phase === P.MIRROR || this.phase === P.LEAD)) {   // not after the guide stops: breathing a bit quicker on your own is normal
+      const R = this.breaths.slice(-3), ref = this.breaths.filter(x => x.t >= t - 90 && x.t + x.T <= R[0].t);
+      const still = this.lastMoveT === null || t - this.lastMoveT > 20;
+      if (ref.length >= 3 && still && med(R.map(x => x.T)) <= CFG.braceRate * med(ref.map(x => x.T)) && med(R.map(x => x.depth)) <= CFG.braceDepth * med(ref.map(x => x.depth))) this._brace(t, 'quicker, shallower breaths');
+    }
     if (this.phase !== P.LEAD || !this.pacer || this.openLoop || !this.base || this.state === 'moving' || this.state === 'none' || this.state === 'lost') return;
-    const p = this.pacer, last2 = this.breaths.slice(-2), ratio = mean(last2.map(x => x.T)) / p.T, ok = Math.abs(ratio - 1) <= CFG.followTol;
+    const p = this.pacer, last2 = this.breaths.slice(-2), ratio = mean(last2.map(x => x.T)) / p.T, ok = Math.abs(ratio - 1) <= CFG.followTol, tight = Math.abs(ratio - 1) <= CFG.tightTol;
     const R = this.breaths.slice(-3), V = mean(R.map(x => x.depth / x.T));
     const wasGuard = this.guard; this.guard = R.length >= 2 && V > CFG.guardV * this.base.V;
     if (this.guard && !wasGuard) this.ev(t, 'breaths much bigger than at the start – sound gentler, pace held');
     this.follow.push({ t, ok, ratio, pacerT: p.T });
-    if (ok) { this.fc++; this.nf = 0; } else { this.nf++; this.fc = 0; }
+    if (ok) { this.fc++; this.nf = 0; this.ft = tight ? this.ft + 1 : 0; } else { this.nf++; this.fc = 0; this.ft = 0; }
+    const hold = this.guard || (this.bracing && this.braceHold);
     const cap = Math.min(60 / this.targetRate, this.ceilT ?? Infinity), userT = med(this.breaths.slice(-3).map(x => x.T)), rU = userT / p.T;   // median of 3: one sigh doesn't count
     this.farFast = rU < 0.8 ? (this.farFast || 0) + 1 : 0; this.farSlow = rU > 1.2 ? (this.farSlow || 0) + 1 : 0;
     if (this.farFast >= 2) {   // breathing much faster than the guide: it is too far ahead – meet them just below their pace
@@ -324,12 +370,12 @@ class Coach {
       p.pendingT = T2; p.pendingFi = p.fi; this.farFast = this.nf = this.fc = 0;
       this.ev(t, `breathing faster than the guide – guide moved to ${(60 / T2).toFixed(1)}/min`); return;
     }
-    if (this.farSlow >= 3 && !this.guard) {   // already slower than the guide: follow them down, ≤12% per move (not past the slowest pace / their limit)
+    if (this.farSlow >= 3 && !hold) {   // already slower than the guide: follow them down, ≤12% per move (not past the slowest pace / their limit)
       const T2 = Math.min(cap, userT, p.T * 1.12); if (T2 > p.T + 0.05) { p.pendingT = T2; p.pendingFi = p.fi + 0.3 * (CFG.fiEnd - p.fi); this.farSlow = this.nf = this.fc = 0;
         this.ev(t, `you're slower than the guide – guide follows you to ${(60 / T2).toFixed(1)}/min`); return; }
     }
-    if (this.fc >= CFG.followN && !this.guard && p.T < cap - 0.05) {
-      const T2 = Math.min(cap, p.T * CFG.stepUp); p.pendingT = T2; p.pendingFi = p.fi + 0.3 * (CFG.fiEnd - p.fi); this.fc = 0;
+    if ((this.fc >= CFG.followN || this.ft >= 2) && !hold && p.T < cap - 0.05) {
+      const T2 = Math.min(cap, p.T * CFG.stepUp); p.pendingT = T2; p.pendingFi = p.fi + 0.3 * (CFG.fiEnd - p.fi); this.fc = 0; this.ft = 0;
       this.ev(t, `following – guiding slower: ${(60 / T2).toFixed(1)}/min`);
     } else if (this.nf >= CFG.missN) {
       const T2 = Math.max(this.base.T, p.T / CFG.stepUp), key = Math.round(p.T * 10); this.backs[key] = (this.backs[key] || 0) + 1;
@@ -354,7 +400,8 @@ class Coach {
   tick(t) {
     if (this.t0 === null) { this.t0 = t; this.phaseStart = t; this.phaseTimes[P.OPEN] = t; }
     this.lastTickT = t;
-    const e = t - this.t0, relS = this.L - this.closeS - this.releaseS, closeAt = this.L - this.closeS;
+    const e = t - this.t0, closeAt = this.L - this.closeS, silAt = closeAt - this.silenceS, relS = silAt - this.releaseS;
+    if (this.bracing && t > this.braceUntil) { this.bracing = false; this.ev(t, 'tension eased'); }
     const go = (ph, msg) => { this.phase = ph; this.phaseStart = t; this.phaseTimes[ph] = t; this.ev(t, msg); };
     switch (this.phase) {
       case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
@@ -371,7 +418,8 @@ class Coach {
         }
         if (e >= relS) go(P.RELEASE, 'releasing – the guide fades, the sound follows you again');
         break;
-      case P.RELEASE: if (e >= closeAt) go(P.CLOSE, 'closing'); break;
+      case P.RELEASE: if (e >= silAt) { if (this.silenceS > 0) go(P.SILENCE, 'silence – the sound almost stops; breathe on your own'); else go(P.CLOSE, 'closing'); } break;
+      case P.SILENCE: if (e >= closeAt) go(P.CLOSE, 'closing'); break;
       case P.CLOSE: if (e >= this.L) { go(P.DONE, 'session complete'); this.summary = this._summary(t); } break;
     }
     const live = this.livePos(t); let pos = 0.3, swell = 0, src = 'steady';
@@ -380,15 +428,18 @@ class Coach {
     else if (this.phase === P.RELEASE) {
       const pp = this.pacerPos(t), w = clamp((t - this.phaseStart) / (0.65 * this.releaseS), 0, 1);
       if (live !== null) { pos = (1 - w) * pp + w * live; swell = 1; src = w < 1 ? 'guide → you' : 'you'; } else { pos = pp; swell = 1 - 0.7 * w; src = 'guide (fading)'; }
-    } else if (this.phase === P.CLOSE) { const w = clamp((t - this.phaseStart) / this.closeS, 0, 1); pos = live !== null ? live : 0.3; swell = 1 - w; src = 'closing'; }
+    } else if (this.phase === P.SILENCE) { const w = clamp((t - this.phaseStart) / 20, 0, 1); pos = live !== null ? live : 0.3; swell = live !== null ? 1 - w : 0; src = 'silence'; }
+    else if (this.phase === P.CLOSE) { pos = 0.3; swell = 0; src = 'closing'; }
     else if (this.phase === P.DONE) { pos = 0; swell = 0; }
     if (this.pacer && (this.phase === P.LEAD || this.phase === P.RELEASE)) { this.pacHist.push({ t, pos: this.pacerPos(t) }); while (this.pacHist.length && this.pacHist[0].t < t - 60) this.pacHist.shift(); }
     const bright = this.guard ? Math.min(this.bright, 0.8) : this.bright; if (this.guard) swell *= 0.75;
     const lb = this.breaths[this.breaths.length - 1], lastRate = lb && t - (lb.t + lb.T) < 25 ? lb.rate : null;
     if (Math.floor(e) > this.lastLogE) { this.lastLogE = Math.floor(e);
-      this.log.push({ e: Math.floor(e), phase: this.phase, src, pos, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, rate: lastRate, depth: lb ? lb.depth : null, state: this.state, dist: this.lockDist, pol: this.pol, polSrc: this.polSrc, fc: this.fc, nf: this.nf, guard: this.guard });
+      this.log.push({ e: Math.floor(e), phase: this.phase, src, pos, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, rate: lastRate, depth: lb ? lb.depth : null, state: this.state, dist: this.lockDist, pol: this.pol, polSrc: this.polSrc, fc: this.fc, nf: this.nf, guard: this.guard, bracing: this.bracing, moves: this.moveEvents.length, jit: this.jit });
       if (this.log.length > 4000) this.log.shift(); }
-    return { phase: this.phase, e, pos, swell, bright, src, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, lastRate, state: this.state, guard: this.guard, openLoop: this.openLoop, locked: this.lockId !== null, dist: this.lockDist };
+    const known = this.lockId !== null && t - this.lastSampleT < 2, stillFor = !known ? null : this.movingNow ? 0 : t - Math.max(this.lastMoveT ?? this.lockT ?? t, this.lockT ?? -1e9);
+    return { phase: this.phase, e, pos, swell, bright, src, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, lastRate, state: this.state, guard: this.guard, openLoop: this.openLoop, locked: this.lockId !== null, dist: this.lockDist,
+      known, moving: known && this.movingNow, stillFor, bracing: this.bracing };
   }
   finish(t) { if (this.phase !== P.DONE) { this.phase = P.DONE; this.phaseTimes[P.DONE] = t; this.ev(t, 'stopped'); this.summary = this._summary(t); } return this.summary; }
 
@@ -399,7 +450,16 @@ class Coach {
     const leadEnd = pt[P.RELEASE] ?? tEnd, leadStart = pt[P.LEAD] ?? leadEnd;
     const ok = this.follow.filter(f => f.ok).length;
     const m = this.base !== null;   // nothing reported from breaths unless a steady baseline was measured
-    return { base: this.base, guided: m ? st(inR(Math.max(leadStart, leadEnd - 120), leadEnd)) : null, own: m && pt[P.RELEASE] ? st(inR(pt[P.RELEASE] + 0.4 * this.releaseS, tEnd)) : null,
+    // on your own: in the silence (after its first 20 s) if there was one, else the second half of releasing
+    const own = !m ? null : pt[P.SILENCE] ? st(inR(pt[P.SILENCE] + 20, pt[P.CLOSE] ?? tEnd)) : pt[P.RELEASE] ? st(inR(pt[P.RELEASE] + 0.4 * this.releaseS, tEnd)) : null;
+    // stillness from the per-second log (only seconds where the body was measured), after the opening
+    const Lg = this.log.filter(r => r.e >= this.openS && r.state !== 'none'), mv = r => r.state === 'moving';
+    let settle = null; for (let i = 0; i < Lg.length; i++) { const w = Lg.filter(r => r.e >= Lg[i].e && r.e < Lg[i].e + 30); if (w.length >= 25 && !w.some(mv)) { settle = Lg[i].e - this.openS; break; } }
+    const after = settle === null ? [] : Lg.filter(r => r.e >= settle + this.openS), endE = Math.floor((pt[P.CLOSE] ?? tEnd) - this.t0);
+    const evIn = (a, b) => this.moveEvents.filter(x => x - this.t0 >= a && x - this.t0 < b).length;
+    return { base: this.base, guided: m ? st(inR(Math.max(leadStart, leadEnd - 120), leadEnd)) : null, own, ownWhere: pt[P.SILENCE] ? 'silence' : 'release',
+      settleS: settle, stillShare: after.length ? after.filter(r => !mv(r)).length / after.length : null, measuredS: Lg.length,
+      movesFirst3: Lg.length ? evIn(this.openS, this.openS + 180) : null, movesLast3: Lg.length ? evIn(endE - 180, endE) : null, sighs: this.sighs.length, braceN: this.braceN,
       minPacerRate: this.minPacerRate, followPct: this.follow.length ? ok / this.follow.length : null, nBreaths: B.length, openLoop: this.openLoop, measured: this.base !== null,
       polSrc: this.polSrc, ceilRate: this.ceilT ? 60 / this.ceilT : null, minutes: (tEnd - this.t0) / 60 };
   }
@@ -409,7 +469,207 @@ return { Coach, P, CFG, pct, med };
 if (typeof module !== 'undefined') module.exports = Coach;
 </script>
 
-<!-- ================= sounds: pink noise / tanpura bed, Om, bell (all below 7 kHz, so the 17–20 kHz sonar stays clean) ================= -->
+<!-- ================= Conductor: turns the coach's view (breath, stillness, phase) into sound layers and timed cues (no DOM; also run by the Node tests) ================= -->
+<script id="conductor">
+const Conductor = (() => {
+'use strict';
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function pct(a, q) { const b = Array.from(a).sort((x, y) => x - y); if (!b.length) return NaN; const i = (b.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return b[lo] + (b[hi] - b[lo]) * (i - lo); }
+const med = a => pct(a, 0.5);
+// Raga Bhupali (Sa Re Ga Pa Dha – no komal notes), semitones from Sa. Every phrase falls home to Sa, like a breath-out.
+const SW = { '.P': -5, '.D': -3, S: 0, R: 2, G: 4, P: 7, D: 9, "S'": 12 };
+const PHRASES = [   // stage 0 low and close to Sa · 1 middle · 2 reaching up (alap opens slowly, then comes home)
+  [['S'], ['.D', 'S'], ['R', 'S'], ['.P', '.D', 'S'], ['.D', 'S', 'R', 'S'], ['S', '.D', '.P', '.D', 'S']],
+  [['G', 'R', 'S'], ['R', 'G', 'R', 'S'], ['G', 'P', 'G', 'R', 'S'], ['.D', 'S', 'R', 'G', 'R', 'S'], ['R', 'G', 'P', 'G', 'R', 'S']],
+  [['P', 'G', 'R', 'S'], ['D', 'P', 'G', 'R', 'S'], ['G', 'P', 'D', 'P', 'G', 'R', 'S'], ["S'", 'D', 'P', 'G', 'R', 'S'], ['P', 'D', "S'", 'D', 'P', 'G', 'R', 'S']]];
+const FLUTE_SA = 277.18, TANPURA_SA = 138.59;
+const TOUR = [0, 2, 4, 7, 9, 12, 14, 16];   // body tour: feet → legs → belly → chest → hands → shoulders → face → crown, rising step by step
+const TOUR_NAMES = ['feet', 'legs', 'belly', 'chest', 'hands', 'shoulders', 'face', 'crown'];
+// What each test choice switches on. 'all' = everything that fits the chosen sound.
+const ONLY = { all: null, classic: [], nature: ['birds', 'thin'], raga: ['raga'], reward: ['reward'], rock: ['rock'], rain: ['rain'], tour: ['tour'], silence: ['silence'], brace: ['brace'] };
+const MODS = ['birds', 'thin', 'raga', 'reward', 'rock', 'rain', 'tour', 'silence', 'brace'];
+const FLOOR = 0.09;   // the silence is never total (tinnitus): a faint bed stays
+
+class Conductor {
+  constructor(o = {}) {
+    this.bed = o.bed || 'auto'; this.only = o.only || 'all'; this.seed = o.seed || 4242;
+    const list = ONLY[this.only] === undefined ? null : ONLY[this.only]; this.on = {};
+    for (const m of MODS) this.on[m] = list === null ? true : list.includes(m);
+    if (list === null) { this.on.birds = this.on.thin = this.bed === 'auto' || this.bed === 'nature'; this.on.raga = this.bed === 'auto' || this.bed === 'raga'; }
+    this.water = this.bed === 'auto' || this.bed === 'nature';
+    this.hasDrone = this.bed === 'auto' && this.on.raga;   // auto: the tanpura joins under the water when the raga starts
+    this.tLast = null; this.tauS = 1; this.calm = 0; this.relQ = 1; this.rainU = 1; this.moveRun = 0; this.growth = 0; this.droneL = 0;
+    this.rock = { t0: null, A: 0, done: !this.on.rock, settleS: null };
+    this.tour = { i: 0, lastAt: -1e9, lastOn: -1e9, done: !this.on.tour, t0: null };
+    this.phr = { lastOn: -1e9, k: 0, last: null, n: 0 };
+    this.lastBreathT = -1e9; this.nSigh = 0; this.lastBloom = -1e9; this.lastSoften = -1e9; this.bellDone = false;
+    this.counts = { bird: 0, phrase: 0, tour: 0, bloom: 0, soften: 0, rewarded: 0, paused: 0 };
+    this.sndLog = []; this.log = []; this.lastLogE = -1; this.silStart = null; this.closeStart = null;
+  }
+  rnd() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
+  note(e, type, detail) { this.sndLog.push({ e, type, detail }); if (this.sndLog.length > 3000) this.sndLog.shift(); }
+
+  // The breath-out to time things to: the guide's (known exactly) or the person's own (seen ~0.5–1 s late, or predicted from their last breaths)
+  exhale(coach, st, t) {
+    const p = coach.pacer;
+    if (p && (st.phase === 'guiding' || (st.phase === 'releasing' && st.src !== 'you'))) {
+      const on = p.start + p.fi * p.T, end = p.start + p.T;
+      if (t <= on + 0.3) return { on, end, Te: end - on, src: 'guide' };
+      const T2 = p.pendingT || p.T, fi2 = p.pendingFi ?? p.fi;
+      return { on: end + fi2 * T2, end: end + T2, Te: (1 - fi2) * T2, src: 'guide' };
+    }
+    if (!st.known || st.moving) return null;
+    const E = coach.ext, B = coach.breaths.slice(-5); if (!E.length || B.length < 2) return null;
+    let pk = null; for (let i = E.length - 1; i >= Math.max(0, E.length - 3); i--) if (!coach._isStart(E[i])) { pk = E[i]; break; }
+    if (!pk) return null;
+    const Te = med(B.map(b => b.Te)), T = med(B.map(b => b.T));
+    if (t - pk.t < Te) return { on: pk.t, end: pk.t + Te, Te, src: 'you' };
+    let on = pk.t + T; while (on + Te < t) on += T;
+    return { on, end: on + Te, Te, src: 'you (predicted)' };
+  }
+
+  // call after coach.tick(t), ~10× per second. Returns layer levels (0…1, the page scales and smooths them) and new cues (times on the coach clock).
+  update(coach, st, t) {
+    const dt = this.tLast === null ? 0.1 : clamp(t - this.tLast, 0, 0.5); this.tLast = t;
+    const ph = st.phase, e = st.e, cues = [], openS = coach.openS;
+    const active = ph === 'mirroring' || ph === 'guiding' || ph === 'releasing';
+    if (ph === 'silence' && this.silStart === null) this.silStart = t;
+    if (ph === 'closing' && this.closeStart === null) this.closeStart = t;
+
+    // 1. calm (0…1): how far the breath has slowed towards the goal, how long the body has been still, how far the session is
+    const runS = Math.max(60, coach.L - openS - coach.closeS - coach.silenceS), cT = clamp((e - openS) / runS, 0, 1);
+    const base = coach.base, cB = base && st.lastRate ? clamp((base.rate - st.lastRate) / Math.max(1, base.rate - coach.targetRate), 0, 1) : null;
+    const still = st.stillFor === null ? null : clamp((st.stillFor - 5) / 60, 0, 1);
+    this.calm = clamp(0.55 * (cB ?? cT) + 0.25 * cT + 0.2 * (still ?? cT), 0, 1);
+    // 'temperature' (simulated annealing): a busy soundscape at first catches a busy mind; it cools – fewer, lower, sparser sounds – as you calm
+    const tau = this.on.thin ? 1 - 0.85 * this.calm : 0.6; this.tauS += (1 - Math.exp(-dt / 10)) * (tau - this.tauS);
+
+    // 2. rock and settle (Dogen: rock left and right, smaller and smaller, then sit still): the sound swings like a pendulum that comes to rest –
+    //    it keeps swinging gently while you still move, and settles as you settle
+    let pan = 0, rockG = 1, rockC = 1;
+    if (!this.rock.done && e >= openS - 2) {
+      if (this.rock.t0 === null) { this.rock.t0 = t; this.note(e, 'rock', 'start'); }
+      const age = t - this.rock.t0, moving = st.moving || (st.stillFor !== null && st.stillFor < 3);
+      if (age < 4) this.rock.A = 0.85 * age / 4;
+      else if (age > 85) this.rock.A *= Math.exp(-dt / 2);
+      else if (!moving || age > 60) this.rock.A *= Math.exp(-dt / 10);
+      if (age > 8 && this.rock.A < 0.03) { this.rock.done = true; this.rock.A = 0; this.rock.settleS = age; this.note(e, 'rock', `came to rest after ${age.toFixed(0)} s`); }
+      const sw = Math.sin(2 * Math.PI * age / 5);   // one swing left–right–left every 5 s (0.2 Hz, like slow rocking)
+      pan = this.rock.A * sw; rockG = 1 - 0.3 * this.rock.A * sw * sw; rockC = 1 - 0.4 * this.rock.A * sw * sw;
+    }
+
+    // 3. body tour (Yoga Nidra / kayotsarga, part by part; high pitch feels 'higher'): one soft tone per breath-out, rising from the feet to the crown,
+    //    then one chord for the whole body (Anapanasati: 'sensitive to the entire body')
+    if (!this.tour.done && this.rock.done && e >= openS + 3 && ph !== 'silence' && ph !== 'closing' && ph !== 'done') {
+      if (this.tour.t0 === null) { this.tour.t0 = t; this.note(e, 'tour', 'start'); }
+      const x = this.exhale(coach, st, t); let at = null;
+      if (x && x.on > this.tour.lastOn + 0.5 && x.on <= t + 0.6 && x.on >= t - (x.src === 'guide' ? 0.3 : 1.6) && x.on - this.tour.lastAt >= 4.5) at = Math.max(x.on, t + 0.05);
+      else if (!x && t - this.tour.lastAt >= 6.5) at = t + 0.05;
+      if (at !== null) {
+        this.tour.lastAt = at; this.tour.lastOn = x ? x.on : at;
+        if (this.tour.i < TOUR.length) { const k = this.tour.i++; cues.push({ type: 'tour', at, f: TANPURA_SA * Math.pow(2, TOUR[k] / 12) }); this.counts.tour++; this.note(e, 'tour', TOUR_NAMES[k]); }
+        else { cues.push({ type: 'tourChord', at, f: TANPURA_SA }); this.tour.done = true; this.note(e, 'tour', 'whole body'); }
+      }
+    }
+    const tourBusy = !this.tour.done && this.tour.t0 !== null;
+
+    // 4. new breaths: the longer your breath-out has become (median of 3, compared with your start and the slowest pace's breath-out), the warmer the sound –
+    //    one layer at a time (6 steps). It never goes back: a hurried breath only pauses it – never punished.
+    for (const b of coach.allBreaths) {
+      if (b.t <= this.lastBreathT) continue; this.lastBreathT = b.t;
+      if (!this.on.reward || !base || !active || st.guard || st.bracing) continue;
+      const R = coach.allBreaths.filter(x => x.t <= b.t).slice(-3); if (R.length < 3) continue;
+      const prev = coach.allBreaths.filter(x => x.t < b.t).slice(-5);
+      if (prev.length >= 3 && b.T < 0.9 * med(prev.map(x => x.T))) { this.counts.paused++; continue; }
+      const te0 = (1 - base.fi) * base.T, te1 = 0.6 * 60 / coach.targetRate, g = Math.floor(6 * clamp((med(R.map(x => x.Te)) - te0) / Math.max(0.5, te1 - te0), 0, 1)) / 6;
+      if (g > this.growth + 1e-9) { this.growth = g; this.counts.rewarded++; this.note(st.e, 'warmth', `layer ${Math.round(g * 6)} of 6`); }
+    }
+    // a spontaneous sigh: a soft bloom during its long breath-out (unannounced; not while breathing too much; at most every 90 s)
+    while (this.nSigh < coach.sighs.length) {
+      const s = coach.sighs[this.nSigh++];
+      if (this.on.reward && !st.guard && active && t - this.lastBloom > 90 && t - s.t < 3) { this.lastBloom = t; cues.push({ type: 'bloom', at: t + 0.05 }); this.counts.bloom++; this.note(e, 'bloom', `sigh ${s.x.toFixed(1)}×`); }
+    }
+    // tense (shallow quick breaths or fine shaking while still): a soft falling wind on the next breath-out, at most every 45 s
+    if (this.on.brace && st.bracing && t - this.lastSoften > 45 && (active || ph === 'listening')) {
+      const x = this.exhale(coach, st, t), at = x && x.on > t - 0.3 && x.on < t + 6 ? Math.max(x.on, t + 0.05) : t + 0.05;
+      this.lastSoften = t; cues.push({ type: 'soften', at, dur: clamp(x ? x.Te : 4, 2.5, 7) }); this.counts.soften++; this.note(e, 'soften', 'tense');
+    }
+
+    // 5. raga alap: on a breath-out, one phrase that falls home to Sa as the breath-out ends (slow, no beat; phrases ~ one breath long)
+    if (this.on.raga && active && !tourBusy && !st.moving) {
+      const x = this.exhale(coach, st, t);
+      if (x && x.on > this.phr.lastOn + 1 && x.on <= t + 0.6 && x.on >= t - (x.src === 'guide' ? 0.3 : 1.6)) {
+        this.phr.lastOn = x.on; const k = ++this.phr.k;
+        const relF = ph === 'releasing' ? clamp((t - coach.phaseStart) / coach.releaseS, 0, 1) : 0;
+        const play = ph === 'mirroring' ? k % 3 !== 0 : ph === 'guiding' ? (x.Te >= 2.4 || k % 2 === 0) : (relF < 0.5 ? k % 2 === 0 : k % 3 === 0);
+        if (play) {
+          const leadF = ph === 'guiding' ? clamp((t - coach.phaseStart) / Math.max(60, runS * 0.6), 0, 1) : 0;
+          let stage = ph === 'mirroring' ? 0 : ph === 'releasing' ? (relF < 0.4 ? 1 : 0) : Math.min(2, Math.floor(2.99 * Math.max(leadF, cB ?? 0)));
+          if (st.bracing || st.guard) stage = 0;
+          const start = Math.max(x.on, t + 0.05), span = x.end - start, maxN = Math.max(1, Math.floor((span - 0.3) / 0.85));
+          let cand = []; for (let s = stage; s >= 0 && !cand.length; s--) cand = PHRASES[s].filter(q => q.length <= maxN);
+          if (!cand.length) cand = [['S']];
+          let pick = cand[Math.floor(this.rnd() * cand.length)]; if (cand.length > 1 && pick === this.phr.last) pick = cand[(cand.indexOf(pick) + 1) % cand.length]; this.phr.last = pick;
+          // durations: the first note lingers, the last (Sa) lands for the end of the breath-out and fades into the breath-in
+          const n = pick.length, lastD = n === 1 ? span : Math.max(0.8, 0.35 * span), w = pick.slice(0, -1).map((_, i) => (i === 0 ? 1.3 : 1) * (0.85 + 0.3 * this.rnd())), ws = w.reduce((a, b) => a + b, 0);
+          const notes = pick.map((nm, i) => ({ f: FLUTE_SA * Math.pow(2, SW[nm] / 12), d: i === n - 1 ? lastD : (span - lastD) * w[i] / ws, nm }));
+          const gain = ph === 'releasing' ? 0.8 - 0.4 * relF : 1;
+          cues.push({ type: 'phrase', at: start, notes, gain }); this.counts.phrase++; this.phr.n++; this.note(e, 'phrase', pick.join(' ') + ` (${span.toFixed(1)} s)`);
+        }
+      }
+    }
+
+    // 6. birds: chance per moment falls with the temperature; when cool only the low, slow doves remain (narrower pitch range, kinder to older ears)
+    if (this.on.birds && e > openS - 6 && (active || ph === 'listening' || ph === 'opening')) {
+      const lam = 0.2 * Math.pow(this.tauS, 1.6) * (st.moving ? 0.5 : 1);
+      if (this.rnd() < lam * dt) {
+        const r = this.rnd(), T = this.tauS, kind = T > 0.6 ? (r < 0.4 ? 'dove' : r < 0.78 ? 'bulbul' : 'chirp') : T > 0.35 ? (r < 0.65 ? 'dove' : 'bulbul') : 'dove';
+        cues.push({ type: 'bird', at: t + 0.05 + 0.3 * this.rnd(), kind, seed: 1 + Math.floor(this.rnd() * 1e6), gain: 0.6 + 0.4 * this.rnd(), pan: (2 * this.rnd() - 1) * 0.7, dist: this.rnd() });
+        this.counts.bird++; this.note(e, 'bird', kind);
+      }
+    }
+
+    // 7. the end: stillness lets the sound sink while releasing; then the silence (a faint floor stays); then a bell on a breath-out, an Om
+    let q = 1; if (this.on.silence && ph === 'releasing' && st.stillFor !== null) q = 1 - 0.5 * clamp((st.stillFor - 30) / 60, 0, 1);
+    this.relQ += (1 - Math.exp(-dt / 4)) * (q - this.relQ);
+    const silF = this.silStart === null ? 1 : Math.exp(-(t - this.silStart) / 12);
+    if (ph === 'closing' && !this.bellDone) {
+      this.bellDone = true; const x = this.exhale(coach, st, t), at = x && x.end > t + 0.3 && x.end < t + 8 ? x.end : t + 0.5;
+      cues.push({ type: 'bell', at }, { type: 'om', at: at + 7.5, dur: 11 }); this.note(e, 'bell', x ? 'at the end of a breath-out' : '');
+    }
+
+    // 8. layer levels
+    const fadeIn = clamp(e / 25, 0, 1), mix = st.swell * st.pos + (1 - st.swell) * 0.35, br = clamp(st.bright, 0.6, 1.4);
+    let bed = fadeIn * (0.3 + 0.7 * mix) * rockG * this.relQ, cut = Math.min(5000, 280 * Math.pow(2, 1 + 2.8 * mix * br)) * rockC;
+    let bub = this.water ? 0.25 + 0.75 * this.tauS : 0, rain = 0, pad = this.on.reward ? 0.55 * Math.pow(this.growth, 0.8) * (0.85 + 0.15 * mix) : 0, padCut = 350 + 900 * this.growth;
+    if (st.bracing && this.on.brace) { pad = Math.max(pad, 0.25) * 1.2; padCut = 300; }   // tense: warmer, darker
+    const droneT = this.hasDrone && (ph === 'guiding' || ph === 'releasing') ? 0.45 : 0; this.droneL += (1 - Math.exp(-dt / 8)) * (droneT - this.droneL);
+    let drone = this.droneL;
+    if (this.on.rain) {   // rain that clears as you settle: one twitch changes nothing; two within 20 s, or moving > 2 s, brings it back gently
+      this.moveRun = st.moving ? this.moveRun + dt : 0;
+      const recent = coach.moveEvents.filter(x => t - x < 20).length, u = st.known ? (recent >= 2 || this.moveRun > 2 ? 1 : 0) : 0;
+      if (e >= openS) this.rainU += (1 - Math.exp(-dt / (u > this.rainU ? 4 : st.known ? 18 : 40))) * (u - this.rainU);   // full until the opening ends, then it clears
+      rain = (ph === 'opening' ? clamp((e - openS + 12) / 8, 0, 1) : 1) * this.rainU * (active || ph === 'listening' || ph === 'opening' ? 1 : 0);
+    }
+    bub *= fadeIn * this.relQ;
+    if (ph === 'silence') { bed = Math.max(FLOOR, bed * silF); bub *= silF; pad *= silF; drone *= silF; rain = 0; }
+    if (ph === 'closing') { const c = clamp((t - this.closeStart) / (0.6 * coach.closeS), 0, 1), out = clamp((coach.L - e) / 8, 0, 1); bed = (FLOOR + 0.07 * c) * out; cut = 500 + 700 * c; bub = this.water ? 0.15 * c * out : 0; pad = 0; drone = 0; rain = 0; }
+    if (ph === 'done') { bed = bub = pad = drone = rain = 0; }
+    const lv = { bed, cut, pan, bub, drone, rain, pad, padCut };
+
+    if (Math.floor(e) > this.lastLogE) { this.lastLogE = Math.floor(e);
+      this.log.push({ e: Math.floor(e), tau: this.tauS, calm: this.calm, rock: this.rock.A, rain, growth: this.growth, drone, relQ: this.relQ, bed, pad, bracing: st.bracing, stillFor: st.stillFor });
+      if (this.log.length > 4000) this.log.shift(); }
+    return { lv, cues };
+  }
+  summary() { return { ...this.counts, rockSettleS: this.rock.settleS, growth: this.growth, tourDone: this.tour.done && this.tour.t0 !== null }; }
+}
+return { Conductor, PHRASES, SW, ONLY, FLUTE_SA, TANPURA_SA };
+})();
+if (typeof module !== 'undefined') module.exports = Conductor;
+</script>
+
+<!-- ================= sounds: beds (pink noise, tanpura, water, rain), Om, bell, birds, flute phrases, tones (all below 7 kHz, so the 17–20 kHz sonar stays clean) ================= -->
 <script>
 'use strict';
 const Sound = (() => {
@@ -464,7 +724,102 @@ const Sound = (() => {
       o.connect(g); g.connect(dest); o.start(t); o.stop(t + len * d + 0.05);
     }
   }
-  return { pink, tanpura, om, bell };
+  // RMS-normalise a rendered loop so every bed plays at the same loudness
+  function norm(d, rms) { let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i]; const g = rms / Math.sqrt(s / d.length + 1e-12); let pk = 0; for (let i = 0; i < d.length; i++) { d[i] *= g; pk = Math.max(pk, Math.abs(d[i])); } if (pk > 0.98) for (let i = 0; i < d.length; i++) d[i] *= 0.98 / pk; }
+  function loopBuf(ac, tmp, n, f, rms) { const buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = i < f ? tmp[i] * (i / f) + tmp[n + i] * (1 - i / f) : tmp[i]; norm(d, rms); return buf; }
+  // a brook: low gurgling flow plus small bubbles (each a short sine whose pitch rises as it rings out – van den Doel's bubble model)
+  function water(ac, seconds, flow, perSec, seed, rms) {
+    const fs = ac.sampleRate, n = Math.round(seconds * fs), f = Math.round(0.6 * fs), N = n + f, x = new Float32Array(N), rnd = seeded(seed), u = () => 0.5 + 0.5 * rnd();
+    if (flow > 0) { let a1 = 0, a2 = 0, b1 = 0, am = 0.5, amT = 0.5;   // flow: noise band-passed to ~250–1200 Hz (where phone speakers and older ears both work), slowly gurgling
+      for (let i = 0; i < N; i++) { if (i % 2400 === 0) amT = 0.35 + 0.65 * u(); am += 0.0004 * (amT - am); const w = rnd(); a1 += 0.145 * (w - a1); a2 += 0.145 * (a1 - a2); b1 += 0.032 * (a2 - b1); x[i] = flow * (a2 - b1) * am; } }
+    const nb = Math.round(perSec * N / fs);
+    for (let j = 0; j < nb; j++) {
+      const i0 = Math.floor(u() * N), f0 = 380 * Math.pow(3.4, u()), a = (0.04 + 0.16 * Math.pow(u(), 2)) * (500 / f0), d = 0.5 * (0.13 * f0 + 0.0072 * Math.pow(f0, 1.5)), sg = 0.1 * d, L = Math.min(N - i0, Math.round(5 / d * fs));
+      let ph = 0; for (let k = 0; k < L; k++) { const tt = k / fs; ph += 2 * Math.PI * f0 * (1 + sg * tt) / fs; x[i0 + k] += a * Math.sin(ph) * Math.exp(-d * tt) * (1 - Math.exp(-k / 40)); }
+    }
+    return loopBuf(ac, x, n, f, rms);
+  }
+  // gentle rain: many small drops (a damped resonance each) over a soft hiss
+  function rain(ac, seconds, seed, rms) {
+    const fs = ac.sampleRate, n = Math.round(seconds * fs), f = Math.round(0.6 * fs), N = n + f, x = new Float32Array(N), rnd = seeded(seed), u = () => 0.5 + 0.5 * rnd();
+    let b = 0, lp = 0; for (let i = 0; i < N; i++) { b = 0.97 * b + 0.2 * rnd(); lp += 0.35 * (b - lp); x[i] = 0.05 * (b - lp); }
+    const nd = Math.round(70 * N / fs);
+    for (let j = 0; j < nd; j++) {
+      const i0 = Math.floor(u() * N), fr = 700 * Math.pow(3.5, u()), w = 2 * Math.PI * fr / fs, r = Math.exp(-1 / ((0.002 + 0.003 * u()) * fs)), a = 0.15 * Math.pow(u(), 3), L = Math.min(N - i0, Math.round(0.02 * fs));
+      let y1 = 0, y2 = 0; for (let k = 0; k < L; k++) { const y = 2 * r * Math.cos(w) * y1 - r * r * y2 + (k === 0 ? a : 0); x[i0 + k] += y; y2 = y1; y1 = y; }
+    }
+    return loopBuf(ac, x, n, f, rms);
+  }
+  function noise(ac, seconds) { const fs = ac.sampleRate, n = Math.round(seconds * fs), buf = ac.createBuffer(1, n, fs), d = buf.getChannelData(0), rnd = seeded(777); for (let i = 0; i < n; i++) d[i] = rnd(); return buf; }
+  function panner(ac, pan) { if (!ac.createStereoPanner) return null; const p = ac.createStereoPanner(); p.pan.value = pan; return p; }
+  // birds (all under ~3.5 kHz): dove – low, slow coos; bulbul – a short warble; chirp – a small, distant bird
+  function bird(ac, dest, t, kind, seed, gain, pan, dist) {
+    const rnd = seeded(seed), u = () => 0.5 + 0.5 * rnd();
+    const out = ac.createGain(), lp = ac.createBiquadFilter(), pn = panner(ac, pan); out.gain.value = gain * (1 - 0.55 * dist); lp.type = 'lowpass'; lp.frequency.value = 4200 - 2600 * dist;
+    out.connect(lp); if (pn) { lp.connect(pn); pn.connect(dest); } else lp.connect(dest);
+    const note = (t0, d, f0, f1, a, h2) => {
+      for (const [m, g] of h2 ? [[1, a], [2, a * h2]] : [[1, a]]) {
+        const o = ac.createOscillator(), e = ac.createGain(); o.frequency.setValueAtTime(f0 * m, t0); o.frequency.exponentialRampToValueAtTime(f1 * m, t0 + d);
+        e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(g, t0 + Math.min(0.04, 0.3 * d)); e.gain.setValueAtTime(g, t0 + 0.6 * d); e.gain.linearRampToValueAtTime(0, t0 + d);
+        o.connect(e); e.connect(out); o.start(t0); o.stop(t0 + d + 0.02);
+      }
+    };
+    let tt = t;
+    if (kind === 'dove') { const f = 400 + 120 * u(), n = u() < 0.5 ? 3 : 5, shape = n === 3 ? [1, 1.06, 0.95] : [1, 1.04, 0.97, 1.02, 0.94];
+      for (let i = 0; i < n; i++) { const d = i === n - 1 ? 0.55 + 0.15 * u() : 0.3 + 0.1 * u(); note(tt, d, f * shape[i] * 1.03, f * shape[i] * 0.93, 0.5, 0.12); tt += d + 0.16 + 0.06 * u(); } }
+    else if (kind === 'bulbul') { const n = 3 + Math.floor(4 * u());
+      for (let i = 0; i < n; i++) { const d = 0.09 + 0.13 * u(), f0 = 1100 + 1300 * u(), f1 = f0 * (u() < 0.5 ? 1.25 : 0.8); note(tt, d, f0, f1, 0.3); tt += d + 0.04 + 0.06 * u(); } }
+    else { const n = 2 + Math.floor(3 * u()), f0 = 2600 + 800 * u();
+      for (let i = 0; i < n; i++) { note(tt, 0.05, f0, f0 * 0.62, 0.22); tt += 0.09 + 0.03 * u(); } }
+  }
+  // bansuri-like phrase: one breathy tone gliding (meend) from note to note; the last note settles with a slow vibrato and fades into the breath-in
+  function phrase(ac, dest, t, notes, gain, nbuf) {
+    const out = ac.createGain(), lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400; out.connect(lp); lp.connect(dest);
+    const o = ac.createOscillator(), o2 = ac.createOscillator(), g2 = ac.createGain(), vib = ac.createOscillator(), vg = ac.createGain();
+    o2.type = 'triangle'; g2.gain.value = 0.18; vib.frequency.value = 4.8; vg.gain.value = 0;
+    vib.connect(vg); vg.connect(o.frequency); vg.connect(o2.frequency); o.connect(out); o2.connect(g2); g2.connect(out);
+    const A = 0.22 * gain; let tt = t; out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(A, t + 0.3);
+    notes.forEach((nt, i) => {
+      for (const os of [o, o2]) { if (i === 0) os.frequency.setValueAtTime(nt.f, t); else { const gl = Math.min(0.22, 0.3 * nt.d); os.frequency.setValueAtTime(notes[i - 1].f, tt); os.frequency.exponentialRampToValueAtTime(nt.f, tt + gl); } }
+      if (i > 0) out.gain.setTargetAtTime(A * (0.86 + 0.14 * ((i * 7) % 3) / 2), tt, 0.12);
+      if (i === notes.length - 1) { vg.gain.setValueAtTime(0, tt + 0.4); vg.gain.linearRampToValueAtTime(nt.f * 0.004, tt + 1.2); }
+      tt += nt.d;
+    });
+    out.gain.setTargetAtTime(0, tt - 0.2, 0.55);
+    // breath noise: a little 'chiff' at the start, a faint hiss under the tone
+    const ns = ac.createBufferSource(), bp = ac.createBiquadFilter(), ng = ac.createGain(); ns.buffer = nbuf; ns.loop = true; bp.type = 'bandpass'; bp.frequency.value = 2 * notes[0].f; bp.Q.value = 2;
+    ng.gain.setValueAtTime(0, t); ng.gain.linearRampToValueAtTime(0.5, t + 0.06); ng.gain.linearRampToValueAtTime(0.1, t + 0.35); ns.connect(bp); bp.connect(ng); ng.connect(out);
+    const end = tt + 3; for (const s of [o, o2, vib, ns]) { s.start(t); s.stop(end); }
+  }
+  // body-tour tone: a soft struck tone (fundamental + two quiet partials), or the whole-body chord Sa–Pa–Sa'
+  function tone(ac, dest, t, f, gain, len = 4.5) {
+    for (const [m, a, dd] of [[1, 1, 1], [2, 0.25, 0.6], [3, 0.07, 0.4]]) {
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f * m; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * a, t + 0.09); g.gain.exponentialRampToValueAtTime(0.0003, t + len * dd);
+      o.connect(g); g.connect(dest); o.start(t); o.stop(t + len * dd + 0.05);
+    }
+  }
+  function chord(ac, dest, t, sa, gain) { for (const r of [1, 1.5, 2]) tone(ac, dest, t, sa * r, gain * 0.55, 7); }
+  // sigh bloom: a high, slow shimmer (Sa–Pa–Sa two octaves up), rising over 1.5 s and fading over 6 s
+  function bloom(ac, dest, t) {
+    for (const [f, a] of [[554.4, 0.05], [831.6, 0.03], [1108.7, 0.014]]) for (const det of [-0.6, 0.6]) {
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f + det; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a, t + 1.5); g.gain.setValueAtTime(a, t + 2.5); g.gain.exponentialRampToValueAtTime(0.0002, t + 8.5);
+      o.connect(g); g.connect(dest); o.start(t); o.stop(t + 8.6);
+    }
+  }
+  // soften: a soft wind that falls in pitch over one breath-out
+  function soften(ac, dest, t, dur, nbuf) {
+    const s = ac.createBufferSource(), bp = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = nbuf; s.loop = true; bp.type = 'bandpass'; bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(900, t); bp.frequency.exponentialRampToValueAtTime(260, t + dur); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.45, t + 0.7); g.gain.linearRampToValueAtTime(0, t + dur);
+    s.connect(bp); bp.connect(g); g.connect(dest); s.start(t); s.stop(t + dur + 0.1);
+  }
+  // warm pad for the reward: Sa, Pa, Sa', Ga' – slow beating pairs, behind a low-pass that opens as the reward grows
+  function pad(ac, dest) {
+    const g = ac.createGain(), lp = ac.createBiquadFilter(); g.gain.value = 0; lp.type = 'lowpass'; lp.frequency.value = 350; lp.Q.value = 0.5; lp.connect(g); g.connect(dest);
+    const os = []; for (const [f, a, ty] of [[138.6, 0.5, 'sine'], [138.95, 0.4, 'sine'], [207.9, 0.35, 'sine'], [208.3, 0.3, 'sine'], [277.2, 0.25, 'triangle'], [349.2, 0.07, 'sine']]) {
+      const o = ac.createOscillator(), og = ac.createGain(); o.type = ty; o.frequency.value = f; og.gain.value = a * 0.5; o.connect(og); og.connect(lp); o.start(); os.push(o); }
+    return { g, lp, stop: () => os.forEach(o => { try { o.stop(); } catch (e) { } }) };
+  }
+  return { pink, tanpura, om, bell, water, rain, noise, bird, phrase, tone, chord, bloom, soften, pad, norm };
 })();
 </script>
 
@@ -511,7 +866,8 @@ async function loadEngine() {
 const WORKLET = `class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0;this.f=0}process(i){const c=i[0]&&i[0][0];if(!c)return true;if(this.n===0)this.f=currentFrame;this.b.set(c,this.n);this.n+=c.length;if(this.n>=1024){this.port.postMessage({frame:this.f,data:this.b},[this.b.buffer]);this.b=new Float32Array(1024);this.n=0}return true}}registerProcessor('breathe-rec',R);`;
 
 let ctx = null, stream = null, live = null, coach = null, beepTimer = null, paramTimer = null, wakeLock = null, running = false;
-let bedSrc = null, bedFilter = null, bedGain = null, master = null, beepGain = null, omGain = null, micPeak = 0, micHot = 0, volScale = 1, closingDone = false, startT = 0;
+let bedSrc = null, bedFilter = null, bedGain = null, master = null, beepGain = null, omGain = null, micPeak = 0, micHot = 0, volScale = 1, startT = 0;
+let cond = null, bedPan = null, layers = {}, padV = null, fx = null, noiseBuf = null;
 
 // ---------- motion sensors: only to know whether the phone itself moves (same as the sonar page) ----------
 // room mode: any movement of the phone (rotation > 2.5 °/s or acceleration > 0.25 m/s²) pauses and then restarts.
@@ -589,12 +945,14 @@ async function start() {
   const [f0, f1] = $('band').value.split(',').map(Number);
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
   const mode = $('sonarMode').value, len = +$('len').value; CONTACT = mode === 'contact'; lastClock = 0;
+  cond = new Conductor.Conductor({ bed: $('bed').value, only: $('only').value, seed: (Date.now() & 0xffff) + 1 });
+  const coachOpts = { silenceS: cond.on.silence ? undefined : 0, braceHold: cond.on.brace };
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: NATIVE || CONTACT ? 'playback' : 'interactive' });
   if (!NATIVE && !CONTACT) stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
   await ctx.resume();
   if (CONTACT) {   // phone on the body: the sonar page's contact engine (motion sensors in 0.1 s bins), no sound
     live = new Sonar.Contact(); binLog = []; beepLog = [];
-    coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, unit: '°' });
+    coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, unit: '°', ...coachOpts });
     live.onBin = b => { binLog.push(b); if (binLog.length > 9000) binLog.shift(); coach.onBin(b, live); };
     live.onAnalysis = () => coach.onAnalysis(live);
     running = true;
@@ -605,7 +963,7 @@ async function start() {
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode });
   sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs);
   live.motionQuery = motionQuery;
-  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value });
+  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, ...coachOpts });
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
     if (beepLog.length > 6000) beepLog.shift();
@@ -631,37 +989,65 @@ async function start() {
   schedule(); beepTimer = setInterval(schedule, 200);
   }
   }
-  // therapy sound: bed → brightness filter → level → master → two 7 kHz low-passes (keeps the sonar band clean)
+  // therapy sound: layers → master → limiter (the app's own loudness ceiling) → two 7 kHz low-passes (keeps the sonar band clean)
   const lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter(); lp1.type = lp2.type = 'lowpass'; lp1.frequency.value = lp2.frequency.value = 7000; lp1.Q.value = lp2.Q.value = 0.7;
-  master = ctx.createGain(); master.gain.value = therapyVol(); master.connect(lp1); lp1.connect(lp2); lp2.connect(ctx.destination);
+  const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -10; lim.knee.value = 3; lim.ratio.value = 12; lim.attack.value = 0.005; lim.release.value = 0.3;
+  master = ctx.createGain(); master.gain.value = therapyVol(); master.connect(lim); lim.connect(lp1); lp1.connect(lp2); lp2.connect(ctx.destination);
+  // the bed (breathes with you / the guide) → brightness filter → level → pan (rock and settle)
+  const bedKind = $('bed').value, loop = buf => { const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(master); s.start(ctx.currentTime + 0.5); return { s, g }; };
+  bedPan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain(); bedPan.connect(master);
   bedFilter = ctx.createBiquadFilter(); bedFilter.type = 'lowpass'; bedFilter.frequency.value = 600; bedFilter.Q.value = 0.6;
-  bedGain = ctx.createGain(); bedGain.gain.value = 0; bedFilter.connect(bedGain); bedGain.connect(master);
-  bedSrc = ctx.createBufferSource(); bedSrc.buffer = $('bed').value === 'tanpura' ? Sound.tanpura(ctx) : Sound.pink(ctx, 12); bedSrc.loop = true; bedSrc.connect(bedFilter); bedSrc.start(ctx.currentTime + 0.5);
+  bedGain = ctx.createGain(); bedGain.gain.value = 0; bedFilter.connect(bedGain); bedGain.connect(bedPan);
+  bedSrc = ctx.createBufferSource(); bedSrc.buffer = cond.water ? Sound.water(ctx, 16, 1, 8, 31, 0.14) : bedKind === 'pink' ? Sound.pink(ctx, 12) : Sound.tanpura(ctx);
+  bedSrc.loop = true; bedSrc.connect(bedFilter); bedSrc.start(ctx.currentTime + 0.5);
+  layers = {};
+  if (cond.water) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3000; const L = { s: ctx.createBufferSource(), g: ctx.createGain() }; L.s.buffer = Sound.water(ctx, 16, 0, 45, 32, 0.1); L.s.loop = true; L.g.gain.value = 0; L.s.connect(lp); lp.connect(L.g); L.g.connect(bedPan); L.s.start(ctx.currentTime + 0.5); layers.bub = L; }
+  if (cond.hasDrone) layers.drone = loop(Sound.tanpura(ctx));
+  if (cond.on.rain) layers.rain = loop(Sound.rain(ctx, 15, 33, 0.12));
+  padV = cond.on.reward || cond.on.brace ? Sound.pad(ctx, master) : null;
+  fx = ctx.createGain(); fx.gain.value = 1; fx.connect(master); noiseBuf = Sound.noise(ctx, 2);
   omGain = ctx.createGain(); omGain.gain.value = 0.75; omGain.connect(master);
   // opening: three Oms and a bell
   const t0 = ctx.currentTime + 1; startT = t0;
   for (let i = 0; i < 3; i++) Sound.om(ctx, omGain, t0 + 11.5 * i, 9.5);
   Sound.bell(ctx, omGain, t0 + 34.5);
-  closingDone = false; volScale = 1; micHot = 0;
+  volScale = 1; micHot = 0;
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   paramTimer = setInterval(step, 100);
 }
 
-const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', mirroring: 'The sound follows your breath', guiding: 'Let your breath follow the sound', releasing: 'Breathe on your own', closing: 'Closing', done: 'Done' };
+const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', mirroring: 'The sound follows your breath', guiding: 'Let your breath follow the sound', releasing: 'Breathe on your own', silence: 'Silence – just rest', closing: 'Closing', done: 'Done' };
+// a timed cue from the conductor → sound
+function playCue(c, at) {
+  switch (c.type) {
+    case 'bird': Sound.bird(ctx, fx, at, c.kind, c.seed, 0.35 * c.gain, c.pan, c.dist); break;
+    case 'phrase': Sound.phrase(ctx, fx, at, c.notes, 0.42 * c.gain, noiseBuf); break;
+    case 'tour': Sound.tone(ctx, fx, at, c.f, 0.19); break;
+    case 'tourChord': Sound.chord(ctx, fx, at, c.f, 0.19); break;
+    case 'bloom': Sound.bloom(ctx, fx, at); break;
+    case 'soften': Sound.soften(ctx, fx, at, c.dur, noiseBuf); break;
+    case 'bell': Sound.bell(ctx, omGain, at); break;
+    case 'om': Sound.om(ctx, omGain, at, c.dur); break;
+  }
+}
 function step() {
   if (!running || !ctx) return;
   const now = ctx.currentTime, tS = clockNow(), st = coach.tick(tS), e = st.e;
-  // bed level and brightness follow the breath / the guide
-  const fadeIn = Math.min(1, Math.max(0, e / 25)), fadeOut = st.phase === 'closing' ? Math.max(0, 1 - (e - (coach.L - coach.closeS)) / coach.closeS) : st.phase === 'done' ? 0 : 1;
-  const mix = st.swell * st.pos + (1 - st.swell) * 0.35, br = Math.max(0.6, Math.min(1.4, st.bright));
-  bedGain.gain.setTargetAtTime(fadeIn * fadeOut * (0.3 + 0.7 * mix), now, 0.2);
-  bedFilter.frequency.setTargetAtTime(Math.min(5000, 280 * Math.pow(2, 1 + 2.8 * mix * br)), now, 0.2);
+  // every layer's level comes from the conductor (breath, guide, stillness, phase); cues are on the coach clock → audio clock
+  const { lv, cues } = cond.update(coach, st, tS), aOff = now - tS, mix = st.swell * st.pos + (1 - st.swell) * 0.35;
+  bedGain.gain.setTargetAtTime(lv.bed, now, 0.2);
+  bedFilter.frequency.setTargetAtTime(lv.cut, now, 0.2);
+  if (bedPan.pan) bedPan.pan.setTargetAtTime(lv.pan, now, 0.08);
+  if (layers.bub) layers.bub.g.gain.setTargetAtTime(0.8 * lv.bub, now, 0.5);
+  if (layers.drone) layers.drone.g.gain.setTargetAtTime(0.7 * lv.drone, now, 0.5);
+  if (layers.rain) layers.rain.g.gain.setTargetAtTime(0.6 * lv.rain, now, 0.6);
+  if (padV) { padV.g.gain.setTargetAtTime(0.3 * lv.pad, now, 0.8); padV.lp.frequency.setTargetAtTime(lv.padCut, now, 1); }
+  for (const c of cues) playCue(c, Math.max(now + 0.03, c.at + aOff));
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
   if (micPeak > 0.98) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
   master.gain.setTargetAtTime(therapyVol(), now, 0.5);
-  if (st.phase === 'closing' && !closingDone) { closingDone = true; Sound.bell(ctx, omGain, now + 0.5); Sound.om(ctx, omGain, now + 8, 11); }
   // screen
   $('orb').style.transform = `scale(${(0.35 + 0.6 * mix).toFixed(3)})`;
   $('phase').textContent = PHASE_TEXT[st.phase] || st.phase;
@@ -675,7 +1061,7 @@ function step() {
     if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
     const head = CONTACT ? `contact mode · ${live.nSamples} sensor samples · ${live.hasGyro ? 'gyroscope' : 'no gyroscope (tilt)'}${live.result && live.result.rotThr ? ' · movement limit ' + live.result.rotThr.toFixed(1) + ' °/s' : ''}\n`
       : (NATIVE ? `app: ${routesTxt}\n` : '') + `signal ${c && c.snr !== undefined ? c.snr.toFixed(0) : '–'} dB · `;
-    $('dbg').textContent = head + `mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? (CONTACT ? 'on the phone' : st.dist.toFixed(0) + ' cm') + ', ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
+    $('dbg').textContent = head + `mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? (CONTACT ? 'on the phone' : st.dist.toFixed(0) + ' cm') + ', ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}${st.bracing ? ' · TENSE' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\nstill ${st.stillFor === null ? '–' : st.stillFor.toFixed(0) + ' s'} · moves ${coach.moveEvents.length} · calm ${cond.calm.toFixed(2)} · temp ${cond.tauS.toFixed(2)} · rock ${cond.rock.A.toFixed(2)} · rain ${lv.rain.toFixed(2)} · warmth ${cond.growth.toFixed(2)}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
   if (st.phase === 'done') setTimeout(() => endSession(false), 3000);
 }
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -693,16 +1079,22 @@ function endSession(early) {
 function showSummary(s, early) {
   $('setup').style.display = 'none'; $('session').style.display = 'none'; $('summary').style.display = '';
   const pctTxt = v => (100 * v).toFixed(0) + '%', rows = [];
-  if (!s.measured) rows.push(['Breathing', 'not measured – the sonar didn’t find a steady breathing echo. The session ran as a fixed guide. Check the phone is still, 20–80 cm away, pointing at your body, media volume up.']);
+  if (!s.measured) rows.push(['Breathing', CONTACT ? 'not measured – no steady breathing found from the phone’s tilt. Rest it flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a steady breathing echo. The session ran as a fixed guide. Check the phone is still, 20–80 cm away, pointing at your body, media volume up.']);
   else {
     rows.push(['At the start', `${s.base.rate.toFixed(1)} breaths/min · breathing out ${pctTxt(1 - s.base.fi)} of each breath · breath lengths varied ${pctTxt(s.base.cv)}`]);
     if (s.guided) rows.push(['While guided (last 2 min)', `${s.guided.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.guided.fi)} · varied ${pctTxt(s.guided.cv)}`]);
     if (s.minPacerRate) rows.push(['Slowest guide pace', `${s.minPacerRate.toFixed(1)} /min${s.ceilRate ? ` (your limit today: ${s.ceilRate.toFixed(1)} /min)` : ''}`]);
     if (s.followPct !== null) rows.push(['Followed the guide', `${pctTxt(s.followPct)} of breaths`]);
-    if (s.own) rows.push(['On your own afterwards', `${s.own.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.own.fi)} · varied ${pctTxt(s.own.cv)}`]);
+    if (s.own) rows.push([s.ownWhere === 'silence' ? 'In the silence at the end' : 'On your own afterwards', `${s.own.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.own.fi)} · varied ${pctTxt(s.own.cv)}`]);
   }
+  if (s.measured && s.measuredS > 30) {
+    rows.push(['Stillness', s.settleS === null ? 'you moved now and then all through (no 30 s fully still)' : `settled ${s.settleS < 5 ? 'right away' : `after ${fmt(s.settleS)}`} · still ${pctTxt(s.stillShare)} of the time after that · movements: ${s.movesFirst3} in the first 3 min, ${s.movesLast3} in the last 3`]);
+    if (s.sighs || s.braceN) rows.push(['Also noticed', [s.sighs ? `${s.sighs} sigh${s.sighs > 1 ? 's' : ''}` : '', s.braceN ? `${s.braceN} tense spell${s.braceN > 1 ? 's' : ''} (sound softened)` : ''].filter(Boolean).join(' · ')]);
+  }
+  const cs = cond ? cond.summary() : null;
+  if (cs) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
   const head = s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
-  $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${s.nBreaths} breaths measured</div><div class="big">${head}</div><table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`;
+  $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${s.nBreaths} breaths measured</div><div class="big">${head}</div><table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
   $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n') || '–';
 }
 $('againBtn').onclick = showSetup;
@@ -710,18 +1102,25 @@ $('wavBtn').onclick = () => { $('saveMsg').textContent = saveRecording(120); };
 $('recNow').onclick = () => { if (coach) coach.ev(clockNow(), saveRecording(120)); };
 $('csvBtn').onclick = () => {
   if (!coach) return; const L = [], s = coach.summary || {};
-  L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ' (sonar; depths in mm)'}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
+  L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ' (sonar; depths in mm)'}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
   L.push('', '# summary', 'what,value');
   if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv.toFixed(3)}`, `start_depth_mm,${s.base.depth.toFixed(3)}`);
   if (s.guided) L.push(`guided_rate,${s.guided.rate.toFixed(2)}`, `guided_exhale_share,${(1 - s.guided.fi).toFixed(3)}`, `guided_variation,${s.guided.cv.toFixed(3)}`);
   if (s.own) L.push(`own_rate_after,${s.own.rate.toFixed(2)}`, `own_exhale_share,${(1 - s.own.fi).toFixed(3)}`, `own_variation,${s.own.cv.toFixed(3)}`);
   L.push(`slowest_guide_rate,${s.minPacerRate ? s.minPacerRate.toFixed(2) : ''}`, `followed_share,${s.followPct !== null && s.followPct !== undefined ? s.followPct.toFixed(3) : ''}`, `limit_rate,${s.ceilRate ? s.ceilRate.toFixed(2) : ''}`);
-  L.push('', '# each second', 'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard');
-  for (const r of coach.log) L.push([r.e, r.phase, r.src, r.pos.toFixed(3), r.live === null ? '' : r.live.toFixed(3), r.pacerRate ? r.pacerRate.toFixed(2) : '', r.rate ? r.rate.toFixed(2) : '', r.depth ? r.depth.toFixed(3) : '', r.state, r.dist ? r.dist.toFixed(1) : '', r.pol, r.fc, r.nf, r.guard ? 1 : 0].join(','));
+  L.push(`own_measured_in,${s.ownWhere || ''}`, `settle_time_s,${s.settleS ?? ''}`, `still_share_after_settling,${s.stillShare !== null && s.stillShare !== undefined ? s.stillShare.toFixed(3) : ''}`, `movements_first_3min,${s.movesFirst3 ?? ''}`, `movements_last_3min,${s.movesLast3 ?? ''}`, `sighs,${s.sighs ?? ''}`, `tense_spells,${s.braceN ?? ''}`);
+  const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`);
+  const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);
+  L.push('', '# each second (calm 0–1: how far breath/stillness/time have come; temperature: how busy the soundscape is; rock: pendulum swing; rain, warmth, drone, bed: layer levels 0–1; still_s: seconds since the body last moved)',
+    'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake');
+  for (const r of coach.log) { const c = cl[r.e] || {};
+    L.push([r.e, r.phase, r.src, r.pos.toFixed(3), r.live === null ? '' : r.live.toFixed(3), r.pacerRate ? r.pacerRate.toFixed(2) : '', r.rate ? r.rate.toFixed(2) : '', r.depth ? r.depth.toFixed(3) : '', r.state, r.dist ? r.dist.toFixed(1) : '', r.pol, r.fc, r.nf, r.guard ? 1 : 0,
+      r.bracing ? 1 : 0, r.moves ?? '', c.stillFor === null || c.stillFor === undefined ? '' : c.stillFor.toFixed(0), f3(c.calm), f3(c.tau), f3(c.rock), f3(c.rain), f3(c.growth), f3(c.drone), f3(c.bed), CONTACT ? f3(r.jit) : ''].join(',')); }
   L.push('', '# breaths', 'start_s,length_s,in_s,out_s,rate_per_min,depth_mm');
   for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
   L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text}"`);
+  if (cond) { L.push('', '# sound events', 'time_s,type,detail'); for (const x of cond.sndLog) L.push(`${x.e.toFixed(1)},${x.type},"${x.detail}"`); }
   if (CONTACT) { L.push('', `# motion-sensor bins of 0.1 s (${live.hasGyro ? 'with gyroscope' : 'no gyroscope'}): gravity+acceleration m/s², rotation °/s`, 'time_s,gx,gy,gz,wx,wy,wz,w_max');
     for (const b of binLog) L.push([(b.t - coach.t0).toFixed(2), b.g[0].toFixed(4), b.g[1].toFixed(4), b.g[2].toFixed(4), b.w ? b.w[0].toFixed(3) : '', b.w ? b.w[1].toFixed(3) : '', b.w ? b.w[2].toFixed(3) : '', b.wmax.toFixed(2)].join(',')); }
   L.push('', `# each beep (sonar mode ${live ? live.mode : ''}): signal = direct sound above noise; delay = speaker→mic; bad = beep unusable; moving/shake/moved = from the motion sensors (rotation °/s, acceleration m/s², mean and peak over the beep)`,
