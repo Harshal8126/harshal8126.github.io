@@ -1,0 +1,56 @@
+name: Android Breathe app
+
+# Builds the Breathe app on every push that touches it, and publishes the APK at a fixed link:
+# https://github.com/Harshal8126/harshal8126.github.io/releases/download/breathe-app/breathe.apk
+# (The page itself loads live from GitHub Pages, so page changes need no new build.)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android-breathe/**'
+      - '.github/workflows/android-breathe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Build APK
+        working-directory: android-breathe
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleDebug 2>&1 | tee build.log
+
+      - name: Report build errors
+        if: failure()
+        working-directory: android-breathe
+        run: |
+          grep -E "error:|^e: |What went wrong|^> |FAILURE" build.log | head -30 | while IFS= read -r line; do
+            line="${line//'%'/'%25'}"
+            echo "::error::${line}"
+          done
+
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android-breathe/app/build/outputs/apk/debug/app-debug.apk breathe.apk
+          gh release delete breathe-app --yes --cleanup-tag || true
+          gh release create breathe-app breathe.apk \
+            --title "Breathe app – build ${{ github.run_number }}" \
+            --notes "Breathe with sound, Android app: silent sonar beeps on the phone speaker, therapy sound on any output (earphones OK). Built from ${{ github.sha }}." \
+            --latest=false

@@ -1,0 +1,139 @@
+package io.github.harshal8126.breathe;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Breathe: the "Breathe with sound" page in a WebView, plus native sonar sound (see SonarAudio).
+ * The page is loaded live from GitHub Pages, so changes to it need no new app build.
+ */
+public class MainActivity extends Activity {
+    static final String PAGE = "https://harshal8126.github.io/breathe.html?app=1";
+    WebView web;
+    SonarAudio sonar;
+    final Handler ui = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+
+        web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(250, 250, 250));
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);   // always the latest page
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
+                if (req.isForMainFrame())
+                    v.loadDataWithBaseURL(null, "<html><body style='font-family:sans-serif;padding:24px'><h3>No connection</h3><p>Breathe loads its page from the internet. Connect and reopen the app.</p><p style='color:#888'>" + err.getDescription() + "</p></body></html>", "text/html", "utf-8", null);
+            }
+        });
+        WebView.setWebContentsDebuggingEnabled(true);
+
+        sonar = new SonarAudio((AudioManager) getSystemService(Context.AUDIO_SERVICE),
+                json -> ui.post(() -> { if (web != null) web.evaluateJavascript("window.__nativeIn&&window.__nativeIn(" + json + ")", null); }));
+        web.addJavascriptInterface(new Bridge(), "NativeSonar");
+        setContentView(web);
+        web.loadUrl(PAGE);
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (sonar != null) sonar.stop();
+        if (web != null) { web.destroy(); web = null; }
+        super.onDestroy();
+    }
+
+    /** Called from the page's JavaScript as window.NativeSonar.*  */
+    final class Bridge {
+        @JavascriptInterface public int sampleRate() { return SonarAudio.FS; }
+
+        @JavascriptInterface public String version() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
+        }
+
+        /** json: {"E": beep interval in samples, "chirp": [samples −1…1, already scaled to the beep volume]} */
+        @JavascriptInterface public String start(String json) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                ui.post(() -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1));
+                return "Please allow the microphone, then start again.";
+            }
+            try {
+                JSONObject o = new JSONObject(json);
+                JSONArray a = o.getJSONArray("chirp");
+                float[] c = new float[a.length()];
+                for (int i = 0; i < c.length; i++) c[i] = (float) a.getDouble(i);
+                return sonar.start(o.getInt("E"), c);
+            } catch (Exception e) { return "could not start the sonar: " + e.getMessage(); }
+        }
+
+        @JavascriptInterface public void stop() { sonar.stop(); }
+
+        @JavascriptInterface public String routes() { return sonar.routes(); }
+
+        /** Saves a text file to Downloads (Android 10+), or offers to share it on older phones. */
+        @JavascriptInterface public String saveText(String name, String text) {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    ContentResolver cr = getContentResolver();
+                    Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) return "Could not save.";
+                    try (OutputStream os = cr.openOutputStream(uri)) { if (os == null) return "Could not save."; os.write(text.getBytes(StandardCharsets.UTF_8)); }
+                    return "Saved to Downloads/" + name;
+                }
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_SUBJECT, name);
+                i.putExtra(Intent.EXTRA_TEXT, text);
+                ui.post(() -> startActivity(Intent.createChooser(i, "Share " + name)));
+                return "Choose where to send it.";
+            } catch (Exception e) { return "Could not save: " + e.getMessage(); }
+        }
+    }
+}

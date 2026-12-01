@@ -1,0 +1,156 @@
+package io.github.harshal8126.breathe;
+
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.AudioTimestamp;
+import android.media.AudioTrack;
+import android.media.MediaRecorder;
+import android.util.Base64;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/**
+ * The sonar's sound, done natively so it can stay on the phone speaker while the page's therapy sound goes to earphones.
+ * - Beeps: one chirp at the start of every E samples, on a media track that prefers the built-in speaker
+ *   (tested: beeps stay on the speaker while Bluetooth music continues).
+ * - Mic: the built-in mic, recorded continuously.
+ * - The page gets mic chunks (base64 16-bit) plus, for each beep, the mic sample where it should land. Android's audio
+ *   timestamps map "played frame" → time → "recorded frame". The sonar engine only needs that within about ±0.1 s,
+ *   because it finds the exact direct sound in every beep itself.
+ */
+final class SonarAudio {
+    interface Sink { void send(String json); }
+
+    static final int FS = 48000, CHUNK = 8192;   // ≈0.17 s of mic per message
+    private final AudioManager am;
+    private final Sink sink;
+    private volatile boolean running = false;
+    private AudioTrack track;
+    private AudioRecord rec;
+    private Thread writer, reader;
+    private int E;
+    private short[] period;
+    private long playStartNano, recStartNano;
+    private double offset = Double.NaN;     // recorded frame − played frame
+    private long nextBeep = 0;
+    String recSourceName = "";
+
+    SonarAudio(AudioManager am, Sink sink) { this.am = am; this.sink = sink; }
+
+    synchronized String start(int E, float[] chirp) {
+        stop();
+        if (E < 4096 || E > FS * 2) return "bad beep interval";
+        this.E = E;
+        period = new short[E];
+        for (int i = 0; i < chirp.length && i < E; i++) period[i] = (short) Math.max(-32767, Math.min(32767, Math.round(chirp[i] * 32767)));
+
+        // microphone: unprocessed if the phone offers it, else voice recognition (no echo cancelling either way)
+        int src = MediaRecorder.AudioSource.VOICE_RECOGNITION; recSourceName = "voice recognition";
+        if ("true".equals(am.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED))) { src = MediaRecorder.AudioSource.UNPROCESSED; recSourceName = "unprocessed"; }
+        int minR = AudioRecord.getMinBufferSize(FS, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        try { rec = new AudioRecord(src, FS, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minR, FS)); }
+        catch (SecurityException e) { rec = null; return "microphone not allowed"; }
+        if (rec.getState() != AudioRecord.STATE_INITIALIZED) { rec.release(); rec = null; return "could not open the microphone"; }
+        AudioDeviceInfo mic = find(AudioManager.GET_DEVICES_INPUTS, AudioDeviceInfo.TYPE_BUILTIN_MIC);
+        if (mic != null) rec.setPreferredDevice(mic);   // the phone mic – not a Bluetooth headset mic (that would switch it to call mode)
+
+        // beeps: media type, preferring the phone speaker
+        AudioAttributes aa = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+        AudioFormat af = new AudioFormat.Builder().setSampleRate(FS).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build();
+        int minT = AudioTrack.getMinBufferSize(FS, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        track = new AudioTrack.Builder().setAudioAttributes(aa).setAudioFormat(af).setBufferSizeInBytes(Math.max(minT, E * 2 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build();
+        AudioDeviceInfo spk = find(AudioManager.GET_DEVICES_OUTPUTS, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        if (spk != null) track.setPreferredDevice(spk);
+
+        running = true; offset = Double.NaN; nextBeep = 0;
+        rec.startRecording(); recStartNano = System.nanoTime();
+        track.play(); playStartNano = System.nanoTime();
+
+        final AudioTrack t = track;
+        writer = new Thread(() -> { while (running) { if (t.write(period, 0, E) < 0) break; } }, "sonar-beeps");
+        writer.setPriority(Thread.MAX_PRIORITY);
+        writer.start();
+
+        final AudioRecord r = rec;
+        reader = new Thread(() -> readLoop(r, t), "sonar-mic");
+        reader.setPriority(Thread.MAX_PRIORITY);
+        reader.start();
+        return "ok";
+    }
+
+    private void readLoop(AudioRecord r, AudioTrack t) {
+        short[] buf = new short[CHUNK];
+        long micFrame = 0;
+        ByteBuffer bb = ByteBuffer.allocate(CHUNK * 2).order(ByteOrder.LITTLE_ENDIAN);
+        AudioTimestamp pt = new AudioTimestamp(), rt = new AudioTimestamp();
+        while (running) {
+            int got = 0;
+            while (got < CHUNK && running) { int n = r.read(buf, got, CHUNK - got); if (n < 0) { running = false; sink.send("{\"err\":\"microphone stopped (" + n + ")\"}"); return; } got += n; }
+            if (!running) break;
+            long chunkStart = micFrame; micFrame += got;
+
+            // where do the played beeps land in the recording?
+            double est = Double.NaN;
+            try {
+                boolean okP = t.getTimestamp(pt);
+                int okR = r.getTimestamp(rt, AudioTimestamp.TIMEBASE_MONOTONIC);
+                if (okP && okR == AudioRecord.SUCCESS && pt.framePosition > 0) {
+                    // frame P is played at pt.nanoTime + (P − pt.framePosition)/fs; the mic records time T as frame rt.framePosition + (T − rt.nanoTime)·fs
+                    est = rt.framePosition + (pt.nanoTime - rt.nanoTime) * (FS / 1e9) - pt.framePosition;
+                }
+            } catch (Exception ignored) { }
+            if (Double.isNaN(est) && Double.isNaN(offset)) est = (playStartNano - recStartNano) * (FS / 1e9) + 0.08 * FS;   // no timestamps yet: assume ~80 ms output delay
+            if (!Double.isNaN(est)) {
+                if (Double.isNaN(offset) || Math.abs(est - offset) > 0.005 * FS) offset = est;   // first value, or a jump (an audio glitch)
+                else offset += 0.1 * (est - offset);
+            }
+
+            StringBuilder s = new StringBuilder(CHUNK * 3);
+            s.append("{\"f\":").append(chunkStart).append(",\"b\":[");
+            boolean first = true;
+            while (nextBeep * (long) E + offset < micFrame + FS) {   // announce beeps up to 1 s ahead of the audio
+                long F = Math.round(nextBeep * (double) E + offset);
+                nextBeep++;
+                if (F < chunkStart - FS) continue;
+                if (!first) s.append(','); s.append(F); first = false;
+            }
+            bb.clear(); for (int i = 0; i < got; i++) bb.putShort(buf[i]);
+            s.append("],\"d\":\"").append(Base64.encodeToString(bb.array(), 0, got * 2, Base64.NO_WRAP)).append("\"}");
+            sink.send(s.toString());
+        }
+    }
+
+    synchronized void stop() {
+        running = false;
+        if (writer != null) { try { writer.join(700); } catch (InterruptedException ignored) { } writer = null; }
+        if (reader != null) { try { reader.join(700); } catch (InterruptedException ignored) { } reader = null; }
+        if (track != null) { try { track.pause(); track.flush(); track.stop(); } catch (Exception ignored) { } track.release(); track = null; }
+        if (rec != null) { try { rec.stop(); } catch (Exception ignored) { } rec.release(); rec = null; }
+    }
+
+    String routes() {
+        AudioTrack t = track; AudioRecord r = rec;
+        return "beeps → " + name(t != null ? t.getRoutedDevice() : null) + " · mic ← " + name(r != null ? r.getRoutedDevice() : null) + " (" + recSourceName + ")"
+                + (Double.isNaN(offset) ? "" : String.format(java.util.Locale.US, " · delay %.0f ms", offset * 1000.0 / FS));
+    }
+
+    private AudioDeviceInfo find(int flag, int type) { for (AudioDeviceInfo d : am.getDevices(flag)) if (d.getType() == type) return d; return null; }
+    static String name(AudioDeviceInfo d) {
+        if (d == null) return "–";
+        switch (d.getType()) {
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "phone speaker";
+            case AudioDeviceInfo.TYPE_BUILTIN_MIC: return "phone mic";
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE: return "earpiece";
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET: return "wired headset";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: return "wired headphones";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: return "Bluetooth";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "Bluetooth call mode";
+            case AudioDeviceInfo.TYPE_USB_HEADSET: return "USB headset";
+            default: return "type " + d.getType();
+        }
+    }
+}

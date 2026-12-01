@@ -40,7 +40,7 @@
     <div><b>Before you start</b></div>
     <ol>
       <li>Put the phone <b>still on a table or bedside</b>, 40–100 cm from you, bottom edge pointing at the middle of your body (chest/belly). Nothing in between.</li>
-      <li>Media volume up. <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath.</li>
+      <li id="spkNote">Media volume up. <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath. (In the Android app, earphones work.)</li>
       <li>Sit or lie comfortably. After the opening you don’t need to look at the screen – just let your breath follow the sound.</li>
     </ol>
   </div>
@@ -81,7 +81,7 @@
 
 <div id="summary" style="display:none">
   <div class="box" id="sumBox"></div>
-  <div class="row"><button id="csvBtn">Save CSV</button><button id="againBtn">New session</button></div>
+  <div class="row"><button id="csvBtn">Save CSV</button><button id="againBtn">New session</button><span class="muted" id="saveMsg"></span></div>
   <h2>Events</h2>
   <div class="box"><div id="events" style="font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap">–</div></div>
 </div>
@@ -416,6 +416,23 @@ const Sound = (() => {
 'use strict';
 const $ = id => document.getElementById(id);
 let Sonar = null;
+// Inside the Android app, window.NativeSonar plays the silent beeps on the phone speaker and records the phone mic,
+// so the therapy sound can go to earphones. The page then gets the mic audio and the beep positions from the app.
+const NATIVE = typeof window.NativeSonar !== 'undefined';
+let nativeFs = 48000, micEndF = 0, micEndPerf = 0, lastClock = 0, routesTxt = '', routesTick = 0;
+// One clock for the engine and the coach: the audio clock in the browser; in the app, the mic's sample count (extrapolated between chunks)
+function clockNow() { if (!NATIVE) return ctx.currentTime; lastClock = Math.max(lastClock, micEndF / nativeFs + (performance.now() - micEndPerf) / 1000); return lastClock; }
+function onNative(m) {
+  if (!running || !live) return;
+  if (m.err) { coach && coach.ev(clockNow(), 'app: ' + m.err); return; }
+  if (m.b) for (const F of m.b) live.addBeep(F);
+  if (m.d) {
+    const bin = atob(m.d), n = bin.length >> 1, x = new Float32Array(n); let pk = 0;
+    for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; x[i] = v / 32768; const a = x[i] < 0 ? -x[i] : x[i]; if (a > pk) pk = a; }
+    micPeak = Math.max(micPeak * 0.97, pk); live.feed(x, m.f); micEndF = m.f + n; micEndPerf = performance.now();
+  }
+}
+if (NATIVE) document.addEventListener('DOMContentLoaded', () => { const el = document.getElementById('spkNote'); if (el) el.innerHTML = 'Media volume up. <b>Earphones are fine</b> – the music plays in them, while the silent beeps come from the phone speaker.'; });
 // The sonar engine lives in sonar.html (one source for both pages): load its <script id="core"> block.
 async function loadEngine() {
   if (Sonar) return;
@@ -461,15 +478,21 @@ async function start() {
   $('err').textContent = ''; await loadEngine();
   const [f0, f1] = $('band').value.split(',').map(Number);
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
-  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-  await ctx.resume(); const fs = ctx.sampleRate; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: NATIVE ? 'playback' : 'interactive' });
+  if (!NATIVE) stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  await ctx.resume(); const fs = NATIVE ? NativeSonar.sampleRate() : ctx.sampleRate; nativeFs = fs; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
   const E = Sonar.alignedInterval(fs, 0.3), every = E / fs;
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: +$('maxRange').value, gapM: 0 });
   live.motionQuery = motionQuery;
   const len = +$('len').value;
   coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value });
   live.onCycle = res => coach.onCycle(res, live); live.onAnalysis = () => coach.onAnalysis(live);
+  if (NATIVE) {   // the app plays the beeps (phone speaker) and records the mic; it sends mic chunks + where each beep lands in them
+    window.__nativeIn = onNative; micEndF = 0; micEndPerf = performance.now(); lastClock = 0; running = true;
+    const amp = 0.62 * Math.pow($('bvol').value / 100, 2), chirp = Array.from(live.ch.play, v => Math.round(v * amp * 1e5) / 1e5);
+    const r = NativeSonar.start(JSON.stringify({ E, chirp }));
+    if (r !== 'ok') { running = false; throw new Error(r); }
+  } else {
   // microphone → engine
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
   const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'breathe-rec', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }), mute = ctx.createGain(); mute.gain.value = 0;
@@ -481,6 +504,7 @@ async function start() {
   let nextF = Math.round((ctx.currentTime + 0.3) * fs);
   const schedule = () => { if (!ctx) return; while (nextF < (ctx.currentTime + 1.0) * fs) { const s = ctx.createBufferSource(); s.buffer = beepBuf; s.connect(beepGain); s.start(nextF / fs); live.addBeep(nextF); nextF += E; } };
   schedule(); beepTimer = setInterval(schedule, 200);
+  }
   // therapy sound: bed → brightness filter → level → master → two 7 kHz low-passes (keeps the sonar band clean)
   const lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter(); lp1.type = lp2.type = 'lowpass'; lp1.frequency.value = lp2.frequency.value = 7000; lp1.Q.value = lp2.Q.value = 0.7;
   master = ctx.createGain(); master.gain.value = therapyVol(); master.connect(lp1); lp1.connect(lp2); lp2.connect(ctx.destination);
@@ -501,14 +525,14 @@ async function start() {
 const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', mirroring: 'The sound follows your breath', guiding: 'Let your breath follow the sound', releasing: 'Breathe on your own', closing: 'Closing', done: 'Done' };
 function step() {
   if (!running || !ctx) return;
-  const now = ctx.currentTime, st = coach.tick(now), e = st.e;
+  const now = ctx.currentTime, tS = clockNow(), st = coach.tick(tS), e = st.e;
   // bed level and brightness follow the breath / the guide
   const fadeIn = Math.min(1, Math.max(0, e / 25)), fadeOut = st.phase === 'closing' ? Math.max(0, 1 - (e - (coach.L - coach.closeS)) / coach.closeS) : st.phase === 'done' ? 0 : 1;
   const mix = st.swell * st.pos + (1 - st.swell) * 0.35, br = Math.max(0.6, Math.min(1.4, st.bright));
   bedGain.gain.setTargetAtTime(fadeIn * fadeOut * (0.3 + 0.7 * mix), now, 0.2);
   bedFilter.frequency.setTargetAtTime(Math.min(5000, 280 * Math.pow(2, 1 + 2.8 * mix * br)), now, 0.2);
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
-  if (micPeak > 0.98) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(now, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
+  if (micPeak > 0.98) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
   master.gain.setTargetAtTime(therapyVol(), now, 0.5);
   if (st.phase === 'closing' && !closingDone) { closingDone = true; Sound.bell(ctx, omGain, now + 0.5); Sound.om(ctx, omGain, now + 8, 11); }
   // screen
@@ -521,19 +545,21 @@ function step() {
   if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
   $('detail').textContent = d;
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
-    $('dbg').textContent = `signal ${c ? c.snr.toFixed(0) : '–'} dB · mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? st.dist.toFixed(0) + ' cm, ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
+    if (NATIVE && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
+    $('dbg').textContent = (NATIVE ? `app: ${routesTxt}\n` : '') + `signal ${c ? c.snr.toFixed(0) : '–'} dB · mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? st.dist.toFixed(0) + ' cm, ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
   if (st.phase === 'done') setTimeout(() => endSession(false), 3000);
 }
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 function teardown() {
+  if (NATIVE && running) { try { NativeSonar.stop(); } catch (e) { } }
   running = false; if (beepTimer) clearInterval(beepTimer); if (paramTimer) clearInterval(paramTimer); beepTimer = paramTimer = null;
   if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close().catch(() => { }); ctx = stream = null;
   if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; }
 }
 function endSession(early) {
   if (!coach || !ctx) return;
-  const sum = coach.finish(ctx.currentTime); teardown(); showSummary(sum, early);
+  const sum = coach.finish(clockNow()); teardown(); showSummary(sum, early);
 }
 function showSummary(s, early) {
   $('setup').style.display = 'none'; $('session').style.display = 'none'; $('summary').style.display = '';
@@ -565,7 +591,9 @@ $('csvBtn').onclick = () => {
   for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
   L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text}"`);
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = `breathe_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`; a.click();
+  const name = `breathe_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+  if (NATIVE) { $('saveMsg').textContent = NativeSonar.saveText(name, L.join('\n')); return; }   // the app saves to Downloads
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = name; a.click();
 };
 </script>
 </body>
