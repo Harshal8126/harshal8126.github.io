@@ -10,8 +10,15 @@ import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.util.Base64;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The sonar's sound, done natively so it can stay on the phone speaker while the page's therapy sound goes to earphones.
@@ -38,6 +45,11 @@ final class SonarAudio {
     private double offset = Double.NaN;     // recorded frame − played frame
     private long nextBeep = 0;
     String recSourceName = "";
+    // the last 3 minutes of raw mic audio and where the beeps landed in it – saved as a WAV for the Sonar inspector
+    private final Object ringLock = new Object();
+    private short[] ring = null;
+    private long ringEnd = 0;
+    private final ArrayDeque<Long> marks = new ArrayDeque<>();
 
     SonarAudio(AudioManager am, Sink sink) { this.am = am; this.sink = sink; }
 
@@ -66,6 +78,7 @@ final class SonarAudio {
         AudioDeviceInfo spk = find(AudioManager.GET_DEVICES_OUTPUTS, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
         if (spk != null) track.setPreferredDevice(spk);
 
+        synchronized (ringLock) { if (ring == null) ring = new short[FS * 180]; ringEnd = 0; marks.clear(); }
         running = true; offset = Double.NaN; nextBeep = 0;
         rec.startRecording(); recStartNano = System.nanoTime();
         track.play(); playStartNano = System.nanoTime();
@@ -92,6 +105,7 @@ final class SonarAudio {
             while (got < CHUNK && running) { int n = r.read(buf, got, CHUNK - got); if (n < 0) { running = false; sink.send("{\"err\":\"microphone stopped (" + n + ")\"}"); return; } got += n; }
             if (!running) break;
             long chunkStart = micFrame; micFrame += got;
+            synchronized (ringLock) { int N = ring.length; for (int i = 0; i < got; i++) ring[(int) ((chunkStart + i) % N)] = buf[i]; ringEnd = micFrame; }
 
             // where do the played beeps land in the recording?
             double est = Double.NaN;
@@ -117,11 +131,37 @@ final class SonarAudio {
                 nextBeep++;
                 if (F < chunkStart - FS) continue;
                 if (!first) s.append(','); s.append(F); first = false;
+                synchronized (ringLock) { marks.addLast(F); while (!marks.isEmpty() && marks.peekFirst() < ringEnd - ring.length) marks.pollFirst(); }
             }
             bb.clear(); for (int i = 0; i < got; i++) bb.putShort(buf[i]);
             s.append("],\"d\":\"").append(Base64.encodeToString(bb.array(), 0, got * 2, Base64.NO_WRAP)).append("\"}");
             sink.send(s.toString());
         }
+    }
+
+    /** The last `seconds` of mic audio as a 16-bit WAV, with the beep positions (and metaJson) in a LIST/INFO/ICMT chunk, as the Sonar inspector reads it. */
+    byte[] wav(int seconds, String metaJson) throws Exception {
+        short[] x; long start; List<Long> ms = new ArrayList<>();
+        synchronized (ringLock) {
+            if (ring == null || ringEnd == 0) return null;
+            int n = (int) Math.min((long) seconds * FS, Math.min(ringEnd, (long) ring.length));
+            start = ringEnd - n; x = new short[n];
+            for (int i = 0; i < n; i++) x[i] = ring[(int) ((start + i) % ring.length)];
+            for (long F : marks) if (F >= start && F < ringEnd - 1000) ms.add(F - start);
+        }
+        JSONObject m = new JSONObject(metaJson == null || metaJson.isEmpty() ? "{}" : metaJson);
+        JSONArray arr = new JSONArray(); for (long v : ms) arr.put(v);
+        m.put("beepsAtSample", arr); m.put("app", "Breathe"); m.put("micSource", recSourceName); m.put("beepInterval", E);
+        byte[] mb0 = m.toString().getBytes(StandardCharsets.UTF_8), mb = mb0;
+        if (mb0.length % 2 == 1) { mb = new byte[mb0.length + 1]; System.arraycopy(mb0, 0, mb, 0, mb0.length); mb[mb0.length] = ' '; }
+        int n = x.length, listLen = 4 + 8 + mb.length;
+        ByteBuffer b = ByteBuffer.allocate(44 + 2 * n + 8 + listLen).order(ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(b.capacity() - 8).put("WAVE".getBytes(StandardCharsets.US_ASCII));
+        b.put("fmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1).putInt(FS).putInt(FS * 2).putShort((short) 2).putShort((short) 16);
+        b.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(2 * n);
+        for (short v : x) b.putShort(v);
+        b.put("LIST".getBytes(StandardCharsets.US_ASCII)).putInt(listLen).put("INFO".getBytes(StandardCharsets.US_ASCII)).put("ICMT".getBytes(StandardCharsets.US_ASCII)).putInt(mb.length).put(mb);
+        return b.array();
     }
 
     synchronized void stop() {

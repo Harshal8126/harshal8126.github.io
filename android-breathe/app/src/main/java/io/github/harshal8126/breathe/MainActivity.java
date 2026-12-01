@@ -86,6 +86,23 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    String saveBytes(String name, String mime, byte[] data) throws Exception {
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            ContentResolver cr = getContentResolver();
+            Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) return "Could not save.";
+            try (OutputStream os = cr.openOutputStream(uri)) { if (os == null) return "Could not save."; os.write(data); }
+            return "Saved to Downloads/" + name;
+        }
+        java.io.File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), f = new java.io.File(dir, name);
+        try (OutputStream os = new java.io.FileOutputStream(f)) { os.write(data); }
+        return "Saved to " + f.getAbsolutePath();
+    }
+
     /** Called from the page's JavaScript as window.NativeSonar.*  */
     final class Bridge {
         @JavascriptInterface public int sampleRate() { return SonarAudio.FS; }
@@ -113,20 +130,20 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public String routes() { return sonar.routes(); }
 
+        /** Saves the last `seconds` of the sonar's raw mic audio (with beep positions) as a WAV in Downloads, for the Sonar inspector. */
+        @JavascriptInterface public String saveWav(int seconds, String metaJson, String name) {
+            try {
+                byte[] w = sonar.wav(Math.max(5, Math.min(180, seconds)), metaJson);
+                if (w == null) return "Nothing recorded yet.";
+                String r = saveBytes(name, "audio/wav", w);
+                return r + String.format(java.util.Locale.US, " (%.0f s) – open it in the Sonar inspector.", (w.length - 44) / 2.0 / SonarAudio.FS);
+            } catch (Exception e) { return "Could not save the recording: " + e.getMessage(); }
+        }
+
         /** Saves a text file to Downloads (Android 10+), or offers to share it on older phones. */
         @JavascriptInterface public String saveText(String name, String text) {
             try {
-                if (Build.VERSION.SDK_INT >= 29) {
-                    ContentValues v = new ContentValues();
-                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                    v.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
-                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                    ContentResolver cr = getContentResolver();
-                    Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-                    if (uri == null) return "Could not save.";
-                    try (OutputStream os = cr.openOutputStream(uri)) { if (os == null) return "Could not save."; os.write(text.getBytes(StandardCharsets.UTF_8)); }
-                    return "Saved to Downloads/" + name;
-                }
+                if (Build.VERSION.SDK_INT >= 29) return saveBytes(name, "text/csv", text.getBytes(StandardCharsets.UTF_8));
                 Intent i = new Intent(Intent.ACTION_SEND);
                 i.setType("text/plain");
                 i.putExtra(Intent.EXTRA_SUBJECT, name);
