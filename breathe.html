@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breathe with sound</title>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --blue: #257de0; --red: #b42318; --green: #1a7f37; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 640px; }
+  h1 { font-size: 19px; margin: 4px 0 8px; } h2 { font-size: 15px; margin: 14px 0 4px; }
+  .box { background: var(--surface); border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; }
+  select { font-size: 15px; padding: 3px; }
+  button { font-size: 15px; padding: 8px 14px; border: 1px solid #888; border-radius: 8px; background: #fff; }
+  .muted { color: var(--text2); font-size: 13px; }
+  ol, ul { padding-left: 20px; } li { margin: 3px 0; font-size: 14px; }
+  details { margin: 8px 0; } summary { cursor: pointer; font-weight: 600; }
+  #hold { position: relative; overflow: hidden; width: 100%; padding: 18px; font-size: 18px; font-weight: 600; background: var(--green); color: #fff; border: none; border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #hold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255,255,255,0.28); }
+  #hold span { position: relative; }
+  #err { color: var(--red); font-weight: 600; min-height: 1.2em; margin-top: 6px; }
+  /* session screen: dark and quiet */
+  #session { display: none; position: fixed; inset: 0; background: #05080d; color: #8aa0b4; z-index: 10; }
+  #orb { position: absolute; left: 50%; top: 42%; width: 60vmin; height: 60vmin; margin: -30vmin 0 0 -30vmin; border-radius: 50%;
+         background: radial-gradient(circle, rgba(120,170,220,0.55) 0%, rgba(60,110,170,0.25) 45%, rgba(20,40,70,0) 70%); transform: scale(0.4); transition: transform 0.12s linear; }
+  #phase { position: absolute; left: 0; right: 0; top: 74%; text-align: center; font-size: 17px; color: #a9bccd; }
+  #detail { position: absolute; left: 0; right: 0; top: calc(74% + 28px); text-align: center; font-size: 13px; color: #5d7184; white-space: pre-line; }
+  #stopHold { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); background: transparent; color: #5d7184; border: 1px solid #2a3a4a; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #stopHold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(180,35,24,0.35); }
+  #stopHold span { position: relative; }
+  #dbg { position: absolute; left: 8px; top: 8px; right: 8px; font-family: ui-monospace, monospace; font-size: 11px; color: #4b5d6e; white-space: pre-wrap; display: none; }
+  #summary .big { font-size: 22px; font-weight: 600; } #summary td { padding: 4px 8px 4px 0; vertical-align: top; } #summary td:first-child { color: var(--text2); }
+</style>
+</head>
+<body>
+<h1>Breathe with sound</h1>
+
+<div id="setup">
+  <div class="box">
+    <div><b>Before you start</b></div>
+    <ol>
+      <li>Put the phone <b>still on a table or bedside</b>, 40–100 cm from you, bottom edge pointing at the middle of your body (chest/belly). Nothing in between.</li>
+      <li>Media volume up. <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath.</li>
+      <li>Sit or lie comfortably. After the opening you don’t need to look at the screen – just let your breath follow the sound.</li>
+    </ol>
+  </div>
+  <div class="box">
+    <div class="row">
+      <label>Sound <select id="bed"><option value="pink">Pink noise (waves)</option><option value="tanpura">Tanpura</option></select></label>
+      <label>Length <select id="len"><option value="480">8 min</option><option value="720" selected>12 min</option><option value="960">16 min</option><option value="1200">20 min</option></select></label>
+    </div>
+    <div class="row">
+      <label>Slowest pace <select id="target"><option value="5">5 /min</option><option value="6" selected>6 /min</option><option value="7">7 /min</option><option value="8">8 /min</option></select></label>
+      <label>Sound volume <input id="vol" type="range" min="10" max="100" value="70" style="width:100px;vertical-align:middle"></label>
+    </div>
+    <details><summary>Sonar settings</summary>
+      <div class="row">
+        <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option></select></label>
+        <label>Max range <select id="maxRange"><option value="2">2 m</option><option value="3" selected>3 m</option></select></label>
+        <label>Beep volume <input id="bvol" type="range" min="20" max="100" value="100" style="width:90px;vertical-align:middle"></label>
+      </div>
+      <label class="muted"><input type="checkbox" id="showDbg"> show measurement details on the session screen</label>
+    </details>
+  </div>
+  <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
+  <div id="err"></div>
+  <details>
+    <summary>How a session works</summary>
+    <ol>
+      <li><b>Opening (≈45 s):</b> three Oms and a bell, while the sonar quietly finds your breathing.</li>
+      <li><b>Listening:</b> a steady sound while it learns your natural pace, depth and how long you breathe in vs out.</li>
+      <li><b>Mirroring (≈1 min):</b> the sound rises as you breathe in and falls as you breathe out – it follows you.</li>
+      <li><b>Guiding:</b> the sound starts arriving a little slower than you, stretching the out-breath first. Each time your breath has followed for 3 breaths it slows by about 6%. If your breath doesn’t follow for 4 breaths it eases back; a pace you can’t follow twice becomes your limit for this session. It stops at the slowest pace you chose.</li>
+      <li><b>Depth:</b> a fuller breath makes the sound brighter. If your breaths get much bigger than at the start (more air per minute than at the start, which can make you dizzy), the sound turns gentler and the pace holds.</li>
+      <li><b>Releasing (≈1.5 min):</b> the guide fades out and the sound follows you again – this shows whether your breathing stays slow on its own.</li>
+      <li><b>Closing:</b> a bell and an Om, then a summary.</li>
+    </ol>
+    <div class="muted">A relaxation experiment, not a medical device. If you feel dizzy or uncomfortable, just breathe normally – or hold Stop.</div>
+  </details>
+</div>
+
+<div id="summary" style="display:none">
+  <div class="box" id="sumBox"></div>
+  <div class="row"><button id="csvBtn">Save CSV</button><button id="againBtn">New session</button></div>
+  <h2>Events</h2>
+  <div class="box"><div id="events" style="font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap">–</div></div>
+</div>
+
+<div id="session">
+  <div id="dbg"></div>
+  <div id="orb"></div>
+  <div id="phase">Opening</div>
+  <div id="detail"></div>
+  <button id="stopHold"><div class="fill"></div><span>Hold to stop</span></button>
+</div>
+
+<!-- ================= Coach: turns the sonar's view of one person into a breathing guide (no DOM; also run by the Node tests) ================= -->
+<script id="coach">
+const Coach = (() => {
+'use strict';
+const TAU = 2 * Math.PI;
+function pct(a, q) { const b = Array.from(a).sort((x, y) => x - y); if (!b.length) return NaN; const i = (b.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return b[lo] + (b[hi] - b[lo]) * (i - lo); }
+const med = a => pct(a, 0.5);
+const mean = a => a.reduce((s, v) => s + v, 0) / Math.max(1, a.length);
+const sd = a => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))); };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function corr(a, b) { const n = Math.min(a.length, b.length); if (n < 4) return 0; const ma = mean(a), mb = mean(b); let s = 0, sa = 0, sb = 0; for (let i = 0; i < n; i++) { s += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; } return s / Math.sqrt(sa * sb + 1e-30); }
+function skew(a) { const m = mean(a), s = sd(a); return s > 0 ? mean(a.map(v => ((v - m) / s) ** 3)) : 0; }
+
+const P = { OPEN: 'opening', LISTEN: 'listening', MIRROR: 'mirroring', LEAD: 'guiding', RELEASE: 'releasing', CLOSE: 'closing', DONE: 'done' };
+
+// Every number used below, in one place.
+const CFG = {
+  hpTau: 8,          // s – drift removal of the live breath signal (subtract a slow running average)
+  lpTau: 0.45,       // s – smoothing of the live breath signal (≈0.5 s lag)
+  hyst: 0.3,         // a turning point counts once the signal has come back by 30% of the recent breath size
+  hystMin: 0.06,     // mm – …but at least this much
+  stepUp: 1.06,      // pace step: breath period × 1.06 (≈6% slower)
+  followTol: 0.15,   // a breath 'follows' if its length is within ±15% of the guide's
+  followN: 3,        // breaths followed in a row before slowing further
+  missN: 4,          // breaths missed in a row before easing back
+  guardV: 1.3,       // over-breathing guard: depth/length (air per minute) above 1.3× the start
+  fiEnd: 0.4,        // inhale share the guide moves towards (4 s in : 6 s out)
+  openRamp: 1.04     // without feedback: period × 1.04 per guide breath
+};
+
+class Coach {
+  constructor(o = {}) {
+    this.L = o.lengthS || 720; this.targetRate = o.targetRate || 6;
+    this.openS = o.openS ?? 45; this.listenMaxS = o.listenMaxS ?? 150; this.mirrorS = o.mirrorS ?? 60; this.releaseS = o.releaseS ?? 100; this.closeS = o.closeS ?? 45;
+    this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
+    this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
+    this.pol = -1; this.polSrc = 'assumed'; this.polVotes = 0; this.polScore = 0;   // pol −1: breathing in moves the chest towards the phone (phone in front)
+    this.base = null; this.pacer = null; this.minPacerRate = null; this.fc = 0; this.nf = 0; this.backs = {}; this.ceilT = null; this.guard = false; this.bright = 1;
+    this.pacHist = []; this.follow = []; this.log = []; this.events = []; this.lastLogE = -1; this.allBreaths = []; this.summary = null;
+    this._resetSignal();
+  }
+  _resetSignal() { this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; }
+  ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
+
+  // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
+  //         the sonar page only recognises 8–30 breaths/min and would drop someone guided down to 6/min. ----
+  onAnalysis(live) {
+    const ppl = live.tracker.people, t = live.hist.length ? live.hist[live.hist.length - 1].t : 0;
+    let p = this.lockId !== null && this.lockId !== 'own' ? ppl.find(q => q.id === this.lockId) : null;
+    if (this.lockId !== null && this.lockId !== 'own' && !p) {   // the sonar dropped them: keep following the same echo ourselves
+      if (this._steady(0.45)) { this.lockId = 'own'; this.ev(t, 'your breath is now slower than the sonar page reads – following your echo directly'); }
+      else { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
+    }
+    const lastEnd = this.breaths.length ? this.breaths[this.breaths.length - 1].t + this.breaths[this.breaths.length - 1].T : this.lockT ?? t;
+    if (this.lockId === 'own') {
+      const same = ppl.find(q => this.lockK !== null && Math.abs(q.k - this.lockK) <= 3);
+      if (same) { this.lockId = same.id; p = same; }   // the sonar sees them again at the same distance
+      else if (t - lastEnd > 40 || (this.breaths.length >= 8 && !this._steady(0.45, 8))) { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
+    }
+    if (this.lockId === null) {
+      const c = ppl.filter(q => q.state === 'breathing').sort((a, b) => b.R * b.ppMm - a.R * a.ppMm)[0];   // clearest, biggest rhythm
+      if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); this.ev(t, `found your breathing at ${c.distCm.toFixed(0)} cm (${c.rate.toFixed(0)}/min)`); }
+    }
+    if (p && (this.phase === P.OPEN || this.phase === P.LISTEN || this.phase === P.MIRROR) && this.breaths.length >= 5 && !this._steady()) {
+      const c = ppl.filter(q => q.id !== p.id && q.state === 'breathing' && q.R * q.ppMm > 1.5 * (p.R || 0) * (p.ppMm || 0))[0];
+      if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); if (this.phase === P.MIRROR) { this.phase = P.LISTEN; this.base = null; } this.ev(t, `switched to a clearer breathing echo at ${c.distCm.toFixed(0)} cm`); }
+    }
+    if (p) { this.lockK = p.k; this.lockDist = p.distCm; this.trkState = p.state; } else this.trkState = null;
+  }
+  get state() { return this.lockId === null ? 'none' : this.movingNow ? 'moving' : this.trkState === 'moving' ? 'moving' : this.trkState || 'followed directly'; }
+  set state(v) { }
+
+  // ---- 2. live breath signal from that person's echo, every beep ----
+  // phase → distance (mm), unwrapped; minus an 8 s running average (drift); 0.45 s smoothing. Causal, so it can drive sound live.
+  onCycle(res, live) {
+    if (res.phoneMoving || res.phoneMoved) { if (this.d !== null) this.ev(res.t, 'phone moved – re-finding your breathing'); this._resetSignal(); return; }
+    if (this.lockK === null || res.bad) return;
+    const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000;
+    if (this.curK !== k) { const dc = this.d === null ? 0 : this.d; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to the next distance bin: continue smoothly
+    const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
+    const d = (a + this.off) * k2mm, dt = this.lastT === null ? live.every : Math.max(1e-3, res.t - this.lastT), step = this.d === null ? 0 : Math.abs(d - this.d);
+    this.d = d; this.lastT = res.t; this.lastSampleT = res.t;
+    this.slow += (1 - Math.exp(-dt / CFG.hpTau)) * (d - this.slow);
+    this.lpv += (1 - Math.exp(-dt / CFG.lpTau)) * ((d - this.slow) - this.lpv);
+    this.sig.push({ t: res.t, v: this.lpv }); while (this.sig.length && this.sig[0].t < res.t - 45) this.sig.shift();
+    // body movement (same idea as the sonar page): a jump > λ/8 in one beep, or fast movement over the last 7 beeps; 1.5 s added after it
+    this.steps.push(step); if (this.steps.length > 7) this.steps.shift();
+    const roll = Math.sqrt(mean(this.steps.map(s => s * s))); this.rolls.push(roll); if (this.rolls.length > 150) this.rolls.shift();
+    const thr = Math.max(1, lmm / 18.5, 2.5 * pct(this.rolls, 0.3));   // a steady deep breather moves fast all the time: the limit rises to 2.5× their usual pace
+    if (step > lmm / 8 || roll > thr || this.trkState === 'moving') this.moveUntil = res.t + 1.5;
+    this.movingNow = res.t < this.moveUntil;
+    if (this.movingNow) { this.distSince = true; this.cand = null; return; }   // breaths across movement are not used
+    this._turning(res.t, this.lpv);
+  }
+  // turning points (end of breathing in / end of breathing out) with hysteresis; the time stamp is the true extreme
+  _turning(t, v) {
+    if (!this.cand) { this.cand = { max: true, t, v }; return; }
+    const W = []; for (let i = this.sig.length - 1; i >= 0 && this.sig[i].t > t - 20; i--) W.push(this.sig[i].v);
+    const h = Math.max(CFG.hystMin, CFG.hyst * (pct(W, 0.9) - pct(W, 0.1))), c = this.cand;
+    if (c.max) { if (v > c.v) { c.t = t; c.v = v; } else if (v < c.v - h) this._confirm(c, { max: false, t, v }); }
+    else { if (v < c.v) { c.t = t; c.v = v; } else if (v > c.v + h) this._confirm(c, { max: true, t, v }); }
+  }
+  _confirm(c, next) {
+    this.ext.push({ t: c.t, v: c.v, max: c.max, dist: this.distSince }); this.distSince = false; if (this.ext.length > 300) this.ext.shift();
+    this.cand = next;
+    this._polarityFromShape();
+    const b = this._breathEndingAt(this.ext.length - 1);
+    if (b) { this.breaths.push(b); this.allBreaths.push(b); this._onBreath(b); }
+  }
+  _isStart(e) { return this.pol > 0 ? !e.max : e.max; }   // the extreme where breathing in begins
+  _breathEndingAt(i) {
+    if (i < 2) return null; const s0 = this.ext[i - 2], pk = this.ext[i - 1], s1 = this.ext[i];
+    if (!this._isStart(s1) || pk.dist || s1.dist) return null;
+    const T = s1.t - s0.t, depth = Math.abs(pk.v - (s0.v + s1.v) / 2);
+    if (T < 1.5 || T > 20 || depth < 0.08) return null;
+    // breathing in starts where the signal last left the bottom (10% of the breath above it) before the peak; the rest before it is the pause after breathing out
+    let tIn = s0.t; const lim = this.pol * s0.v + 0.1 * depth;
+    for (let i = this.sig.length - 1; i >= 0; i--) { const q = this.sig[i]; if (q.t >= pk.t) continue; if (q.t <= s0.t) break; if (this.pol * q.v <= lim) { tIn = q.t; break; } }
+    const Ti = pk.t - tIn, Te = T - Ti;
+    return { t: s0.t, T, Ti, Te, rate: 60 / T, depth, fi: Ti / T };
+  }
+  _rebuild() { const nb = []; for (let i = 2; i < this.ext.length; i++) { const b = this._breathEndingAt(i); if (b) nb.push(b); } const seg = this.ext.length ? this.ext[0].t : Infinity; this.allBreaths = this.allBreaths.filter(b => b.t < seg).concat(nb); this.breaths = nb; }
+
+  // ---- 3. which way is 'in'? From the breath's shape: breathing in is the quicker half, and the breath rests longest at the end of breathing out ----
+  _polarityFromShape() {
+    if (this.polSrc === 'guide') return;
+    const E = this.ext.slice(-17), up = [], dn = [];
+    for (let i = 1; i < E.length; i++) { if (E[i].dist) continue; (E[i].max ? up : dn).push(E[i].t - E[i - 1].t); }
+    if (up.length < 4 || dn.length < 4) return;
+    const S = this.sig.filter(s => s.t > this.lastT - 40).map(s => s.v);
+    const score = -Math.log(med(up) / med(dn)) + 1.5 * skew(S);   // > 0: the signal rises quickly and rests at its low end → 'in' = rising
+    this.polScore = score; if (Math.abs(score) < 0.25) return;
+    const pol = score > 0 ? 1 : -1;
+    if (pol !== this.pol) { this.pol = pol; this.polSrc = 'shape'; this._rebuild(); this.ev(this.lastT, `breathing-in direction taken from your breath shape (${pol > 0 ? 'away from' : 'towards'} the phone)`); }
+    else if (this.polSrc === 'assumed') this.polSrc = 'shape';
+  }
+  // …and confirmed by the guide: someone following it breathes in step with it, from ~1 s ahead to ~1.6 s behind (incl. the 0.45 s smoothing).
+  // The match must peak inside that window – an inverted breath also matches, but only half a breath away, i.e. at the window's edge.
+  _polarityFromGuide(t) {
+    if (!this.pacer || this.pacHist.length < 20) return;
+    const span = clamp(2.2 * this.pacer.T, 12, 30), S = this.sig.filter(s => s.t > t - span); if (S.length < 15) return;
+    const H = this.pacHist, at = tt => { let lo = 0, hi = H.length - 1; if (tt <= H[0].t) return H[0].pos; if (tt >= H[hi].t) return H[hi].pos; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (H[m].t <= tt) lo = m; else hi = m; } const f = (tt - H[lo].t) / (H[hi].t - H[lo].t); return H[lo].pos + f * (H[hi].pos - H[lo].pos); };
+    const b = S.map(s => s.v), lags = []; for (let lag = -1.0; lag <= 1.6 + 1e-9; lag += 0.2) lags.push(lag);
+    const rs = lags.map(lag => corr(S.map(s => at(s.t - lag)), b)); let bi = 0; rs.forEach((r, i) => { if (Math.abs(r) > Math.abs(rs[bi])) bi = i; });
+    this.guideR = rs[bi]; this.guideLag = lags[bi];
+    if (Math.abs(rs[bi]) < 0.6 || bi === 0 || bi === lags.length - 1) return;   // weak, or peaking at the edge = not a clear in-step match
+    const pol = rs[bi] > 0 ? 1 : -1;
+    if (pol === this.pol) { this.polVotes = 0; this.polSrc = 'guide'; return; }
+    if (Math.abs(this.polScore) >= 0.8 && Math.sign(this.polScore) !== pol) return;   // the breath's shape clearly says otherwise: keep it
+    if (++this.polVotes >= 3) { this.pol = pol; this.polSrc = 'guide'; this.polVotes = 0; this._rebuild(); this.ev(t, 'breathing-in direction corrected from how your breath follows the guide'); }
+  }
+
+  // ---- 4. guide ----
+  _startPacer(t) {
+    const T = this.base ? this.base.T : 5, fi = this.base ? clamp(this.base.fi, 0.33, 0.5) : 0.42;
+    let start = t; for (let i = this.ext.length - 1; i >= 0; i--) if (this._isStart(this.ext[i])) { const s = this.ext[i].t; if (t - s < 2 * T) { start = s; while (start + T <= t) start += T; } break; }   // begin in step with the person's own breath
+    this.pacer = { T, fi, start, pendingT: null, pendingFi: null, cycles: 0 }; this.minPacerRate = 60 / T;
+  }
+  // guide position 0 (breathed out) … 1 (breathed in): smooth rise over the inhale share, smooth fall over the rest. A new pace starts at the next guide breath.
+  pacerPos(t) {
+    const p = this.pacer; if (!p) return 0;
+    while (t >= p.start + p.T) {
+      p.start += p.T; p.cycles++;
+      if (p.pendingT) { p.T = p.pendingT; p.fi = p.pendingFi ?? p.fi; p.pendingT = null; }
+      else if (this.openLoop && this.phase === P.LEAD) { const Tt = 60 / this.targetRate; if (p.T < Tt) { p.T = Math.min(Tt, p.T * CFG.openRamp); p.fi += 0.2 * (CFG.fiEnd - p.fi); } }
+      this.minPacerRate = Math.min(this.minPacerRate, 60 / p.T);
+      if (this.phase === P.LEAD && !this.openLoop && p.cycles % 2 === 0) this._polarityFromGuide(t);
+    }
+    const ph = (t - p.start) / p.T;
+    return ph < p.fi ? 0.5 - 0.5 * Math.cos(Math.PI * ph / p.fi) : 0.5 + 0.5 * Math.cos(Math.PI * (ph - p.fi) / (1 - p.fi));
+  }
+  // after each breath while guiding: follow → slower; miss → ease back; too much air → hold
+  _onBreath(b) {
+    const t = b.t + b.T;
+    if (this.base) this.bright = clamp(b.depth / this.base.depth, 0.6, 1.5);
+    if (this.phase !== P.LEAD || !this.pacer || this.openLoop || !this.base || this.state === 'moving' || this.state === 'none' || this.state === 'lost') return;
+    const p = this.pacer, last2 = this.breaths.slice(-2), ratio = mean(last2.map(x => x.T)) / p.T, ok = Math.abs(ratio - 1) <= CFG.followTol;
+    const R = this.breaths.slice(-3), V = mean(R.map(x => x.depth / x.T));
+    const wasGuard = this.guard; this.guard = R.length >= 2 && V > CFG.guardV * this.base.V;
+    if (this.guard && !wasGuard) this.ev(t, 'breaths much bigger than at the start – sound gentler, pace held');
+    this.follow.push({ t, ok, ratio, pacerT: p.T });
+    if (ok) { this.fc++; this.nf = 0; } else { this.nf++; this.fc = 0; }
+    const cap = Math.min(60 / this.targetRate, this.ceilT ?? Infinity);
+    if (this.fc >= CFG.followN && !this.guard && p.T < cap - 0.05) {
+      const T2 = Math.min(cap, p.T * CFG.stepUp); p.pendingT = T2; p.pendingFi = p.fi + 0.3 * (CFG.fiEnd - p.fi); this.fc = 0;
+      this.ev(t, `following – guiding slower: ${(60 / T2).toFixed(1)}/min`);
+    } else if (this.nf >= CFG.missN) {
+      const T2 = Math.max(this.base.T, p.T / CFG.stepUp), key = Math.round(p.T * 10); this.backs[key] = (this.backs[key] || 0) + 1;
+      if (this.backs[key] >= 2 && T2 < (this.ceilT ?? Infinity)) { this.ceilT = T2; this.ev(t, `${(60 / p.T).toFixed(1)}/min was too slow twice – staying at ${(60 / T2).toFixed(1)}/min or faster`); }
+      p.pendingT = T2; p.pendingFi = p.fi; this.nf = 0; this.ev(t, `not following – easing back to ${(60 / T2).toFixed(1)}/min`);
+    }
+  }
+  _steady(maxCv = 0.35, n = 6) { const B = this.breaths.slice(-n); return B.length >= Math.min(5, n) && sd(B.map(b => b.T)) / mean(B.map(b => b.T)) < maxCv; }
+  _makeBase() { const B = this.breaths.slice(-8), T = med(B.map(b => b.T)); return { T, rate: 60 / T, depth: med(B.map(b => b.depth)), fi: med(B.map(b => b.fi)), V: med(B.map(b => b.depth / b.T)), cv: sd(B.map(b => b.T)) / mean(B.map(b => b.T)), n: B.length }; }
+
+  // live breath position 0 (out) … 1 (in), scaled to the recent breaths
+  livePos(t) {
+    if (t - this.lastSampleT > 2 || this.sig.length < 10 || this.state === 'moving' || this.state === 'none') return null;
+    const per = this.breaths.length ? this.breaths[this.breaths.length - 1].T : 5, from = this.lastSampleT - clamp(2.2 * per, 12, 30), W = [];
+    for (let i = this.sig.length - 1; i >= 0 && this.sig[i].t > from; i--) W.push(this.pol * this.sig[i].v);
+    const lo = pct(W, 0.08), hi = pct(W, 0.92); if (!(hi - lo > 0.05)) return null;
+    return clamp((this.pol * this.lpv - lo) / (hi - lo), 0, 1);
+  }
+
+  // ---- 5. session phases; call ~10× per second with the audio clock ----
+  tick(t) {
+    if (this.t0 === null) { this.t0 = t; this.phaseStart = t; this.phaseTimes[P.OPEN] = t; }
+    const e = t - this.t0, relS = this.L - this.closeS - this.releaseS, closeAt = this.L - this.closeS;
+    const go = (ph, msg) => { this.phase = ph; this.phaseStart = t; this.phaseTimes[ph] = t; this.ev(t, msg); };
+    switch (this.phase) {
+      case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
+      case P.LISTEN:
+        if (this.lockId !== null && this._steady()) { this.base = this._makeBase(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min – the sound now follows your breath`); }
+        else if (e >= this.openS + this.listenMaxS || e >= relS) { this.openLoop = true; go(P.LEAD, 'no steady breathing found – guiding without feedback'); this._startPacer(t); }
+        break;
+      case P.MIRROR: if (t - this.phaseStart >= this.mirrorS || e >= relS) { go(P.LEAD, 'guiding'); this._startPacer(t); } break;
+      case P.LEAD:
+        if (this.openLoop && this.lockId !== null && this._steady()) { this.openLoop = false; if (!this.base) this.base = this._makeBase(); this.ev(t, 'breathing found – guiding with feedback'); }
+        if (e >= relS) go(P.RELEASE, 'releasing – the guide fades, the sound follows you again');
+        break;
+      case P.RELEASE: if (e >= closeAt) go(P.CLOSE, 'closing'); break;
+      case P.CLOSE: if (e >= this.L) { go(P.DONE, 'session complete'); this.summary = this._summary(t); } break;
+    }
+    const live = this.livePos(t); let pos = 0.3, swell = 0, src = 'steady';
+    if (this.phase === P.MIRROR) { if (live !== null) { pos = live; swell = 1; src = 'you'; } }
+    else if (this.phase === P.LEAD) { pos = this.pacerPos(t); swell = 1; src = 'guide'; }
+    else if (this.phase === P.RELEASE) {
+      const pp = this.pacerPos(t), w = clamp((t - this.phaseStart) / (0.65 * this.releaseS), 0, 1);
+      if (live !== null) { pos = (1 - w) * pp + w * live; swell = 1; src = w < 1 ? 'guide → you' : 'you'; } else { pos = pp; swell = 1 - 0.7 * w; src = 'guide (fading)'; }
+    } else if (this.phase === P.CLOSE) { const w = clamp((t - this.phaseStart) / this.closeS, 0, 1); pos = live !== null ? live : 0.3; swell = 1 - w; src = 'closing'; }
+    else if (this.phase === P.DONE) { pos = 0; swell = 0; }
+    if (this.pacer && (this.phase === P.LEAD || this.phase === P.RELEASE)) { this.pacHist.push({ t, pos: this.pacerPos(t) }); while (this.pacHist.length && this.pacHist[0].t < t - 60) this.pacHist.shift(); }
+    const bright = this.guard ? Math.min(this.bright, 0.8) : this.bright; if (this.guard) swell *= 0.75;
+    const lb = this.breaths[this.breaths.length - 1], lastRate = lb && t - (lb.t + lb.T) < 25 ? lb.rate : null;
+    if (Math.floor(e) > this.lastLogE) { this.lastLogE = Math.floor(e);
+      this.log.push({ e: Math.floor(e), phase: this.phase, src, pos, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, rate: lastRate, depth: lb ? lb.depth : null, state: this.state, dist: this.lockDist, pol: this.pol, polSrc: this.polSrc, fc: this.fc, nf: this.nf, guard: this.guard });
+      if (this.log.length > 4000) this.log.shift(); }
+    return { phase: this.phase, e, pos, swell, bright, src, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, lastRate, state: this.state, guard: this.guard, openLoop: this.openLoop, locked: this.lockId !== null, dist: this.lockDist };
+  }
+  finish(t) { if (this.phase !== P.DONE) { this.phase = P.DONE; this.phaseTimes[P.DONE] = t; this.ev(t, 'stopped'); this.summary = this._summary(t); } return this.summary; }
+
+  // ---- 6. summary: start vs guided vs on your own afterwards ----
+  _summary(tEnd) {
+    const B = this.allBreaths, pt = this.phaseTimes, inR = (a, b) => B.filter(x => x.t >= a && x.t + x.T <= b);
+    const st = arr => arr.length < 3 ? null : { rate: 60 / med(arr.map(b => b.T)), fi: med(arr.map(b => b.fi)), cv: sd(arr.map(b => b.T)) / mean(arr.map(b => b.T)), depth: med(arr.map(b => b.depth)), n: arr.length };
+    const leadEnd = pt[P.RELEASE] ?? tEnd, leadStart = pt[P.LEAD] ?? leadEnd;
+    const ok = this.follow.filter(f => f.ok).length;
+    const m = this.base !== null;   // nothing reported from breaths unless a steady baseline was measured
+    return { base: this.base, guided: m ? st(inR(Math.max(leadStart, leadEnd - 120), leadEnd)) : null, own: m && pt[P.RELEASE] ? st(inR(pt[P.RELEASE] + 0.4 * this.releaseS, tEnd)) : null,
+      minPacerRate: this.minPacerRate, followPct: this.follow.length ? ok / this.follow.length : null, nBreaths: B.length, openLoop: this.openLoop, measured: this.base !== null,
+      polSrc: this.polSrc, ceilRate: this.ceilT ? 60 / this.ceilT : null, minutes: (tEnd - this.t0) / 60 };
+  }
+}
+return { Coach, P, CFG, pct, med };
+})();
+if (typeof module !== 'undefined') module.exports = Coach;
+</script>
+
+<!-- ================= sounds: pink noise / tanpura bed, Om, bell (all below 7 kHz, so the 17–20 kHz sonar stays clean) ================= -->
+<script>
+'use strict';
+const Sound = (() => {
+  function seeded(s) { return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296 * 2 - 1; }; }
+  // looping pink noise (Paul Kellet's filter), ends cross-faded so the loop has no seam
+  function pink(ac, seconds) {
+    const fs = ac.sampleRate, n = Math.round(seconds * fs), f = Math.round(0.5 * fs), tmp = new Float32Array(n + f), rnd = seeded(12345);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < n + f; i++) { const w = rnd(); b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520; b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980; tmp[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11; b6 = w * 0.115926; }
+    const buf = ac.createBuffer(1, n, fs), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = i < f ? tmp[i] * (i / f) + tmp[n + i] * (1 - i / f) : tmp[i];
+    return buf;
+  }
+  // Karplus–Strong string; the same seed every cycle so the drone loops seamlessly
+  function pluck(out, at, f, fs, seed, amp) {
+    const N = Math.max(2, Math.round(fs / f)), buf = new Float32Array(N), rnd = seeded(seed); let pr = 0;
+    for (let i = 0; i < N; i++) { pr = 0.55 * pr + 0.45 * rnd(); buf[i] = pr; }
+    const len = Math.min(out.length - at, Math.round(9 * fs)), rho = Math.pow(0.001, 1 / (f * 7)); let idx = 0, last = buf[N - 1];
+    for (let n = 0; n < len; n++) { const cur = buf[idx]; buf[idx] = rho * (0.52 * cur + 0.48 * last); last = cur; idx = idx + 1 === N ? 0 : idx + 1; const fade = n > len - fs ? (len - n) / fs : 1; out[at + n] += amp * Math.tanh(1.8 * cur) * fade; }
+  }
+  // tanpura: Pa – Sa – Sa – low Sa on C#; three cycles rendered, the last one kept (it already holds the previous cycles' ringing)
+  function tanpura(ac) {
+    const fs = ac.sampleRate, Sa = 138.6, notes = [[0, Sa * 0.75, 0.8], [1.25, Sa, 0.7], [2.5, Sa, 0.7], [3.75, Sa * 0.5, 1.0]], cyc = 5.6, all = new Float32Array(Math.round(3 * cyc * fs));
+    for (let c = 0; c < 3; c++) notes.forEach(([g, f, a], j) => pluck(all, Math.round((c * cyc + g) * fs), f, fs, 1000 + j, a));
+    const s0 = Math.round(2 * cyc * fs), n = Math.round(cyc * fs), buf = ac.createBuffer(1, n, fs), d = buf.getChannelData(0); let pk = 0;
+    for (let i = 0; i < n; i++) { d[i] = all[s0 + i]; pk = Math.max(pk, Math.abs(d[i])); }
+    for (let i = 0; i < n; i++) d[i] *= 0.95 / pk; return buf;
+  }
+  // Om: a voice-like tone through formant filters, moving A → O → U → M (hum)
+  function om(ac, dest, t, dur, f = 110) {
+    const out = ac.createGain(); out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(1, t + 0.6); out.gain.setValueAtTime(1, t + dur - 1.8); out.gain.linearRampToValueAtTime(0, t + dur); out.connect(dest);
+    const src = ac.createGain(); src.gain.value = 0.5;
+    const o1 = ac.createOscillator(), o2 = ac.createOscillator(), vib = ac.createOscillator(), vg = ac.createGain();
+    o1.type = 'sawtooth'; o2.type = 'sawtooth'; o1.frequency.value = f; o2.frequency.value = f * 1.004; vib.frequency.value = 4.6; vg.gain.value = f * 0.005;
+    vib.connect(vg); vg.connect(o1.frequency); vg.connect(o2.frequency); o1.connect(src); o2.connect(src);
+    const F = [[730, 1090, 2440], [570, 840, 2410], [320, 800, 2240]], G = [1, 0.55, 0.25], tO = t + dur * 0.3, tU = t + dur * 0.45, tM = t + dur * 0.62;
+    for (let i = 0; i < 3; i++) {
+      const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6 + 3 * i;
+      bp.frequency.setValueAtTime(F[0][i], t); bp.frequency.setValueAtTime(F[0][i], tO - 0.4); bp.frequency.linearRampToValueAtTime(F[1][i], tO + 0.3); bp.frequency.linearRampToValueAtTime(F[2][i], tU + 0.3);
+      const g = ac.createGain(); g.gain.setValueAtTime(G[i] * 3, t); g.gain.setValueAtTime(G[i] * 3, tM - 0.4); g.gain.linearRampToValueAtTime(0.0, tM + 0.5);
+      src.connect(bp); bp.connect(g); g.connect(out);
+    }
+    const lp = ac.createBiquadFilter(), hg = ac.createGain(); lp.type = 'lowpass'; lp.frequency.value = 320; hg.gain.setValueAtTime(0, t); hg.gain.setValueAtTime(0, tM - 0.4); hg.gain.linearRampToValueAtTime(1.6, tM + 0.5);
+    src.connect(lp); lp.connect(hg); hg.connect(out);
+    for (const o of [o1, o2, vib]) { o.start(t); o.stop(t + dur + 0.1); }
+  }
+  // singing-bowl bell: inharmonic partials, each a slowly beating pair, long fade
+  function bell(ac, dest, t, base = 330, len = 10) {
+    for (const [r, a, d] of [[1, 1, 1], [2.76, 0.5, 0.6], [5.4, 0.22, 0.35], [8.9, 0.1, 0.2]]) for (const det of [-0.7, 0.7]) {
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = base * r + det * Math.sqrt(r);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35 * a, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0003, t + len * d);
+      o.connect(g); g.connect(dest); o.start(t); o.stop(t + len * d + 0.05);
+    }
+  }
+  return { pink, tanpura, om, bell };
+})();
+</script>
+
+<!-- ================= page ================= -->
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let Sonar = null;
+// The sonar engine lives in sonar.html (one source for both pages): load its <script id="core"> block.
+async function loadEngine() {
+  if (Sonar) return;
+  const html = await (await fetch('sonar.html', { cache: 'no-cache' })).text(), m = html.match(/<script id="core">([\s\S]*?)<\/script>/);
+  if (!m) throw new Error('could not find the sonar engine in sonar.html');
+  Sonar = new Function(m[1] + '\nreturn Sonar;')();
+}
+const WORKLET = `class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0;this.f=0}process(i){const c=i[0]&&i[0][0];if(!c)return true;if(this.n===0)this.f=currentFrame;this.b.set(c,this.n);this.n+=c.length;if(this.n>=1024){this.port.postMessage({frame:this.f,data:this.b},[this.b.buffer]);this.b=new Float32Array(1024);this.n=0}return true}}registerProcessor('breathe-rec',R);`;
+
+let ctx = null, stream = null, live = null, coach = null, beepTimer = null, paramTimer = null, wakeLock = null, running = false;
+let bedSrc = null, bedFilter = null, bedGain = null, master = null, beepGain = null, omGain = null, micPeak = 0, micHot = 0, volScale = 1, closingDone = false, startT = 0;
+
+// ---------- motion sensors: only to know whether the phone itself moves (same thresholds as the sonar page) ----------
+const motion = { avail: false, lastEv: 0, g: null, maxRot: 0, maxAcc: 0, movingUntil: 0, sawMove: false };
+window.addEventListener('devicemotion', e => {
+  const now = performance.now(), r = e.rotationRate, a = e.acceleration, ag = e.accelerationIncludingGravity;
+  const hasR = r && r.alpha != null, hasA = a && a.x != null, hasG = ag && ag.x != null; if (!hasR && !hasA && !hasG) return;
+  motion.avail = true; motion.lastEv = now; const rot = hasR ? Math.hypot(r.alpha, r.beta, r.gamma) : 0; let acc = 0;
+  if (hasA) acc = Math.hypot(a.x, a.y, a.z); else { if (!motion.g) motion.g = [ag.x, ag.y, ag.z]; [ag.x, ag.y, ag.z].forEach((v, k) => motion.g[k] += 0.02 * (v - motion.g[k])); acc = Math.hypot(ag.x - motion.g[0], ag.y - motion.g[1], ag.z - motion.g[2]); }
+  motion.maxRot = Math.max(motion.maxRot, rot); motion.maxAcc = Math.max(motion.maxAcc, acc);
+  if (rot > 2.5 || acc > 0.25) { motion.movingUntil = now + 250; motion.sawMove = true; }
+});
+function motionQuery() { const now = performance.now(), avail = motion.avail && now - motion.lastEv < 1000, out = { avail, moving: avail && (motion.sawMove || motion.movingUntil > now), rotMax: motion.maxRot, accMax: motion.maxAcc }; motion.maxRot = 0; motion.maxAcc = 0; motion.sawMove = false; return out; }
+
+// ---------- press-and-hold buttons ----------
+function holdButton(el, ms, onDone) {
+  let timer = null, t0 = 0; const fill = el.querySelector('.fill');
+  const anim = () => { if (timer === null) return; const u = Math.min(1, (performance.now() - t0) / ms); fill.style.width = (100 * u) + '%'; if (u >= 1) { cancel(); onDone(); } else requestAnimationFrame(anim); };
+  const cancel = () => { timer = null; fill.style.width = '0'; };
+  el.addEventListener('pointerdown', e => { e.preventDefault(); t0 = performance.now(); timer = 1; requestAnimationFrame(anim); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, cancel);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+holdButton($('hold'), 1500, () => start().catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
+holdButton($('stopHold'), 1000, () => endSession(true));
+async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { } }
+document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') wake(); });
+
+function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; }
+const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale;   // with the beep (0.62) the speaker stays below full scale
+
+async function start() {
+  $('err').textContent = ''; await loadEngine();
+  const [f0, f1] = $('band').value.split(',').map(Number);
+  if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  await ctx.resume(); const fs = ctx.sampleRate; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
+  const E = Sonar.alignedInterval(fs, 0.3), every = E / fs;
+  live = new Sonar.Live({ fs, f0, f1, every, maxRange: +$('maxRange').value, gapM: 0 });
+  live.motionQuery = motionQuery;
+  const len = +$('len').value;
+  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value });
+  live.onCycle = res => coach.onCycle(res, live); live.onAnalysis = () => coach.onAnalysis(live);
+  // microphone → engine
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
+  const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'breathe-rec', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }), mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+  node.port.onmessage = ev => { if (!running) return; const { frame, data } = ev.data; let pk = 0; for (let i = 0; i < data.length; i++) pk = Math.max(pk, Math.abs(data[i])); micPeak = Math.max(micPeak * 0.97, pk); live.feed(data, frame); };
+  // sonar beeps
+  beepGain = ctx.createGain(); beepGain.gain.value = 0.62 * Math.pow($('bvol').value / 100, 2); beepGain.connect(ctx.destination);
+  const beepBuf = ctx.createBuffer(1, live.ch.M, fs); beepBuf.copyToChannel(live.ch.play, 0);
+  let nextF = Math.round((ctx.currentTime + 0.3) * fs);
+  const schedule = () => { if (!ctx) return; while (nextF < (ctx.currentTime + 1.0) * fs) { const s = ctx.createBufferSource(); s.buffer = beepBuf; s.connect(beepGain); s.start(nextF / fs); live.addBeep(nextF); nextF += E; } };
+  schedule(); beepTimer = setInterval(schedule, 200);
+  // therapy sound: bed → brightness filter → level → master → two 7 kHz low-passes (keeps the sonar band clean)
+  const lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter(); lp1.type = lp2.type = 'lowpass'; lp1.frequency.value = lp2.frequency.value = 7000; lp1.Q.value = lp2.Q.value = 0.7;
+  master = ctx.createGain(); master.gain.value = therapyVol(); master.connect(lp1); lp1.connect(lp2); lp2.connect(ctx.destination);
+  bedFilter = ctx.createBiquadFilter(); bedFilter.type = 'lowpass'; bedFilter.frequency.value = 600; bedFilter.Q.value = 0.6;
+  bedGain = ctx.createGain(); bedGain.gain.value = 0; bedFilter.connect(bedGain); bedGain.connect(master);
+  bedSrc = ctx.createBufferSource(); bedSrc.buffer = $('bed').value === 'tanpura' ? Sound.tanpura(ctx) : Sound.pink(ctx, 12); bedSrc.loop = true; bedSrc.connect(bedFilter); bedSrc.start(ctx.currentTime + 0.5);
+  omGain = ctx.createGain(); omGain.gain.value = 0.75; omGain.connect(master);
+  // opening: three Oms and a bell
+  const t0 = ctx.currentTime + 1; startT = t0;
+  for (let i = 0; i < 3; i++) Sound.om(ctx, omGain, t0 + 11.5 * i, 9.5);
+  Sound.bell(ctx, omGain, t0 + 34.5);
+  closingDone = false; volScale = 1; micHot = 0;
+  running = true; wake();
+  $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
+  paramTimer = setInterval(step, 100);
+}
+
+const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', mirroring: 'The sound follows your breath', guiding: 'Let your breath follow the sound', releasing: 'Breathe on your own', closing: 'Closing', done: 'Done' };
+function step() {
+  if (!running || !ctx) return;
+  const now = ctx.currentTime, st = coach.tick(now), e = st.e;
+  // bed level and brightness follow the breath / the guide
+  const fadeIn = Math.min(1, Math.max(0, e / 25)), fadeOut = st.phase === 'closing' ? Math.max(0, 1 - (e - (coach.L - coach.closeS)) / coach.closeS) : st.phase === 'done' ? 0 : 1;
+  const mix = st.swell * st.pos + (1 - st.swell) * 0.35, br = Math.max(0.6, Math.min(1.4, st.bright));
+  bedGain.gain.setTargetAtTime(fadeIn * fadeOut * (0.3 + 0.7 * mix), now, 0.2);
+  bedFilter.frequency.setTargetAtTime(Math.min(5000, 280 * Math.pow(2, 1 + 2.8 * mix * br)), now, 0.2);
+  // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
+  if (micPeak > 0.98) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(now, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
+  master.gain.setTargetAtTime(therapyVol(), now, 0.5);
+  if (st.phase === 'closing' && !closingDone) { closingDone = true; Sound.bell(ctx, omGain, now + 0.5); Sound.om(ctx, omGain, now + 8, 11); }
+  // screen
+  $('orb').style.transform = `scale(${(0.35 + 0.6 * mix).toFixed(3)})`;
+  $('phase').textContent = PHASE_TEXT[st.phase] || st.phase;
+  const left = Math.max(0, coach.L - e), mm = Math.floor(left / 60), ss = Math.floor(left % 60);
+  let d = `${mm}:${String(ss).padStart(2, '0')} left`;
+  if (st.phase === 'guiding' && st.pacerRate) d += ` · guide ${st.pacerRate.toFixed(1)}/min`;
+  if (st.lastRate && st.phase !== 'opening') d += ` · you ${st.lastRate.toFixed(1)}/min`;
+  if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
+  $('detail').textContent = d;
+  if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
+    $('dbg').textContent = `signal ${c ? c.snr.toFixed(0) : '–'} dB · mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? st.dist.toFixed(0) + ' cm, ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
+  if (st.phase === 'done') setTimeout(() => endSession(false), 3000);
+}
+const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function teardown() {
+  running = false; if (beepTimer) clearInterval(beepTimer); if (paramTimer) clearInterval(paramTimer); beepTimer = paramTimer = null;
+  if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close().catch(() => { }); ctx = stream = null;
+  if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; }
+}
+function endSession(early) {
+  if (!coach || !ctx) return;
+  const sum = coach.finish(ctx.currentTime); teardown(); showSummary(sum, early);
+}
+function showSummary(s, early) {
+  $('setup').style.display = 'none'; $('session').style.display = 'none'; $('summary').style.display = '';
+  const pctTxt = v => (100 * v).toFixed(0) + '%', rows = [];
+  if (!s.measured) rows.push(['Breathing', 'not measured – the sonar didn’t find a steady breathing echo. The session ran as a fixed guide. Check the phone is still, 40–100 cm away, pointing at your body, media volume up.']);
+  else {
+    rows.push(['At the start', `${s.base.rate.toFixed(1)} breaths/min · breathing out ${pctTxt(1 - s.base.fi)} of each breath · breath lengths varied ${pctTxt(s.base.cv)}`]);
+    if (s.guided) rows.push(['While guided (last 2 min)', `${s.guided.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.guided.fi)} · varied ${pctTxt(s.guided.cv)}`]);
+    if (s.minPacerRate) rows.push(['Slowest guide pace', `${s.minPacerRate.toFixed(1)} /min${s.ceilRate ? ` (your limit today: ${s.ceilRate.toFixed(1)} /min)` : ''}`]);
+    if (s.followPct !== null) rows.push(['Followed the guide', `${pctTxt(s.followPct)} of breaths`]);
+    if (s.own) rows.push(['On your own afterwards', `${s.own.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.own.fi)} · varied ${pctTxt(s.own.cv)}`]);
+  }
+  const head = s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
+  $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${s.nBreaths} breaths measured</div><div class="big">${head}</div><table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`;
+  $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n') || '–';
+}
+$('againBtn').onclick = showSetup;
+$('csvBtn').onclick = () => {
+  if (!coach) return; const L = [], s = coach.summary || {};
+  L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
+  L.push('', '# summary', 'what,value');
+  if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv.toFixed(3)}`, `start_depth_mm,${s.base.depth.toFixed(3)}`);
+  if (s.guided) L.push(`guided_rate,${s.guided.rate.toFixed(2)}`, `guided_exhale_share,${(1 - s.guided.fi).toFixed(3)}`, `guided_variation,${s.guided.cv.toFixed(3)}`);
+  if (s.own) L.push(`own_rate_after,${s.own.rate.toFixed(2)}`, `own_exhale_share,${(1 - s.own.fi).toFixed(3)}`, `own_variation,${s.own.cv.toFixed(3)}`);
+  L.push(`slowest_guide_rate,${s.minPacerRate ? s.minPacerRate.toFixed(2) : ''}`, `followed_share,${s.followPct !== null && s.followPct !== undefined ? s.followPct.toFixed(3) : ''}`, `limit_rate,${s.ceilRate ? s.ceilRate.toFixed(2) : ''}`);
+  L.push('', '# each second', 'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard');
+  for (const r of coach.log) L.push([r.e, r.phase, r.src, r.pos.toFixed(3), r.live === null ? '' : r.live.toFixed(3), r.pacerRate ? r.pacerRate.toFixed(2) : '', r.rate ? r.rate.toFixed(2) : '', r.depth ? r.depth.toFixed(3) : '', r.state, r.dist ? r.dist.toFixed(1) : '', r.pol, r.fc, r.nf, r.guard ? 1 : 0].join(','));
+  L.push('', '# breaths', 'start_s,length_s,in_s,out_s,rate_per_min,depth_mm');
+  for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
+  L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
+  L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text}"`);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = `breathe_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`; a.click();
+};
+</script>
+</body>
+</html>
