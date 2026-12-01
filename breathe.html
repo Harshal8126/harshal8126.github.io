@@ -141,17 +141,17 @@ class Coach {
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
   //         the sonar page only recognises 8–30 breaths/min and would drop someone guided down to 6/min. ----
   onAnalysis(live) {
-    const ppl = live.tracker.people, t = live.hist.length ? live.hist[live.hist.length - 1].t : 0;
+    const ppl = live.tracker.people, t = live.hist.length ? live.hist[live.hist.length - 1].t : (this.lastTickT ?? 0);
     let p = this.lockId !== null && this.lockId !== 'own' ? ppl.find(q => q.id === this.lockId) : null;
     if (this.lockId !== null && this.lockId !== 'own' && !p) {   // the sonar dropped them: keep following the same echo ourselves
-      if (this._steady(0.45)) { this.lockId = 'own'; this.ev(t, 'your breath is now slower than the sonar page reads – following your echo directly'); }
+      if (this._steady(0.5, 7, 4)) { this.lockId = 'own'; this.ev(t, 'your breath is now slower than the sonar page reads – following your echo directly'); }
       else { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
     }
     const lastEnd = this.breaths.length ? this.breaths[this.breaths.length - 1].t + this.breaths[this.breaths.length - 1].T : this.lockT ?? t;
     if (this.lockId === 'own') {
       const same = ppl.find(q => this.lockK !== null && Math.abs(q.k - this.lockK) <= 3);
       if (same) { this.lockId = same.id; p = same; }   // the sonar sees them again at the same distance
-      else if (t - lastEnd > 40 || (this.breaths.length >= 8 && !this._steady(0.45, 8))) { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
+      else if (t - lastEnd > 40 || (this.breaths.length >= 8 && !this._steady(0.5, 8, 4))) { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
     }
     if (this.lockId === null) {
       const c = ppl.filter(q => q.state === 'breathing').sort((a, b) => b.R * b.ppMm - a.R * a.ppMm)[0];   // clearest, biggest rhythm
@@ -197,6 +197,11 @@ class Coach {
     else { if (v < c.v) { c.t = t; c.v = v; } else if (v > c.v + h) this._confirm(c, { max: true, t, v }); }
   }
   _confirm(c, next) {
+    for (let i = this.sig.length - 2; i > 0; i--) if (this.sig[i].t === c.t) {
+      const y0 = this.sig[i - 1].v, y1 = this.sig[i].v, y2 = this.sig[i + 1].v, den = y0 - 2 * y1 + y2;
+      if (den !== 0) { const o = clamp(0.5 * (y0 - y2) / den, -0.5, 0.5); c.t += o * (this.sig[i + 1].t - this.sig[i].t); c.v = y1 - 0.25 * (y0 - y2) * o; }
+      break;
+    }
     this.ext.push({ t: c.t, v: c.v, max: c.max, dist: this.distSince }); this.distSince = false; if (this.ext.length > 300) this.ext.shift();
     this.cand = next;
     this._polarityFromShape();
@@ -276,7 +281,17 @@ class Coach {
     if (this.guard && !wasGuard) this.ev(t, 'breaths much bigger than at the start – sound gentler, pace held');
     this.follow.push({ t, ok, ratio, pacerT: p.T });
     if (ok) { this.fc++; this.nf = 0; } else { this.nf++; this.fc = 0; }
-    const cap = Math.min(60 / this.targetRate, this.ceilT ?? Infinity);
+    const cap = Math.min(60 / this.targetRate, this.ceilT ?? Infinity), userT = med(this.breaths.slice(-3).map(x => x.T)), rU = userT / p.T;   // median of 3: one sigh doesn't count
+    this.farFast = rU < 0.8 ? (this.farFast || 0) + 1 : 0; this.farSlow = rU > 1.2 ? (this.farSlow || 0) + 1 : 0;
+    if (this.farFast >= 2) {   // breathing much faster than the guide: it is too far ahead – meet them just below their pace
+      const T2 = Math.max(1.5, userT * 1.03), key = Math.round(p.T * 10); this.backs[key] = (this.backs[key] || 0) + 1;
+      p.pendingT = T2; p.pendingFi = p.fi; this.farFast = this.nf = this.fc = 0;
+      this.ev(t, `breathing faster than the guide – guide moved to ${(60 / T2).toFixed(1)}/min`); return;
+    }
+    if (this.farSlow >= 3 && !this.guard) {   // already slower than the guide: follow them down, ≤12% per move (not past the slowest pace / their limit)
+      const T2 = Math.min(cap, userT, p.T * 1.12); if (T2 > p.T + 0.05) { p.pendingT = T2; p.pendingFi = p.fi + 0.3 * (CFG.fiEnd - p.fi); this.farSlow = this.nf = this.fc = 0;
+        this.ev(t, `you're slower than the guide – guide follows you to ${(60 / T2).toFixed(1)}/min`); return; }
+    }
     if (this.fc >= CFG.followN && !this.guard && p.T < cap - 0.05) {
       const T2 = Math.min(cap, p.T * CFG.stepUp); p.pendingT = T2; p.pendingFi = p.fi + 0.3 * (CFG.fiEnd - p.fi); this.fc = 0;
       this.ev(t, `following – guiding slower: ${(60 / T2).toFixed(1)}/min`);
@@ -286,8 +301,9 @@ class Coach {
       p.pendingT = T2; p.pendingFi = p.fi; this.nf = 0; this.ev(t, `not following – easing back to ${(60 / T2).toFixed(1)}/min`);
     }
   }
-  _steady(maxCv = 0.35, n = 6) { const B = this.breaths.slice(-n); return B.length >= Math.min(5, n) && sd(B.map(b => b.T)) / mean(B.map(b => b.T)) < maxCv; }
-  _makeBase() { const B = this.breaths.slice(-8), T = med(B.map(b => b.T)); return { T, rate: 60 / T, depth: med(B.map(b => b.depth)), fi: med(B.map(b => b.fi)), V: med(B.map(b => b.depth / b.T)), cv: sd(B.map(b => b.T)) / mean(B.map(b => b.T)), n: B.length }; }
+  _inliers(tol = 0.35, n = 7) { const B = this.breaths.slice(-n), m = med(B.map(b => b.T)); return B.filter(b => Math.abs(b.T / m - 1) <= tol); }
+  _steady(tol = 0.35, n = 7, need = 5) { return this.breaths.length >= need && this._inliers(tol, n).length >= need; }
+  _makeBase() { const B = this._inliers(0.35, 9), T = med(B.map(b => b.T)); return { T, rate: 60 / T, depth: med(B.map(b => b.depth)), fi: med(B.map(b => b.fi)), V: med(B.map(b => b.depth / b.T)), cv: sd(B.map(b => b.T)) / mean(B.map(b => b.T)), n: B.length }; }
 
   // live breath position 0 (out) … 1 (in), scaled to the recent breaths
   livePos(t) {
@@ -301,17 +317,22 @@ class Coach {
   // ---- 5. session phases; call ~10× per second with the audio clock ----
   tick(t) {
     if (this.t0 === null) { this.t0 = t; this.phaseStart = t; this.phaseTimes[P.OPEN] = t; }
+    this.lastTickT = t;
     const e = t - this.t0, relS = this.L - this.closeS - this.releaseS, closeAt = this.L - this.closeS;
     const go = (ph, msg) => { this.phase = ph; this.phaseStart = t; this.phaseTimes[ph] = t; this.ev(t, msg); };
     switch (this.phase) {
       case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
       case P.LISTEN:
         if (this.lockId !== null && this._steady()) { this.base = this._makeBase(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min – the sound now follows your breath`); }
-        else if (e >= this.openS + this.listenMaxS || e >= relS) { this.openLoop = true; go(P.LEAD, 'no steady breathing found – guiding without feedback'); this._startPacer(t); }
+        else if ((e >= this.openS + this.listenMaxS && (this.lockId === null || t - (this.lockT ?? -1e9) > 90)) || e >= relS) { this.openLoop = true; go(P.LEAD, 'no steady breathing found – guiding without feedback'); this._startPacer(t); }
         break;
       case P.MIRROR: if (t - this.phaseStart >= this.mirrorS || e >= relS) { go(P.LEAD, 'guiding'); this._startPacer(t); } break;
       case P.LEAD:
-        if (this.openLoop && this.lockId !== null && this._steady()) { this.openLoop = false; if (!this.base) this.base = this._makeBase(); this.ev(t, 'breathing found – guiding with feedback'); }
+        if (this.openLoop && this.lockId !== null && this._steady()) {
+          this.openLoop = false; if (!this.base) this.base = this._makeBase();
+          const m = this.minPacerRate; this._startPacer(t); this.minPacerRate = Math.min(m ?? 99, this.minPacerRate); this.fc = this.nf = 0;
+          this.ev(t, `breathing found – guide restarted at your pace (${this.base.rate.toFixed(1)}/min)`);
+        }
         if (e >= relS) go(P.RELEASE, 'releasing – the guide fades, the sound follows you again');
         break;
       case P.RELEASE: if (e >= closeAt) go(P.CLOSE, 'closing'); break;
