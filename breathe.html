@@ -39,12 +39,15 @@
   <div class="box">
     <div><b>Before you start</b></div>
     <ol>
-      <li>Put the phone <b>still on a table or bedside</b>, 20–80 cm from you, bottom edge pointing at the middle of your body (chest/belly). Nothing in between. Other people further away are ignored.</li>
+      <li id="placeNote">Put the phone <b>still on a table or bedside</b>, 20–80 cm from you, bottom edge pointing at the middle of your body (chest/belly). Don’t let it touch you. Nothing in between. Other people further away are ignored.</li>
       <li id="spkNote">Media volume up. <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath. (In the Android app, earphones work.)</li>
       <li>Sit or lie comfortably. After the opening you don’t need to look at the screen – just let your breath follow the sound.</li>
     </ol>
   </div>
   <div class="box">
+    <div class="row">
+      <label>Phone <select id="sonarMode"><option value="near" selected>Near you – 20–80 cm away (sonar)</option><option value="contact">On your body – no sonar, works while travelling</option><option value="room">In the room – up to 3 m (sonar)</option></select></label>
+    </div>
     <div class="row">
       <label>Sound <select id="bed"><option value="pink">Pink noise (waves)</option><option value="tanpura">Tanpura</option></select></label>
       <label>Length <select id="len"><option value="480">8 min</option><option value="720" selected>12 min</option><option value="960">16 min</option><option value="1200">20 min</option></select></label>
@@ -56,7 +59,6 @@
     <details><summary>Sonar settings</summary>
       <div class="row">
         <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option></select></label>
-        <label>Phone <select id="sonarMode"><option value="near" selected>Near – 20–80 cm, only you (others ignored)</option><option value="room">Room – up to 3 m</option></select></label>
         <label>Beep volume <input id="bvol" type="range" min="20" max="100" value="100" style="width:90px;vertical-align:middle"></label>
       </div>
       <label class="muted"><input type="checkbox" id="showDbg"> show measurement details on the session screen</label>
@@ -130,6 +132,8 @@ const CFG = {
 class Coach {
   constructor(o = {}) {
     this.L = o.lengthS || 720; this.targetRate = o.targetRate || 6;
+    this.unit = o.unit || 'mm';   // 'mm' = sonar (distance), '°' = contact mode (tilt of the phone on the body)
+    this.U = this.unit === '°' ? { hystMin: 0.008, minDepth: 0.03, minSpan: 0.01 } : { hystMin: CFG.hystMin, minDepth: 0.08, minSpan: 0.05 };
     this.openS = o.openS ?? 45; this.listenMaxS = o.listenMaxS ?? 150; this.mirrorS = o.mirrorS ?? 60; this.releaseS = o.releaseS ?? 100; this.closeS = o.closeS ?? 45;
     this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
     this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
@@ -138,7 +142,7 @@ class Coach {
     this.pacHist = []; this.follow = []; this.log = []; this.events = []; this.lastLogE = -1; this.allBreaths = []; this.summary = null;
     this._resetSignal();
   }
-  _resetSignal() { this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; }
+  _resetSignal() { this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -147,7 +151,7 @@ class Coach {
     const ppl = live.tracker.people, t = live.hist.length ? live.hist[live.hist.length - 1].t : (this.lastTickT ?? 0);
     let p = this.lockId !== null && this.lockId !== 'own' ? ppl.find(q => q.id === this.lockId) : null;
     if (this.lockId !== null && this.lockId !== 'own' && !p) {   // the sonar dropped them: keep following the same echo ourselves
-      if (this._steady(0.5, 7, 4)) { this.lockId = 'own'; this.ev(t, 'your breath is now slower than the sonar page reads – following your echo directly'); }
+      if (this._steady(0.5, 7, 4)) { this.lockId = 'own'; this.ev(t, this.unit === '°' ? 'your breath is now slower than the sonar page reads – following it directly' : 'your breath is now slower than the sonar page reads – following your echo directly'); }
       else { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
     }
     const lastEnd = this.breaths.length ? this.breaths[this.breaths.length - 1].t + this.breaths[this.breaths.length - 1].T : this.lockT ?? t;
@@ -158,7 +162,7 @@ class Coach {
     }
     if (this.lockId === null) {
       const c = ppl.filter(q => q.state === 'breathing').sort((a, b) => b.R * b.ppMm - a.R * a.ppMm)[0];   // clearest, biggest rhythm
-      if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); this.ev(t, `found your breathing at ${c.distCm.toFixed(0)} cm (${c.rate.toFixed(0)}/min)`); }
+      if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); this.ev(t, this.unit === '°' ? `found your breathing (${c.rate.toFixed(0)}/min)` : `found your breathing at ${c.distCm.toFixed(0)} cm (${c.rate.toFixed(0)}/min)`); }
     }
     if (p && (this.phase === P.OPEN || this.phase === P.LISTEN || this.phase === P.MIRROR) && this.breaths.length >= 5 && !this._steady()) {
       const c = ppl.filter(q => q.id !== p.id && q.state === 'breathing' && q.R * q.ppMm > 1.5 * (p.R || 0) * (p.ppMm || 0))[0];
@@ -178,25 +182,53 @@ class Coach {
     const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000;
     if (this.curK !== k) { const dc = this.d === null ? 0 : this.d; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to the next distance bin: continue smoothly
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
-    const d = (a + this.off) * k2mm, dt = this.lastT === null ? live.every : Math.max(1e-3, res.t - this.lastT), step = this.d === null ? 0 : Math.abs(d - this.d);
-    this.d = d; this.lastT = res.t; this.lastSampleT = res.t;
-    this.slow += (1 - Math.exp(-dt / CFG.hpTau)) * (d - this.slow);
-    this.lpv += (1 - Math.exp(-dt / CFG.lpTau)) * ((d - this.slow) - this.lpv);
-    this.sig.push({ t: res.t, v: this.lpv }); while (this.sig.length && this.sig[0].t < res.t - 45) this.sig.shift();
+    const d = (a + this.off) * k2mm, step = this.d === null ? 0 : Math.abs(d - this.d);
     // body movement (same idea as the sonar page): a jump > λ/8 in one beep, or fast movement over the last 7 beeps; 1.5 s added after it
     this.steps.push(step); if (this.steps.length > 7) this.steps.shift();
     const roll = Math.sqrt(mean(this.steps.map(s => s * s))); this.rolls.push(roll); if (this.rolls.length > 150) this.rolls.shift();
     const thr = Math.max(1, lmm / 18.5, 2.5 * pct(this.rolls, 0.3));   // a steady deep breather moves fast all the time: the limit rises to 2.5× their usual pace
-    if (step > lmm / 8 || roll > thr || this.trkState === 'moving') this.moveUntil = res.t + 1.5;
-    this.movingNow = res.t < this.moveUntil;
+    this._push(res.t, d, step > lmm / 8 || roll > thr || this.trkState === 'moving', live.every);
+  }
+  // contact mode: one 0.1 s bin of motion-sensor data → tilt of the phone along the breathing axis (°)
+  onBin(bin, live) {
+    if (this.lockId === null) return;
+    const r = live.result || {}, ax = r.axis, dt = live.dt; let v, speed = 0;
+    // a fast turn of the gravity direction (> 5° within 1 s, smoothed over ±0.25 s) = posture change or jolt
+    const um = Math.hypot(bin.g[0], bin.g[1], bin.g[2]) || 1, u = bin.g.map(x => x / um);
+    this.gs = this.gs || []; this.gs.push(u); if (this.gs.length > 16) this.gs.shift();
+    const avg = arr => { const m = [0, 0, 0]; for (const x of arr) for (let k = 0; k < 3; k++) m[k] += x[k] / arr.length; return m; };
+    let jump = false; if (this.gs.length >= 15) { const a = avg(this.gs.slice(-3)), b = avg(this.gs.slice(0, 3)), c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b) || 1); jump = Math.acos(clamp(c, -1, 1)) * 180 / Math.PI > 5; }
+    if (bin.w && ax && ax.length === 3) {   // gyroscope: rotation rate minus its bias, about the breathing axis, integrated
+      if (!this.wb) this.wb = bin.w.slice();
+      const w = bin.w.map((x, k) => x - this.wb[k]); speed = Math.hypot(w[0], w[1], w[2]);
+      if (speed < 5) for (let k = 0; k < 3; k++) this.wb[k] += 0.005 * (bin.w[k] - this.wb[k]);
+      this.ang = (this.ang || 0) + (ax[0] * w[0] + ax[1] * w[1] + ax[2] * w[2]) * dt; v = this.ang;
+    } else {   // accelerometer only: tilt of the gravity direction away from its average, along the direction it moves most
+      if (!this.u0) this.u0 = u.slice(); for (let k = 0; k < 3; k++) this.u0[k] += 0.005 * (u[k] - this.u0[k]);
+      const dv = u.map((x, k) => x - this.u0[k]); this.var3 = this.var3 || [0, 0, 0]; for (let k = 0; k < 3; k++) this.var3[k] += 0.01 * (dv[k] * dv[k] - this.var3[k]);
+      const kk = this.var3.indexOf(Math.max(...this.var3)); v = Math.asin(clamp(dv[kk], -1, 1)) * 180 / Math.PI;
+    }
+    this.spd = this.spd || []; this.spd.push(speed); if (this.spd.length > 10) this.spd.shift(); const roll = Math.sqrt(mean(this.spd.map(x => x * x)));
+    this.rolls.push(roll); if (this.rolls.length > 600) this.rolls.shift();
+    this._push(bin.t, v, jump || roll > Math.max(5, 2.5 * pct(this.rolls, 0.3)) || this.trkState === 'moving', dt);
+  }
+  // shared by both: drift removal (8 s) and smoothing (0.45 s), then turning points; a disturbed sample marks movement for 1.5 s
+  _push(t, d, disturbed, dtDefault) {
+    const dt = this.lastT === null ? dtDefault : Math.max(1e-3, t - this.lastT);
+    this.d = d; this.lastT = t; this.lastSampleT = t;
+    this.slow += (1 - Math.exp(-dt / CFG.hpTau)) * (d - this.slow);
+    this.lpv += (1 - Math.exp(-dt / CFG.lpTau)) * ((d - this.slow) - this.lpv);
+    this.sig.push({ t, v: this.lpv }); while (this.sig.length && this.sig[0].t < t - 45) this.sig.shift();
+    if (disturbed) this.moveUntil = t + 1.5;
+    this.movingNow = t < this.moveUntil;
     if (this.movingNow) { this.distSince = true; this.cand = null; return; }   // breaths across movement are not used
-    this._turning(res.t, this.lpv);
+    this._turning(t, this.lpv);
   }
   // turning points (end of breathing in / end of breathing out) with hysteresis; the time stamp is the true extreme
   _turning(t, v) {
     if (!this.cand) { this.cand = { max: true, t, v }; return; }
     const W = []; for (let i = this.sig.length - 1; i >= 0 && this.sig[i].t > t - 20; i--) W.push(this.sig[i].v);
-    const h = Math.max(CFG.hystMin, CFG.hyst * (pct(W, 0.9) - pct(W, 0.1))), c = this.cand;
+    const h = Math.max(this.U.hystMin, CFG.hyst * (pct(W, 0.9) - pct(W, 0.1))), c = this.cand;
     if (c.max) { if (v > c.v) { c.t = t; c.v = v; } else if (v < c.v - h) this._confirm(c, { max: false, t, v }); }
     else { if (v < c.v) { c.t = t; c.v = v; } else if (v > c.v + h) this._confirm(c, { max: true, t, v }); }
   }
@@ -217,7 +249,7 @@ class Coach {
     if (i < 2) return null; const s0 = this.ext[i - 2], pk = this.ext[i - 1], s1 = this.ext[i];
     if (!this._isStart(s1) || pk.dist || s1.dist) return null;
     const T = s1.t - s0.t, depth = Math.abs(pk.v - (s0.v + s1.v) / 2);
-    if (T < 1.5 || T > 20 || depth < 0.08) return null;
+    if (T < 1.5 || T > 20 || depth < this.U.minDepth) return null;
     // breathing in starts where the signal last left the bottom (10% of the breath above it) before the peak; the rest before it is the pause after breathing out
     let tIn = s0.t; const lim = this.pol * s0.v + 0.1 * depth;
     for (let i = this.sig.length - 1; i >= 0; i--) { const q = this.sig[i]; if (q.t >= pk.t) continue; if (q.t <= s0.t) break; if (this.pol * q.v <= lim) { tIn = q.t; break; } }
@@ -236,7 +268,7 @@ class Coach {
     const score = -Math.log(med(up) / med(dn)) + 1.5 * skew(S);   // > 0: the signal rises quickly and rests at its low end → 'in' = rising
     this.polScore = score; if (Math.abs(score) < 0.25) return;
     const pol = score > 0 ? 1 : -1;
-    if (pol !== this.pol) { this.pol = pol; this.polSrc = 'shape'; this._rebuild(); this.ev(this.lastT, `breathing-in direction taken from your breath shape (${pol > 0 ? 'away from' : 'towards'} the phone)`); }
+    if (pol !== this.pol) { this.pol = pol; this.polSrc = 'shape'; this._rebuild(); this.ev(this.lastT, this.unit === '°' ? 'breathing-in direction taken from your breath shape' : `breathing-in direction taken from your breath shape (${pol > 0 ? 'away from' : 'towards'} the phone)`); }
     else if (this.polSrc === 'assumed') this.polSrc = 'shape';
   }
   // …and confirmed by the guide: someone following it breathes in step with it, from ~1 s ahead to ~1.6 s behind (incl. the 0.45 s smoothing).
@@ -314,7 +346,7 @@ class Coach {
     if (t - this.lastSampleT > 2 || this.sig.length < 10 || this.state === 'moving' || this.state === 'none') return null;
     const per = this.breaths.length ? this.breaths[this.breaths.length - 1].T : 5, from = this.lastSampleT - clamp(2.2 * per, 12, 30), W = [];
     for (let i = this.sig.length - 1; i >= 0 && this.sig[i].t > from; i--) W.push(this.pol * this.sig[i].v);
-    const lo = pct(W, 0.08), hi = pct(W, 0.92); if (!(hi - lo > 0.05)) return null;
+    const lo = pct(W, 0.08), hi = pct(W, 0.92); if (!(hi - lo > this.U.minSpan)) return null;
     return clamp((this.pol * this.lpv - lo) / (hi - lo), 0, 1);
   }
 
@@ -444,9 +476,10 @@ let Sonar = null;
 // Inside the Android app, window.NativeSonar plays the silent beeps on the phone speaker and records the phone mic,
 // so the therapy sound can go to earphones. The page then gets the mic audio and the beep positions from the app.
 const NATIVE = typeof window.NativeSonar !== 'undefined';
-let nativeFs = 48000, micEndF = 0, micEndPerf = 0, lastClock = 0, routesTxt = '', routesTick = 0;
+let nativeFs = 48000, micEndF = 0, micEndPerf = 0, lastClock = 0, routesTxt = '', routesTick = 0, CONTACT = false, binLog = [];
 // One clock for the engine and the coach: the audio clock in the browser; in the app, the mic's sample count (extrapolated between chunks)
-function clockNow() { if (!NATIVE) return ctx.currentTime; lastClock = Math.max(lastClock, micEndF / nativeFs + (performance.now() - micEndPerf) / 1000); return lastClock; }
+function clockNow() { if (CONTACT) { lastClock = Math.max(lastClock, performance.now() / 1000); return lastClock; }   // contact mode: the motion sensors' clock
+  if (!NATIVE) return ctx.currentTime; lastClock = Math.max(lastClock, micEndF / nativeFs + (performance.now() - micEndPerf) / 1000); return lastClock; }
 function onNative(m) {
   if (!running || !live) return;
   if (m.err) { coach && coach.ev(clockNow(), 'app: ' + m.err); return; }
@@ -457,7 +490,17 @@ function onNative(m) {
     micPeak = Math.max(micPeak * 0.97, pk); live.feed(x, m.f); micEndF = m.f + n; micEndPerf = performance.now();
   }
 }
-if (NATIVE) document.addEventListener('DOMContentLoaded', () => { const el = document.getElementById('spkNote'); if (el) el.innerHTML = 'Media volume up. <b>Earphones are fine</b> – the music plays in them, while the silent beeps come from the phone speaker.'; });
+const PLACE = {
+  near: 'Put the phone <b>still on a table or bedside</b>, 20–80 cm from you, bottom edge pointing at the middle of your body (chest/belly). Don’t let it touch you. Nothing in between. Other people further away are ignored.',
+  room: 'Put the phone <b>still on a table or bedside</b>, up to 3 m from you, bottom edge pointing at you. Nothing in between. (With other people around, use “Near you”.)',
+  contact: 'Sit or lie back and <b>rest the phone flat on your chest or upper belly</b>. No sonar here – your breathing is read from how the phone tilts with each breath, so it works while travelling (best on phones with a gyroscope). Keep your hand off it.' };
+function updatePlace() {
+  const m = document.getElementById('sonarMode').value; document.getElementById('placeNote').innerHTML = PLACE[m];
+  document.getElementById('spkNote').innerHTML = m === 'contact' ? 'Media volume up. <b>Earphones are fine</b> – this mode uses no sonar sound.'
+    : NATIVE ? 'Media volume up. <b>Earphones are fine</b> – the music plays in them, while the silent beeps come from the phone speaker.'
+    : 'Media volume up. <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath. (In the Android app, earphones work.)';
+}
+document.addEventListener('DOMContentLoaded', () => { document.getElementById('sonarMode').addEventListener('change', updatePlace); updatePlace(); });
 // The sonar engine lives in sonar.html (one source for both pages): load its <script id="core"> block.
 async function loadEngine() {
   if (Sonar) return;
@@ -483,6 +526,7 @@ window.addEventListener('devicemotion', e => {
   if (hasA) acc = Math.hypot(a.x, a.y, a.z); else { if (!motion.g) motion.g = [ag.x, ag.y, ag.z]; [ag.x, ag.y, ag.z].forEach((v, k) => motion.g[k] += 0.02 * (v - motion.g[k])); acc = Math.hypot(ag.x - motion.g[0], ag.y - motion.g[1], ag.z - motion.g[2]); }
   motion.maxRot = Math.max(motion.maxRot, rot); motion.maxAcc = Math.max(motion.maxAcc, acc); motion.sumRot += rot; motion.sumAcc += acc; motion.nEv++;
   if (rot > ROT_T || acc > ACC_T) { motion.movingUntil = now + 250; motion.sawMove = true; }
+  if (running && live && CONTACT && hasG) live.push(now / 1000, [ag.x, ag.y, ag.z], hasR ? [r.alpha, r.beta, r.gamma] : null);   // contact mode: breathing from the tilt
 });
 function motionQuery() {
   const now = performance.now(), avail = motion.avail && now - motion.lastEv < 1000;
@@ -511,6 +555,7 @@ function makeWav(x, fs, meta) {   // 16-bit mono WAV; meta as JSON in a LIST/INF
 }
 function saveRecording(sec) {
   if (!live) return 'Nothing recorded yet.';
+  if (CONTACT) return 'Contact mode uses no sound, so there is no recording – the CSV has the motion-sensor data.';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-'), name = `breathe_rec_${stamp}.wav`;
   const meta = { source: 'Breathe with sound', band: sessBand, chirpMs: 10, every: live.every, mode: live.mode, maxRange: live.maxRange, savedAt: new Date().toISOString() };
   if (NATIVE) { try { return NativeSonar.saveWav(sec, JSON.stringify(meta), name); } catch (e) { return 'The app could not save it (update the app?): ' + e.message; } }
@@ -543,15 +588,23 @@ async function start() {
   $('err').textContent = ''; await loadEngine();
   const [f0, f1] = $('band').value.split(',').map(Number);
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
-  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: NATIVE ? 'playback' : 'interactive' });
-  if (!NATIVE) stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-  await ctx.resume(); const fs = NATIVE ? NativeSonar.sampleRate() : ctx.sampleRate; nativeFs = fs; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
+  const mode = $('sonarMode').value, len = +$('len').value; CONTACT = mode === 'contact'; lastClock = 0;
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: NATIVE || CONTACT ? 'playback' : 'interactive' });
+  if (!NATIVE && !CONTACT) stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  await ctx.resume();
+  if (CONTACT) {   // phone on the body: the sonar page's contact engine (motion sensors in 0.1 s bins), no sound
+    live = new Sonar.Contact(); binLog = []; beepLog = [];
+    coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, unit: '°' });
+    live.onBin = b => { binLog.push(b); if (binLog.length > 9000) binLog.shift(); coach.onBin(b, live); };
+    live.onAnalysis = () => coach.onAnalysis(live);
+    running = true;
+    setTimeout(() => { if (running && CONTACT && live && !live.nSamples) { const m = motion.avail ? 'this browser gives motion data without gravity' : 'no motion-sensor data from this phone/browser'; coach.ev(clockNow(), `contact mode can’t work here: ${m}`); $('detail').textContent = 'No motion-sensor data – contact mode can’t work on this phone.'; } }, 3000);
+  } else {
+  const fs = NATIVE ? NativeSonar.sampleRate() : ctx.sampleRate; nativeFs = fs; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
   const E = Sonar.alignedInterval(fs, 0.3), every = E / fs;
-  const mode = $('sonarMode').value;
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode });
   sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs);
   live.motionQuery = motionQuery;
-  const len = +$('len').value;
   coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value });
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
@@ -576,6 +629,7 @@ async function start() {
   let nextF = Math.round((ctx.currentTime + 0.3) * fs);
   const schedule = () => { if (!ctx) return; while (nextF < (ctx.currentTime + 1.0) * fs) { const s = ctx.createBufferSource(); s.buffer = beepBuf; s.connect(beepGain); s.start(nextF / fs); live.addBeep(nextF); recMarks.push(nextF); nextF += E; } };
   schedule(); beepTimer = setInterval(schedule, 200);
+  }
   }
   // therapy sound: bed → brightness filter → level → master → two 7 kHz low-passes (keeps the sonar band clean)
   const lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter(); lp1.type = lp2.type = 'lowpass'; lp1.frequency.value = lp2.frequency.value = 7000; lp1.Q.value = lp2.Q.value = 0.7;
@@ -618,14 +672,16 @@ function step() {
   if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
   $('detail').textContent = d;
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
-    if (NATIVE && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
-    $('dbg').textContent = (NATIVE ? `app: ${routesTxt}\n` : '') + `signal ${c ? c.snr.toFixed(0) : '–'} dB · mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? st.dist.toFixed(0) + ' cm, ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
+    if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
+    const head = CONTACT ? `contact mode · ${live.nSamples} sensor samples · ${live.hasGyro ? 'gyroscope' : 'no gyroscope (tilt)'}${live.result && live.result.rotThr ? ' · movement limit ' + live.result.rotThr.toFixed(1) + ' °/s' : ''}\n`
+      : (NATIVE ? `app: ${routesTxt}\n` : '') + `signal ${c && c.snr !== undefined ? c.snr.toFixed(0) : '–'} dB · `;
+    $('dbg').textContent = head + `mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? (CONTACT ? 'on the phone' : st.dist.toFixed(0) + ' cm') + ', ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
   if (st.phase === 'done') setTimeout(() => endSession(false), 3000);
 }
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 function teardown() {
-  if (NATIVE && running) { try { NativeSonar.stop(); } catch (e) { } }
+  if (NATIVE && running && !CONTACT) { try { NativeSonar.stop(); } catch (e) { } }
   running = false; if (beepTimer) clearInterval(beepTimer); if (paramTimer) clearInterval(paramTimer); beepTimer = paramTimer = null;
   if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close().catch(() => { }); ctx = stream = null;
   if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; }
@@ -654,7 +710,7 @@ $('wavBtn').onclick = () => { $('saveMsg').textContent = saveRecording(120); };
 $('recNow').onclick = () => { if (coach) coach.ev(clockNow(), saveRecording(120)); };
 $('csvBtn').onclick = () => {
   if (!coach) return; const L = [], s = coach.summary || {};
-  L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
+  L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ' (sonar; depths in mm)'}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
   L.push('', '# summary', 'what,value');
   if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv.toFixed(3)}`, `start_depth_mm,${s.base.depth.toFixed(3)}`);
   if (s.guided) L.push(`guided_rate,${s.guided.rate.toFixed(2)}`, `guided_exhale_share,${(1 - s.guided.fi).toFixed(3)}`, `guided_variation,${s.guided.cv.toFixed(3)}`);
@@ -666,6 +722,8 @@ $('csvBtn').onclick = () => {
   for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
   L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text}"`);
+  if (CONTACT) { L.push('', `# motion-sensor bins of 0.1 s (${live.hasGyro ? 'with gyroscope' : 'no gyroscope'}): gravity+acceleration m/s², rotation °/s`, 'time_s,gx,gy,gz,wx,wy,wz,w_max');
+    for (const b of binLog) L.push([(b.t - coach.t0).toFixed(2), b.g[0].toFixed(4), b.g[1].toFixed(4), b.g[2].toFixed(4), b.w ? b.w[0].toFixed(3) : '', b.w ? b.w[1].toFixed(3) : '', b.w ? b.w[2].toFixed(3) : '', b.wmax.toFixed(2)].join(',')); }
   L.push('', `# each beep (sonar mode ${live ? live.mode : ''}): signal = direct sound above noise; delay = speaker→mic; bad = beep unusable; moving/shake/moved = from the motion sensors (rotation °/s, acceleration m/s², mean and peak over the beep)`,
     'time_s,signal_db,delay_ms,bad,phone_moving,shake,phone_moved,rot_mean,acc_mean,rot_max,acc_max');
   const f = (v, d) => v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(d);
