@@ -28,7 +28,9 @@
 <body>
 <h1>Phone sonar – breathing</h1>
 <div class="box">
+  <div class="row"><label>Mode <select id="mode"><option value="room">Room – whole room, up to 3 m</option><option value="near">Near – phone 20–80 cm from you</option><option value="contact">Contact – phone resting on your body</option></select></label></div>
   <div class="row"><button id="startBtn" class="go">Start</button><button id="csvBtn">Save CSV</button><button id="wavBtn">Save WAV</button><button id="testBtn">Test speaker</button></div>
+  <div id="audioCtl">
   <div class="row">
     <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option><option value="3000,15000">3–15 kHz (audible)</option></select></label>
     <label>Beep every <select id="every"><option value="0.3" selected>≈0.3 s</option><option value="0.6">slower (≈0.6 s)</option></select></label>
@@ -38,7 +40,8 @@
     <label>Max range <select id="maxRange"><option value="2">2 m</option><option value="3" selected>3 m</option><option value="4">4 m</option></select></label>
     <label>Speaker–mic gap <input id="gap" type="number" min="0" max="30" step="0.5" value="0"> cm</label>
   </div>
-  <div class="muted">Set the phone’s media volume up. Put the phone still on a table. A steady breather shows up after about 20 s of calm.</div>
+  </div>
+  <div class="muted" id="modeHint">Set the phone’s media volume up. Put the phone still on a table. A steady breather shows up after about 20 s of calm.</div>
 </div>
 <div class="box"><div id="status">Not running.</div><div id="warn"></div></div>
 
@@ -51,14 +54,17 @@
 <h2>Events</h2>
 <div class="box"><div id="events">–</div></div>
 
+<div id="echoSec">
 <h2>Echoes</h2>
 <div class="muted">Current echo strength vs distance (dB vs the direct sound). Dashed = noise. Coloured ticks = people.</div>
 <canvas id="trace" style="height:160px"></canvas>
 <div class="muted" style="margin-top:6px">One row per beep, newest at top, darker = stronger echo.</div>
 <canvas id="wf" style="height:180px"></canvas>
+</div>
 
 <details>
 <summary>How to use</summary>
+<p style="font-size:14px;margin:6px 0"><b>Modes.</b> <b>Room</b>: the phone on a table, anyone breathing up to 3 m away, up to 3 people. <b>Near</b> (crowds, travel): the phone 20–80 cm from your chest, speaker end towards you – on your knees, a tray table or a bag; only echoes within 80 cm count and only the nearest breather is followed; phone shakes are left out instead of restarting. <b>Contact</b> (no sound): rest the phone flat on your chest or upper belly, lying or sitting back; breathing is read from how the phone tilts with each breath, so crowds and noise don’t matter, and it copes with travel on phones that have a gyroscope.</p>
 <ol>
   <li>Phone flat and still on a table, media volume up. Press <b>Start</b>.</li>
   <li>Anyone breathing steadily in range appears as a person with distance, rate and depth – after about 12 s of calm breathing plus 6 s of confirmation (slow breathers need a little longer). Breathing seen via bounces (walls, ceiling) at other distances is grouped with the same person (“also seen at”).</li>
@@ -80,9 +86,11 @@
   <li><b>Rhythm:</b> only on the latest calm stretch of each echo, its last ≤ 20 s, once it is ≥ 12 s long and holds ≥ 2.5 breaths at the found rate (so 9/min needs 17 s): the best sinusoid between 8 and 30 per minute. Rhythmic if it explains ≥ 40% of the movement, is ≥ 0.25 mm peak-to-peak, its spectral peak is ≥ 6× the median of the band outside its own main lobe, and it is not at the band edge.</li>
   <li><b>Too much movement around:</b> if ≥ 70% of the solid echoes (≥ 20 dB above noise) are moving – until it falls below 50% – no new people are found.</li>
   <li><b>People:</b> rhythmic echoes with the same rate (±1.5/min) and correlated movement (|r| ≥ 0.4) are one person; “their” echo is the nearest one whose rhythm is about as clear as the best (≥ 85%), since bounces travel further – or, within 8 cm of it, the one moving most (a static object right next to the body carries only a weak copy) – and a known person keeps their echo. A new person must be seen in every analysis for ≥ 6 s with the rate steady within 2.5/min (drifting echoes wander in rate). A new rhythm matching a known person’s echo is added to that person. People whose echo, when calm, shows a rhythm or a pause less than 30% of the time are dropped; moving and settling don’t count against them.</li>
-  <li><b>States</b> (from the person’s own echo): <i>moving</i> while it is marked as movement; <i>no breathing movement</i> if its calm stretch is ≥ 3 s long and its last 4 s move &lt; max(0.06, min(0.15, 25% of their usual)) mm rms (usual = their clean breathing); <i>settling</i> while the calm stretch is &lt; 12 s; <i>breathing</i> if rhythmic; otherwise <i>movement without a breathing rhythm</i>. Start and end of a pause are found by looking back at when the movement actually stopped/returned (1.5–3 s rolling rms). Pauses shorter than 5 s are not logged.</li>
+  <li><b>States</b> (from the person’s own echo): <i>moving</i> while it is marked as movement; <i>no breathing movement</i> if its calm stretch is ≥ 3 s long and its last 4 s move &lt; max(0.06, min(0.15, 30% of their usual)) mm rms (usual = their clean breathing); <i>settling</i> while the calm stretch is &lt; 12 s; <i>breathing</i> if rhythmic; otherwise <i>movement without a breathing rhythm</i>. Start and end of a pause are found by looking back at when the movement actually stopped/returned (1.5–3 s rolling rms). Pauses shorter than 5 s are not logged.</li>
   <li><b>Breaths:</b> peak → trough → peak of the band-passed movement while breathing; depth = drop from peaks to trough, divided by the band-pass filter’s known gain at that breath’s rate (≈ 0.8 at 15/min) so it reads as unfiltered movement (mm along the line to the phone, not lung volume).</li>
   <li><b>Phone moved:</b> only from the motion sensors (rotation &gt; 2.5 °/s or acceleration &gt; 0.25 m/s²): beeps are skipped while it moves, then history and people restart.</li>
+  <li><b>Near mode:</b> echoes are looked for only from 15 to 80 cm (range 1 m), the “too much movement” check counts only those, and only the nearest breathing source can become the person. The motion sensors mark a beep as movement on every echo when the phone shakes (mean rotation &gt; 5 °/s or mean acceleration &gt; 0.6 m/s² over the beep, or peaks &gt; 20 °/s or 2.5 m/s²); those beeps are left out like body movement. Only shaking for ≥ 3 s in a row (the phone was moved to a new place) restarts history and people.</li>
+  <li><b>Contact mode:</b> no sound. The motion sensors are averaged into 0.1 s bins. With a gyroscope, its rotation rate (minus its median, the bias) is integrated to an angle per axis – it measures real rotation and is not fooled by a vehicle speeding up or braking; without one, the tilt of the gravity direction is used. The breathing axis is the main direction (principal component) of the calm angle changes, so the phone can lie any way round. Movement = rotating faster than 5 °/s (or 2.5× the usual pace) over ±0.5 s, or the gravity direction (averaged over ±0.25 s, so vibration doesn’t count) turning &gt; 5° within 1 s; 1.5 s each side is added. From there everything is as above, in degrees of tilt instead of mm: calm stretches, rhythm (≥ 0.05° peak-to-peak), pauses (still if &lt; max(0.02°, min(0.15°, 30% of usual))), breaths.</li>
   <li><b>Limits:</b> distance is straight-line in any direction; two people at the same rate and distance cannot be separated; a body within ~10 cm (range resolution) of a stronger object merges with it, so its depth reads too small; a pause can only be reported for someone already found breathing; this is an experiment, not a medical device.</li>
 </ol>
 </details>
@@ -212,6 +220,10 @@ class Live {
     this.pre = Math.round(0.015 * fs); this.w10 = Math.round(0.010 * fs); this.segLen = this.pre + this.E + this.lagMax + 2 * this.M + 4;
     this.R = Math.max(4 * fs, 2 * this.segLen); this.ring = new Float32Array(this.R); this.now = null;
     this.beeps = []; this.offs = []; this.off = null; this.hist = []; this.index = 0; this.lastAnaT = -1e9;
+    // mode: 'room' = whole room up to max range, up to 3 people; 'near' = only 15–80 cm, one person (the nearest breather),
+    // phone shakes are left out instead of restarting (for crowds and travel)
+    this.mode = o.mode || 'room'; this.slotMaxM = this.mode === 'near' ? NEAR_MAX_M : Infinity; this.maxPeople = this.mode === 'near' ? 1 : 3;
+    this.unit = 'mm'; this.stillMin = 0.06; this.stillMax = 0.15; this.minBreath = 0.12; this.joltRun = 0;
     this.wasMoving = false; this.settle = 0; this.tracker = new Tracker(this); this.result = { status: 'collecting', slots: [] };
     this.onCycle = null; this.onAnalysis = null; this.motionQuery = null;
   }
@@ -263,7 +275,12 @@ class Live {
     if (bad) res.warn.push(snr < 20 ? 'weak beep' : 'beep masked by noise');
     // phone movement (motion sensors only)
     const mq = this.motionQuery ? this.motionQuery() : null; res.motion = mq;
-    if (mq && mq.avail && mq.moving) { res.phoneMoving = true; this.wasMoving = true; res.warn.push('phone moving – paused'); }
+    if (this.mode === 'near') {
+      // near mode (crowds, travel): a shake marks this beep as movement for every echo and is left out of the rhythm;
+      // only a sustained move (≥ 3 s, the phone was repositioned) restarts history and people
+      if (mq && mq.avail && mq.jolt) { res.jolt = true; this.joltRun++; res.warn.push('phone shaking – those beeps are left out'); }
+      else { if (this.joltRun * this.every >= 3) { this.hist = []; this.tracker.phoneMoved(res.t); this.settle = 3; res.phoneMoved = true; res.warn.push('phone moved – restarting'); } this.joltRun = 0; }
+    } else if (mq && mq.avail && mq.moving) { res.phoneMoving = true; this.wasMoving = true; res.warn.push('phone moving – paused'); }
     else if (this.wasMoving) { this.wasMoving = false; this.hist = []; this.tracker.phoneMoved(res.t); this.settle = 3; res.phoneMoved = true; res.warn.push('phone moved – restarting'); }
     if (!res.phoneMoving) {
       if (this.settle > 0) this.settle--; else this.hist.push(res);
@@ -304,7 +321,7 @@ function corr(a, b) { const n = Math.min(a.length, b.length); let ma = 0, mb = 0
 //   or the rolling (±3 beeps) step rms > 1 mm (scaled up for longer wavelengths), padded by 1.5 s each side.
 //   Rhythm is judged only on the latest undisturbed stretch: its last ≤ 20 s, once it is ≥ 12 s long and holds ≥ 2.5 breaths
 //   (so slow rates need longer: 9/min needs 17 s).
-const MIN_CLEAN = 12, WIN = 20, PAD_S = 1.5;
+const MIN_CLEAN = 12, WIN = 20, PAD_S = 1.5, NEAR_MAX_M = 0.8;
 
 function analyzeBreathing(H, L, extraKs) {
   const n = H.length; if (n < 2) return { status: 'collecting', slots: [], have: 0 };
@@ -318,6 +335,7 @@ function analyzeBreathing(H, L, extraKs) {
   for (let k = 0; k < K; k++) { for (let i = 0; i < n; i++) col[i] = src[i].mag[k]; col.sort(); mm[k] = n % 2 ? col[n >> 1] : 0.5 * (col[n / 2 - 1] + col[n / 2]); }
   const nRel = median(src.map(h => h.nRel)), slots = [];
   const n4 = Math.min(n, Math.round(4 / dt) + 1), n3 = Math.round(3 / dt);
+  const jolts = []; H.forEach((h, i) => { if (h.jolt) jolts.push(i); });   // near mode: beeps while the phone shook = movement on every echo
   const evalK = (k, peak) => {
     const re = Float64Array.from(src, h => h.pr[k]), im = Float64Array.from(src, h => h.pi[k]);
     const d = new Float64Array(n); let prev = null, off = 0; const k2mm = -L.lambda / (4 * Math.PI) * 1000;
@@ -329,6 +347,7 @@ function analyzeBreathing(H, L, extraKs) {
     // a steady deep breather moves faster than 1 mm/beep all the time: the limit rises to 2.5× this echo's own usual pace (30th percentile)
     const rs = Array.from(roll.subarray(1)).sort((a, b) => a - b), thrK = Math.max(thrRoll, 2.5 * (rs[Math.floor(0.3 * (rs.length - 1))] || 0));
     for (let i = 1; i < n; i++) if (st[i] > thrStep || roll[i] > thrK) for (let j = Math.max(0, i - pad); j <= Math.min(n - 1, i + pad); j++) dis[j] = 1;
+    for (const i of jolts) for (let j = Math.max(0, i - pad); j <= Math.min(n - 1, i + pad); j++) dis[j] = 1;
     // band-pass each stretch separately, so movement never leaks into the quiet stretches next to it
     const y = new Float64Array(n); let runStart = 0;
     for (let i = 0; i < n;) { let j = i; while (j + 1 < n && dis[j + 1] === dis[i]) j++; y.set(bandpass(d.subarray(i, j + 1), dt), i); runStart = i; i = j + 1; }
@@ -341,7 +360,8 @@ function analyzeBreathing(H, L, extraKs) {
       rhythmic: peak && !disturbedNow && cleanS >= MIN_CLEAN && Math.min(cleanS, WIN) * rh.rate / 60 >= 2.5 && rh.R >= 0.4 && rh.ppMm >= 0.25 && rh.sharp >= 6 && !rh.edge };
   };
   const byK = {};
-  for (let k = Math.max(L.lagMin, 1); k < K - 1; k++) if (mm[k] > mm[k - 1] && mm[k] >= mm[k + 1] && mm[k] > 4 * nRel) { const sl = evalK(k, true); slots.push(sl); byK[k] = sl; }
+  const kTop = Math.min(K - 1, isFinite(L.slotMaxM) ? Math.floor(L.lagOf(L.slotMaxM)) + 1 : K - 1);   // near mode: nothing beyond 80 cm
+  for (let k = Math.max(L.lagMin, 1); k < kTop; k++) if (mm[k] > mm[k - 1] && mm[k] >= mm[k + 1] && mm[k] > 4 * nRel) { const sl = evalK(k, true); slots.push(sl); byK[k] = sl; }
   for (const k of extraKs || []) if (!byK[k] && k >= 1 && k < K - 1) byK[k] = evalK(k, false);   // people's own echoes, even if not a peak now
   // whole scene: share of solid echoes (≥ 20 dB above noise, so noise can't look like movement) moving now; the tracker turns this into 'too much movement around'
   const solid = slots.filter(s => s.snrDb >= 20), nMov = solid.filter(s => s.disturbedNow).length, movShare = solid.length >= 3 ? nMov / solid.length : 0;
@@ -352,11 +372,95 @@ function analyzeBreathing(H, L, extraKs) {
 }
 const tailCorr = (a, b) => { const m = Math.min(a.length, b.length); return m < 8 ? 0 : corr(a.subarray(a.length - m), b.subarray(b.length - m)); };
 
+// ---------------- contact mode: phone resting on the chest or belly; breathing from how it tilts (no sound) ----------------
+// Each breath tilts a phone lying on the body by a fraction of a degree to a few degrees. The gyroscope measures that rotation
+// directly and is not fooled by a vehicle speeding up or braking, so it is used when present: its rate (minus its median = bias)
+// is integrated to an angle per axis. Without a gyroscope, the tilt of the gravity direction (accelerometer) is used instead.
+// Samples are averaged into 0.1 s bins. The breathing axis is the main direction of the calm angle changes (principal component),
+// so it works however the phone lies. Movement = rotating faster than 5 °/s (or 2.5× the usual pace, for very deep breathing)
+// over ±0.5 s, or the gravity direction turning > 5° within 1 s (posture change, a jolt); 1.5 s each side is added.
+// Everything after that (calm stretches, rhythm, states, pauses, breaths) is the same as for the sonar, in degrees instead of mm.
+const C_DT = 0.1, C_ROT_ABS = 5, C_GRAV_JUMP = 5, C_GAP = 2;
+class Contact {
+  constructor(o = {}) {
+    this.mode = 'contact'; this.dt = C_DT; this.windowS = o.windowS || 60; this.hist = []; this.cur = null; this.lastAnaT = -1e9;
+    this.unit = '°'; this.stillMin = 0.02; this.stillMax = 0.15; this.minBreath = 0.03; this.maxPeople = 1; this.slotMaxM = Infinity;
+    this.tracker = new Tracker(this); this.result = { status: 'collecting', slots: [] }; this.onAnalysis = null; this.nSamples = 0; this.hasGyro = false; this.firstT = null;
+  }
+  // t in s; ag = acceleration including gravity [x,y,z] m/s²; rr = rotation rate [alpha,beta,gamma] °/s or null
+  push(t, ag, rr) {
+    if (!ag || ag.some(v => v == null || !isFinite(v))) return;
+    if (rr && rr.some(v => v == null || !isFinite(v))) rr = null;
+    this.nSamples++; if (this.firstT === null) this.firstT = t; this.lastT = t;
+    const b = Math.floor(t / this.dt);
+    if (this.cur && b !== this.cur.b) this._close(b);
+    if (!this.cur) this.cur = { b, n: 0, g: [0, 0, 0], w: [0, 0, 0], nw: 0, wmax: 0 };
+    const c = this.cur; c.n++; for (let k = 0; k < 3; k++) c.g[k] += ag[k];
+    if (rr) { c.nw++; this.hasGyro = true; for (let k = 0; k < 3; k++) c.w[k] += rr[k]; c.wmax = Math.max(c.wmax, Math.hypot(rr[0], rr[1], rr[2])); }
+  }
+  _close(nextB) {
+    const c = this.cur; this.cur = null;
+    const bin = { t: (c.b + 0.5) * this.dt, g: c.g.map(v => v / c.n), w: c.nw ? c.w.map(v => v / c.nw) : null, wmax: c.wmax, n: c.n };
+    const last = this.hist[this.hist.length - 1];
+    if (last && bin.t - last.t > C_GAP) { this.hist = []; this.tracker.phoneMoved(bin.t, 'sensor data paused – restarting'); }   // sensors stopped (screen off?)
+    else if (last) for (let tt = last.t + this.dt; tt < bin.t - this.dt / 2; tt += this.dt) this.hist.push({ ...last, t: tt, fill: true });   // short gaps: hold, marked as movement
+    this.hist.push(bin); while (this.hist.length && this.hist[0].t < bin.t - this.windowS) this.hist.shift();
+    if (this.onBin) this.onBin(bin);
+    if (bin.t - this.lastAnaT >= 1) { this.lastAnaT = bin.t; this.result = analyzeContact(this.hist, this); this.tracker.update(this.result, bin.t); if (this.onAnalysis) this.onAnalysis(this.result); }
+  }
+}
+function principal(cols, idx) { // main direction of the given columns over the given rows (3×3 or 2×2 covariance, power iteration)
+  const m = cols.length, C = Array.from({ length: m }, () => new Float64Array(m));
+  for (const i of idx) for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) C[a][b] += cols[a][i] * cols[b][i];
+  let v = Array.from({ length: m }, (_, a) => 1 + 0.1 * a);
+  for (let it = 0; it < 50; it++) { const w = C.map(row => row.reduce((s, x, b) => s + x * v[b], 0)), nn = Math.hypot(...w) || 1; v = w.map(x => x / nn); }
+  let big = 0; for (let a = 1; a < m; a++) if (Math.abs(v[a]) > Math.abs(v[big])) big = a; if (v[big] < 0) v = v.map(x => -x);   // stable sign
+  return v;
+}
+function analyzeContact(H, L) {
+  const n = H.length; if (n < 2) return { status: 'collecting', slots: [], have: 0 };
+  const T = H[n - 1].t - H[0].t; if (T < MIN_CLEAN) return { status: 'collecting', slots: [], have: T };
+  const dt = L.dt, pad = Math.round(PAD_S / dt), nWin = Math.round(WIN / dt) + 1, n4 = Math.min(n, Math.round(4 / dt) + 1), n3 = Math.round(3 / dt), D = Math.round(1 / dt), hw = Math.round(0.5 / dt);
+  const useGyro = H.filter(h => h.w).length >= 0.9 * n, dis = new Uint8Array(n), mark = i => { for (let j = Math.max(0, i - pad); j <= Math.min(n - 1, i + pad); j++) dis[j] = 1; };
+  // gravity direction (unit vector) per bin; a fast turn of it = posture change or jolt. For that check the direction is first
+  // averaged over ±0.25 s, so vehicle vibration (≈1 m/s² rms on the accelerometer) doesn't look like a turn.
+  const unit = g => { const m = Math.hypot(g[0], g[1], g[2]) || 1; return [g[0] / m, g[1] / m, g[2] / m]; }, u = H.map(h => unit(h.g));
+  const gs = [0, 1, 2].map(k => movAvg(Float64Array.from(H, h => h.g[k]), Math.round(0.25 / dt))), us = H.map((_, i) => unit([gs[0][i], gs[1][i], gs[2][i]]));
+  for (let i = D; i < n; i++) { const c = Math.max(-1, Math.min(1, us[i][0] * us[i - D][0] + us[i][1] * us[i - D][1] + us[i][2] * us[i - D][2])); if (Math.acos(c) * 180 / Math.PI > C_GRAV_JUMP) { mark(i); mark(i - D); } }
+  for (let i = 0; i < n; i++) if (H[i].fill) mark(i);
+  let cols, rotThr = null;
+  if (useGyro) {
+    const bias = [0, 1, 2].map(k => median(H.map(h => h.w[k]))), sp = H.map(h => Math.hypot(h.w[0] - bias[0], h.w[1] - bias[1], h.w[2] - bias[2]));
+    const roll = sp.map((_, i) => { let s = 0, c = 0; for (let j = Math.max(0, i - hw); j <= Math.min(n - 1, i + hw); j++) { s += sp[j] * sp[j]; c++; } return Math.sqrt(s / c); });
+    const rs = roll.slice().sort((a, b) => a - b); rotThr = Math.max(C_ROT_ABS, 2.5 * rs[Math.floor(0.3 * (n - 1))]);
+    for (let i = 0; i < n; i++) if (roll[i] > rotThr) mark(i);
+    cols = [0, 1, 2].map(k => { const a = new Float64Array(n); for (let i = 1; i < n; i++) a[i] = a[i - 1] + (H[i].w[k] - bias[k]) * dt; return a; });   // rotation angle, °
+  } else {
+    const u0 = [0, 1, 2].map(k => u.reduce((s, x) => s + x[k], 0)), m0 = Math.hypot(...u0); for (let k = 0; k < 3; k++) u0[k] /= m0;
+    const ref = Math.abs(u0[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], d = ref[0] * u0[0] + ref[1] * u0[1] + ref[2] * u0[2];
+    let e1 = [ref[0] - d * u0[0], ref[1] - d * u0[1], ref[2] - d * u0[2]]; const m1 = Math.hypot(...e1); e1 = e1.map(x => x / m1);
+    const e2 = [u0[1] * e1[2] - u0[2] * e1[1], u0[2] * e1[0] - u0[0] * e1[2], u0[0] * e1[1] - u0[1] * e1[0]];
+    cols = [e1, e2].map(e => Float64Array.from(u, x => Math.asin(Math.max(-1, Math.min(1, x[0] * e[0] + x[1] * e[1] + x[2] * e[2]))) * 180 / Math.PI));   // tilt, °
+  }
+  // band-pass each calm / moving stretch on its own (as for the echoes), per axis
+  const bp = cols.map(() => new Float64Array(n)); let runStart = 0;
+  for (let i = 0; i < n;) { let j = i; while (j + 1 < n && dis[j + 1] === dis[i]) j++; cols.forEach((c, a) => bp[a].set(bandpass(c.subarray(i, j + 1), dt), i)); runStart = i; i = j + 1; }
+  // breathing axis from the calm bins of the last ≤ 20 s (all bins if none are calm)
+  let idx = []; for (let i = Math.max(0, n - nWin); i < n; i++) if (!dis[i]) idx.push(i); if (idx.length < 10) idx = Array.from({ length: n }, (_, i) => i);
+  const v = principal(bp, idx), y = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0; for (let a = 0; a < bp.length; a++) s += v[a] * bp[a][i]; y[i] = s; }
+  const disturbedNow = dis[n - 1] === 1, cleanS = disturbedNow ? 0 : (n - 1 - runStart) * dt;
+  const yw = y.subarray(disturbedNow ? n - Math.min(n, nWin) : Math.max(runStart, n - nWin)), rh = rhythm(yw, dt), r4 = y.subarray(disturbedNow ? n - n4 : Math.max(runStart, n - n4));
+  const slot = { k: 0, peak: true, distCm: 0, db: 0, snrDb: 99, y, yw, dis, disturbedNow, cleanS, runStartT: H[runStart].t, rms4: rms(r4), canBeStill: !disturbedNow && n - runStart >= n3, rms20: rms(yw), ...rh,
+    rhythmic: !disturbedNow && cleanS >= MIN_CLEAN && Math.min(cleanS, WIN) * rh.rate / 60 >= 2.5 && rh.R >= 0.4 && rh.ppMm >= 0.05 && rh.sharp >= 6 && !rh.edge };
+  return { status: 'ok', slots: [slot], byK: { 0: slot }, n, dt, T, t0: H[0].t, tEnd: H[n - 1].t, nMov: disturbedNow ? 1 : 0, nSolid: 1, movShare: 0, source: useGyro ? 'gyro' : 'tilt', axis: v, rotThr };
+}
+
 // ---------------- people: group echoes that share one rhythm, keep state over time ----------------
 class Tracker {
   constructor(L) { this.L = L; this.reset(); }
   reset() { this.people = []; this.events = []; this.nextId = 1; this.log = []; this.busy = false; this.busyN = 0; this.busyOn = false; }
-  phoneMoved(t) { this.events.push({ t, text: 'phone moved – people reset' }); for (const p of this.people) p.lost = true; this.people = []; }
+  who(p) { return this.L.mode === 'contact' ? 'you' : `person ${p.id}`; }
+  phoneMoved(t, text) { this.events.push({ t, text: text || 'phone moved – people reset' }); for (const p of this.people) p.lost = true; this.people = []; }
   update(r, t) {
     if (r.status !== 'ok') return;
     const dt = r.dt, near = (a, b, cm) => Math.abs(a - b) <= cm;
@@ -379,6 +483,8 @@ class Tracker {
     // range resolution of the body picks up only a weak copy of the movement.
     for (const g of groups) { const bR = Math.max(...g.slots.map(s => s.R)), n0 = g.slots.filter(s => s.R >= 0.85 * bR).reduce((a, b) => (b.distCm < a.distCm ? b : a));
       g.main = g.slots.filter(s => Math.abs(s.distCm - n0.distCm) <= 8).reduce((a, b) => (b.ppMm * b.R > a.ppMm * a.R ? b : a)); }
+    // near mode: only the nearest breathing source can become the person; other rhythms are ignored
+    if (this.L.mode === 'near') groups.sort((a, b) => a.main.distCm - b.main.distCm);
     // 2. match groups to known people: a group belongs to a person if it contains an echo within 4 cm of that person's echo.
     //    New groups must be seen in 3 analyses in a row (within 4 cm) before they become a person.
     const used = new Set(); this.cands = this.cands || [];
@@ -397,14 +503,15 @@ class Tracker {
       }
       if (!p) {
         if (r.busy) continue;   // no new people while the whole scene is moving
+        if (this.L.mode === 'near' && g !== groups[0]) continue;
         let c = this.cands.find(c => t - c.lastT <= 1.6 && g.slots.some(s => near(c.distCm, s.distCm, 4)));
         if (c) { c.count++; c.lastT = t; c.distCm = g.main.distCm; c.rMin = Math.min(c.rMin, g.rate); c.rMax = Math.max(c.rMax, g.rate); }
         else { c = { distCm: g.main.distCm, count: 1, firstT: t, lastT: t, rMin: g.rate, rMax: g.rate }; this.cands.push(c); }
         if (c.rMax - c.rMin > 2.5) { c.count = 1; c.firstT = t; c.rMin = c.rMax = g.rate; }   // rate wandered: a drifting echo, start over
-        if (c.count < 3 || t - c.firstT < 6 || this.people.length >= 3) continue;
+        if (c.count < 3 || t - c.firstT < 6 || this.people.length >= (this.L.maxPeople || 3)) continue;
         this.cands = this.cands.filter(x => x !== c);
         p = { id: this.nextId++, distCm: g.main.distCm, typical: g.main.rms20, state: 'breathing', since: t, breaths: [], holdStart: null, firstT: t }; ps = g.main;
-        this.people.push(p); this.events.push({ t, text: `person ${p.id} found at ${p.distCm.toFixed(0)} cm` });
+        this.people.push(p); this.events.push({ t, text: this.L.mode === 'contact' ? 'breathing found' : `person ${p.id} found at ${p.distCm.toFixed(0)} cm` });
       }
       used.add(p.id); p.distCm = ps.distCm; p.k = ps.k; p.rate = g.rate; p.ppMm = ps.ppMm; p.R = ps.R; p.copies = g.slots.map(s => s.distCm); p.lastRhythm = t;
       p.seenAt = (p.seenAt || []).filter(x => t - x.t < 60).concat(g.slots.map(s => ({ d: s.distCm, t })));   // every distance this person's rhythm showed at in the last 60 s
@@ -414,7 +521,7 @@ class Tracker {
     // 3. state of every person, from their own echo
     for (const p of this.people) {
       const s = r.byK[p.k] || null;
-      p.slot = s; const thr = Math.min(0.15, Math.max(0.06, 0.25 * p.typical));   // 'still' = movement below this (mm rms over 4 s)
+      p.slot = s; const thr = Math.min(this.L.stillMax ?? 0.15, Math.max(this.L.stillMin ?? 0.06, 0.3 * p.typical));   // 'still' = movement below this (rms over 4 s, mm or °)
       let st;
       if (!s) st = 'lost';
       else if (s.disturbedNow) st = 'moving';                    // body movement: left out of the rhythm
@@ -430,13 +537,14 @@ class Tracker {
         p.holdStart = r.tEnd - (y.length - 1 - i) * dt; p.stillT = r.tEnd;
       }
       if (p.state === 'still' && st !== 'still' && p.holdStart !== null) {
-        // when did movement come back? first moment after the confirmed-still stretch began where the rolling 1.5 s rms exceeds the threshold
-        let endT = t; if (s) { const y = s.y, w = Math.round(0.75 / dt), from = Math.max(p.holdStart, p.stillT || p.holdStart); for (let i = Math.max(w, Math.round((from - r.t0) / dt)); i < y.length - w; i++) if (rms(y.subarray(i - w, i + w + 1)) >= thr) { endT = r.t0 + i * dt; break; } }
+        // when did movement come back? first moment where the rolling 1.5 s rms exceeds the threshold, after the stillness was confirmed
+        // and within the last 4.5 s (the 4 s window that ended the stillness)
+        let endT = t; if (s) { const y = s.y, w = Math.round(0.75 / dt), from = Math.max(p.holdStart, p.stillT || p.holdStart, t - 4.5); for (let i = Math.max(w, Math.round((from - r.t0) / dt)); i < y.length - w; i++) if (rms(y.subarray(i - w, i + w + 1)) >= thr) { endT = r.t0 + i * dt; break; } }
         p.lastHold = { start: p.holdStart, end: endT }; this.holds = this.holds || []; if (endT - p.holdStart >= 5) this.holds.push({ id: p.id, start: p.holdStart, end: endT });
-        const dur = endT - p.holdStart; if (dur >= 5) this.events.push({ t, text: `person ${p.id}: breathing movement back after ${dur.toFixed(0)} s` });
+        const dur = endT - p.holdStart; if (dur >= 5) this.events.push({ t, text: `${this.who(p)}: breathing movement back after ${dur.toFixed(0)} s` });
         p.holdStart = null;
       }
-      if (st === 'still' && p.holdStart !== null && t - p.holdStart >= 5 && !p.holdAnnounced) { this.events.push({ t, text: `person ${p.id}: no breathing movement since ${(t - p.holdStart).toFixed(0)} s` }); p.holdAnnounced = true; }
+      if (st === 'still' && p.holdStart !== null && t - p.holdStart >= 5 && !p.holdAnnounced) { this.events.push({ t, text: `${this.who(p)}: no breathing movement since ${(t - p.holdStart).toFixed(0)} s` }); p.holdAnnounced = true; }
       if (st !== 'still') p.holdAnnounced = false;
       if (st !== p.state) { p.state = st; p.since = t; }
       if (st === 'breathing' && s.cleanS >= MIN_CLEAN) p.typical = 0.8 * p.typical + 0.2 * s.rms20;   // usual breathing movement of their own echo, only from clean breathing
@@ -449,7 +557,7 @@ class Tracker {
     // a breathing source shows a rhythm (or a pause) most of the time it can be judged; mostly irregular over 15+ judged analyses = not a person
     const notBreather = p => { const g = p.nGood || 0, b = p.nIrr || 0; return g + b >= 15 && g < 0.3 * (g + b); };
     const gone = p => t - p.lastRhythm > 90 || (p.lostSince !== null && p.lostSince !== undefined && t - p.lostSince > 10) || notBreather(p);
-    for (const p of this.people) if (gone(p)) this.events.push({ t, text: notBreather(p) ? `person ${p.id} dropped (no steady breathing rhythm)` : `person ${p.id} lost` });
+    for (const p of this.people) if (gone(p)) this.events.push({ t, text: notBreather(p) ? `${this.who(p)}: dropped (no steady breathing rhythm)` : `${this.who(p)}: lost` });
     this.people = this.people.filter(p => !gone(p));
     for (const p of this.people) this.log.push({ t, id: p.id, distCm: p.distCm, state: p.state, rate: p.state === 'breathing' ? p.rate : null, ppMm: p.state === 'breathing' ? p.ppMm : null, rmsMm: p.rms4, holdS: p.holdStart !== null ? t - p.holdStart : 0 });
     if (this.log.length > 20000) this.log.splice(0, 5000);
@@ -457,7 +565,7 @@ class Tracker {
   }
   // breath-by-breath from the person's echo: one breath = peak → trough → peak of the band-passed movement
   _breaths(p, s, r) {
-    const y = s.y, dt = r.dt, t0 = r.t0, minDepth = Math.max(0.12, 0.6 * p.typical), ex = [];
+    const y = s.y, dt = r.dt, t0 = r.t0, minDepth = Math.max(this.L.minBreath ?? 0.12, 0.6 * p.typical), ex = [];
     for (let i = 1; i < y.length - 1; i++) {
       const isMax = y[i] >= y[i - 1] && y[i] > y[i + 1], isMin = y[i] <= y[i - 1] && y[i] < y[i + 1]; if (!isMax && !isMin) continue;
       const e = { t: t0 + i * dt, y: y[i], max: isMax }, lastE = ex[ex.length - 1];
@@ -478,7 +586,7 @@ class Tracker {
   }
 }
 
-return { Live, Tracker, analyzeBreathing, makeChirp, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
+return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, makeChirp, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
 })();
 if (typeof module !== 'undefined') module.exports = Sonar;
 
@@ -495,7 +603,11 @@ let ctx = null, stream = null, live = null, outGain = null, beepBuf = null, beep
 let ring = null, ringN = 0, ringEnd = 0, beepFrames = [], cycleLog = [], micPeak = 0, trackSettings = null, selId = null, wfOff = null, lastCycle = null, startT = 0;
 
 // ---------- motion sensors: only to know whether the phone itself is moving ----------
-const ROT_T = 2.5, ACC_T = 0.25, motion = { avail: false, lastEv: 0, g: null, maxRot: 0, maxAcc: 0, movingUntil: 0, sawMove: false };
+// room mode: any movement of the phone (rotation > 2.5 °/s or acceleration > 0.25 m/s²) pauses and then restarts.
+// near mode: only a shake counts (means over the beep > 5 °/s or 0.6 m/s², or peaks > 20 °/s or 2.5 m/s²), so travel vibration doesn't.
+const ROT_T = 2.5, ACC_T = 0.25, J_ROT = 5, J_ACC = 0.6, J_ROT_PK = 20, J_ACC_PK = 2.5;
+const motion = { avail: false, lastEv: 0, g: null, maxRot: 0, maxAcc: 0, sumRot: 0, sumAcc: 0, nEv: 0, movingUntil: 0, sawMove: false, hasG: false, hasR: false };
+let contactLog = [];
 window.addEventListener('devicemotion', e => {
   const now = performance.now(), r = e.rotationRate, a = e.acceleration, ag = e.accelerationIncludingGravity;
   const hasR = r && r.alpha != null, hasA = a && a.x != null, hasG = ag && ag.x != null; if (!hasR && !hasA && !hasG) return;
@@ -503,22 +615,51 @@ window.addEventListener('devicemotion', e => {
   const rot = hasR ? Math.hypot(r.alpha, r.beta, r.gamma) : 0; let acc = 0;
   if (hasA) acc = Math.hypot(a.x, a.y, a.z);
   else { if (!motion.g) motion.g = [ag.x, ag.y, ag.z]; [ag.x, ag.y, ag.z].forEach((v, k) => motion.g[k] += 0.02 * (v - motion.g[k])); acc = Math.hypot(ag.x - motion.g[0], ag.y - motion.g[1], ag.z - motion.g[2]); }
-  motion.maxRot = Math.max(motion.maxRot, rot); motion.maxAcc = Math.max(motion.maxAcc, acc);
+  motion.maxRot = Math.max(motion.maxRot, rot); motion.maxAcc = Math.max(motion.maxAcc, acc); motion.sumRot += rot; motion.sumAcc += acc; motion.nEv++;
+  motion.hasG = motion.hasG || hasG; motion.hasR = motion.hasR || hasR;
+  if (running && live && live.mode === 'contact' && hasG) live.push(now / 1000, [ag.x, ag.y, ag.z], hasR ? [r.alpha, r.beta, r.gamma] : null);
   if (rot > ROT_T || acc > ACC_T) { motion.movingUntil = now + 250; motion.sawMove = true; }
 });
 function motionQuery() {
   const now = performance.now(), avail = motion.avail && now - motion.lastEv < 1000;
-  const out = { avail, moving: avail && (motion.sawMove || motion.movingUntil > now), rotMax: motion.maxRot, accMax: motion.maxAcc };
-  motion.maxRot = 0; motion.maxAcc = 0; motion.sawMove = false; return out;
+  const mr = motion.nEv ? motion.sumRot / motion.nEv : 0, ma = motion.nEv ? motion.sumAcc / motion.nEv : 0;
+  const out = { avail, moving: avail && (motion.sawMove || motion.movingUntil > now), rotMax: motion.maxRot, accMax: motion.maxAcc, rotMean: mr, accMean: ma,
+    jolt: avail && (mr > J_ROT || ma > J_ACC || motion.maxRot > J_ROT_PK || motion.maxAcc > J_ACC_PK) };
+  motion.maxRot = 0; motion.maxAcc = 0; motion.sumRot = 0; motion.sumAcc = 0; motion.nEv = 0; motion.sawMove = false; return out;
 }
 
+const MODE_HINT = {
+  room: 'Set the phone’s media volume up. Put the phone still on a table. A steady breather shows up after about 20 s of calm.',
+  near: 'For crowds and travel. Put the phone 20–80 cm from your chest, speaker end towards you (on your knees, a tray table or a bag), media volume up. Only echoes within 80 cm count, and only the nearest breather. Shakes of the phone are left out.',
+  contact: 'No sound. Lie or sit back and rest the phone flat on your chest or upper belly. Breathing is read from how the phone tilts with each breath (about 20 s of calm). Works while travelling on phones with a gyroscope.' };
+const curMode = () => $('mode').value;
+function updateControls() {
+  const m = curMode(), audio = m !== 'contact';
+  $('mode').disabled = running;
+  for (const id of ['band', 'every', 'gap']) $(id).disabled = running || !audio;
+  $('maxRange').disabled = running || m !== 'room';
+  for (const id of ['audioCtl', 'echoSec', 'testBtn', 'wavBtn']) $(id).style.display = audio ? '' : 'none';   // contact mode uses no sound
+  $('modeHint').textContent = MODE_HINT[m];
+}
+$('mode').onchange = () => { updateControls(); if (!running) { live = null; drawIdle(); } };
+function drawIdle() { $('people').innerHTML = '<div class="muted">–</div>'; $('events').textContent = '–'; $('status').textContent = 'Not running.'; }
 const volGain = () => Math.pow($('vol').value / 100, 2);
 $('vol').oninput = () => { $('volTxt').textContent = $('vol').value + '%'; if (outGain) outGain.gain.value = volGain(); };
 async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { } }
 document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') wake(); });
 $('startBtn').onclick = () => running ? stop() : start().catch(e => { $('warn').textContent = 'Could not start: ' + e.message; stop(); });
 
+async function startContact() {
+  if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
+  live = new Sonar.Contact(); live.onAnalysis = () => requestDraw(); contactLog = [];
+  live.onBin = b => { contactLog.push(b); if (contactLog.length > 40000) contactLog.splice(0, 4000); };
+  selId = null; lastCycle = null; wfOff = null; startT = performance.now() / 1000;
+  running = true; $('startBtn').textContent = 'Stop'; $('startBtn').className = 'stop'; updateControls();
+  $('warn').textContent = ''; wake(); requestDraw();
+  setTimeout(() => { if (running && live && live.mode === 'contact' && !live.nSamples) $('warn').textContent = motion.avail && !motion.hasG ? 'This browser gives motion data without gravity – contact mode can’t work here.' : 'No motion-sensor data – this phone or browser doesn’t share it, so contact mode can’t work here.'; }, 2500);
+}
 async function start() {
+  if (curMode() === 'contact') return startContact();
   const [f0, f1] = $('band').value.split(',').map(Number);
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
@@ -526,7 +667,8 @@ async function start() {
   await ctx.resume(); const fs = ctx.sampleRate, E = Sonar.alignedInterval(fs, +$('every').value), every = E / fs;   // whole samples, block-aligned
   if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
   const tr = stream.getAudioTracks()[0]; trackSettings = tr && tr.getSettings ? tr.getSettings() : {};
-  live = new Sonar.Live({ fs, f0, f1, every, maxRange: +$('maxRange').value, gapM: +$('gap').value / 100 });
+  const mode = curMode();
+  live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : +$('maxRange').value, gapM: +$('gap').value / 100, mode });
   live.motionQuery = motionQuery; live.onCycle = onCycle; live.onAnalysis = () => requestDraw();
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
   const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'sonar-rec2', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }), mute = ctx.createGain(); mute.gain.value = 0;
@@ -544,26 +686,26 @@ async function start() {
   let nextF = Math.round((ctx.currentTime + 0.3) * fs); startT = nextF / fs;
   const schedule = () => { if (!ctx) return; while (nextF < (ctx.currentTime + 1.0) * fs) { const s = ctx.createBufferSource(); s.buffer = beepBuf; s.connect(outGain); s.start(nextF / fs); live.addBeep(nextF); beepFrames.push(nextF); if (beepFrames.length > 400) beepFrames.shift(); nextF += E; } };
   schedule(); beepTimer = setInterval(schedule, 200);
-  running = true; $('startBtn').textContent = 'Stop'; $('startBtn').className = 'stop';
-  for (const id of ['band', 'every', 'maxRange', 'gap']) $(id).disabled = true;
+  running = true; $('startBtn').textContent = 'Stop'; $('startBtn').className = 'stop'; updateControls();
   $('warn').textContent = ''; wake(); requestDraw();
 }
 function stop() {
   running = false; if (beepTimer) clearInterval(beepTimer); beepTimer = null;
   if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close(); ctx = stream = outGain = null;
   if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; }
-  $('startBtn').textContent = 'Start'; $('startBtn').className = 'go'; for (const id of ['band', 'every', 'maxRange', 'gap']) $(id).disabled = false;
+  $('startBtn').textContent = 'Start'; $('startBtn').className = 'go'; updateControls();
 }
 
 function onCycle(c) {
   lastCycle = c;
-  cycleLog.push({ i: c.index, t: c.t, snr: c.snr, lat: c.latencyMs, bad: c.bad, moving: !!c.phoneMoving, rot: c.motion && c.motion.avail ? c.motion.rotMax : null, acc: c.motion && c.motion.avail ? c.motion.accMax : null });
+  const mv = c.motion && c.motion.avail ? c.motion : null;
+  cycleLog.push({ i: c.index, t: c.t, snr: c.snr, lat: c.latencyMs, bad: c.bad, moving: !!c.phoneMoving, jolt: !!c.jolt, rot: mv ? mv.rotMax : null, acc: mv ? mv.accMax : null, rotM: mv ? mv.rotMean : null, accM: mv ? mv.accMean : null });
   if (cycleLog.length > 30000) cycleLog.splice(0, 5000);
   // waterfall row
   const g = wfOff.getContext('2d'); g.drawImage(wfOff, 0, 0, live.K, 239, 0, 1, live.K, 239);
   const img = g.createImageData(live.K, 1);
   for (let k = 0; k < live.K; k++) { const db = 20 * Math.log10(c.mag[k] + 1e-12), u = Math.max(0, Math.min(1, (db + 60) / 60)), v = Math.round(255 - 200 * u), o = 4 * k;
-    img.data[o] = c.phoneMoving ? 230 : v; img.data[o + 1] = c.phoneMoving ? 170 : Math.round(255 - 160 * u); img.data[o + 2] = c.phoneMoving ? 0 : 255 - Math.round(130 * u); img.data[o + 3] = 255; }
+    const mov = c.phoneMoving || c.jolt; img.data[o] = mov ? 230 : v; img.data[o + 1] = mov ? 170 : Math.round(255 - 160 * u); img.data[o + 2] = mov ? 0 : 255 - Math.round(130 * u); img.data[o + 3] = 255; }
   g.putImageData(img, 0, 0);
   requestDraw();
 }
@@ -584,13 +726,23 @@ function axes(g, w, h, xr, yr, o = {}) {
   if (o.xl) { g.textAlign = 'right'; g.fillText(o.xl, w - 4, h - 4); } if (o.yl) { g.textAlign = 'left'; g.fillText(o.yl, 3, box.t + 9); }
   return { box, X, Y };
 }
+const isContact = () => live && live.mode === 'contact';
 const stateText = p => p.state === 'breathing' ? `Breathing · ${p.rate.toFixed(0)} /min` : p.state === 'still' ? `No breathing movement · ${Math.max(0, live.hist.length ? live.hist[live.hist.length - 1].t - p.holdStart : 0).toFixed(0)} s`
-  : p.state === 'moving' ? 'Moving' : p.state === 'settling' ? `Settling after movement · ${Math.floor(p.cleanS || 0)} of 12 s` : p.state === 'lost' ? 'Echo lost' : 'Movement without a breathing rhythm';
+  : p.state === 'moving' ? 'Moving' : p.state === 'settling' ? `Settling after movement · ${Math.floor(p.cleanS || 0)} of 12 s` : p.state === 'lost' ? (isContact() ? 'Signal lost' : 'Echo lost') : 'Movement without a breathing rhythm';
 
 function drawAll() {
-  if (!live) return; drawStatus(); drawPeople(); drawWave(); drawRates(); drawEvents(); drawTrace(); drawWF();
+  if (!live) return; drawStatus(); drawPeople(); drawWave(); drawRates(); drawEvents(); if (!isContact()) { drawTrace(); drawWF(); }
+}
+function drawStatusContact() {
+  const r = live.result, L = [], s = r.status === 'ok' ? r.slots[0] : null, sr = live.nSamples > 1 && live.lastT > live.firstT ? (live.nSamples - 1) / (live.lastT - live.firstT) : 0;
+  L.push(`Contact mode · motion sensors: ${live.nSamples ? sr.toFixed(0) + ' samples/s' : 'waiting…'} · gyroscope: ${live.nSamples ? (live.hasGyro ? 'yes' : 'no') : '–'} · signal: ${r.source === 'gyro' ? 'rotation (gyroscope)' : r.source === 'tilt' ? 'tilt (accelerometer)' : '–'}`);
+  L.push(s ? `Analysing last ${r.T.toFixed(0)} s · ${s.rhythmic ? 'breathing rhythm found' : 'no steady rhythm yet'}${s.disturbedNow ? ' · moving now' : ''}` : `Collecting… ${(r.have || 0).toFixed(0)} of 12 s`);
+  $('status').textContent = L.join('\n');
+  $('warn').textContent = live.nSamples && !live.hasGyro ? 'No gyroscope: works lying still, but vehicle movement will disturb it.' : '';
+  $('diag').textContent = `Contact mode: ${live.nSamples} sensor samples, ${contactLog.length} bins of 0.1 s${r.axis ? ', breathing axis [' + r.axis.map(v => v.toFixed(2)).join(', ') + ']' : ''}${r.rotThr ? ', movement limit ' + r.rotThr.toFixed(1) + ' °/s' : ''}`;
 }
 function drawStatus() {
+  if (isContact()) return drawStatusContact();
   const c = lastCycle, r = live.result, L = [];
   L.push(`Signal: ${c ? 'direct ' + c.snr.toFixed(0) + ' dB above noise' : '–'} · delay ${c ? c.latencyMs.toFixed(1) + ' ms' : '–'} · mic peak ${micPeak > 0 ? (20 * Math.log10(micPeak)).toFixed(0) : '–'} dBFS · beep every ${live.every.toFixed(3)} s (${live.E} samples)`);
   L.push(`Motion sensors: ${motion.avail && performance.now() - motion.lastEv < 1000 ? 'active' : 'not available'} · beep-to-beep consistency: ${!r.pattern ? '–' : r.pattern.x >= 3 ? 'repeating difference every ' + r.pattern.p + ' beeps (' + r.pattern.x.toFixed(1) + '× noise)' : 'OK'}`);
@@ -604,12 +756,16 @@ function drawStatus() {
 }
 function drawPeople() {
   const P = live.tracker.people.filter(p => p.state !== 'lost' || true), el = $('people');
-  if (!P.length) { const r = live.result; el.innerHTML = `<div class="muted">${r.status !== 'ok' ? 'Collecting… (needs 12 s)' : r.busy ? 'Too much movement around the phone to find breathing – waiting for it to calm down.' : 'No steady breathing found yet (needs about 12 s of calm breathing, then 6 s to confirm).'}</div>`; return; }
+  if (!P.length) { const r = live.result, m = live.mode; el.innerHTML = `<div class="muted">${r.status !== 'ok' ? 'Collecting… (needs 12 s)' : r.busy ? 'Too much movement around the phone to find breathing – waiting for it to calm down.'
+    : m === 'contact' ? 'No steady breathing yet – lie or sit still with the phone resting on your chest or belly (about 12 s of calm breathing, then 6 s to confirm).'
+    : m === 'near' ? 'No steady breathing within 80 cm yet – keep the phone 20–80 cm from your chest, speaker end towards you (about 12 s of calm breathing, then 6 s to confirm).'
+    : 'No steady breathing found yet (needs about 12 s of calm breathing, then 6 s to confirm).'}</div>`; return; }
   if (selId === null || !P.some(p => p.id === selId)) selId = P[0].id;
   el.innerHTML = P.map((p, i) => {
     const col = CSS(PCOL[(p.id - 1) % 3]), copies = (p.copies || []).filter(d => Math.abs(d - p.distCm) > 3).map(d => d.toFixed(0));
-    const det = p.state === 'breathing' ? `depth ${p.ppMm.toFixed(1)} mm · rhythm clarity ${(100 * p.R).toFixed(0)}%` : `movement ${p.rms4.toFixed(2)} mm rms (usual ${p.typical.toFixed(2)})`;
-    return `<div class="person ${p.id === selId ? 'sel' : ''}" data-id="${p.id}" style="border-left-color:${col}"><div class="muted">Person ${p.id} · ${p.distCm.toFixed(0)} cm${copies.length ? ' · also seen at ' + copies.join(', ') + ' cm' : ''}</div><div class="big ${p.state}">${stateText(p)}</div><div class="muted">${det} · ${p.breaths.length} breaths logged</div></div>`;
+    const c = live.unit === '°', U = c ? '°' : ' mm', det = p.state === 'breathing' ? `${c ? 'tilt' : 'depth'} ${p.ppMm.toFixed(c ? 2 : 1)}${U} per breath · rhythm clarity ${(100 * p.R).toFixed(0)}%` : `movement ${p.rms4.toFixed(c ? 3 : 2)}${U} rms (usual ${p.typical.toFixed(c ? 3 : 2)}${U})`;
+    const head = c ? 'You · phone on your body' : live.mode === 'near' ? `Nearest breather · ${p.distCm.toFixed(0)} cm${copies.length ? ' · also seen at ' + copies.join(', ') + ' cm' : ''}` : `Person ${p.id} · ${p.distCm.toFixed(0)} cm${copies.length ? ' · also seen at ' + copies.join(', ') + ' cm' : ''}`;
+    return `<div class="person ${p.id === selId ? 'sel' : ''}" data-id="${p.id}" style="border-left-color:${col}"><div class="muted">${head}</div><div class="big ${p.state}">${stateText(p)}</div><div class="muted">${det} · ${p.breaths.length} breaths logged</div></div>`;
   }).join('');
   for (const d of el.querySelectorAll('.person')) d.onclick = () => { selId = +d.dataset.id; requestDraw(); };
 }
@@ -618,15 +774,15 @@ function drawWave() {
   const { g, w, h } = prep('wave'), r = live.result, p = selPerson();
   if (r.status !== 'ok' || !p || !r.byK[p.k]) { g.fillStyle = CSS('--text2'); g.font = '12px system-ui'; g.fillText('–', 10, 20); return; }
   const y = r.byK[p.k].y, t = Array.from(y, (_, i) => r.t0 + i * r.dt - r.tEnd);
-  const dis0 = r.byK[p.k].dis; let ym = 0.3; for (let i = 0; i < y.length; i++) if (!dis0[i]) ym = Math.max(ym, Math.abs(y[i]));
+  const dis0 = r.byK[p.k].dis; let ym = live.unit === '°' ? 0.05 : 0.3; for (let i = 0; i < y.length; i++) if (!dis0[i]) ym = Math.max(ym, Math.abs(y[i]));
   const lim = ym * 1.1;   // scaled to the calm stretches; movement is clipped at the edges
   const zones = (live.tracker.holds || []).filter(z => z.id === p.id).map(z => [z.start - r.tEnd, z.end - r.tEnd]);
   if (p.state === 'still' && p.holdStart !== null) zones.push([p.holdStart - r.tEnd, 0]);
   const dis = r.byK[p.k].dis, mz = []; for (let i = 0; i < dis.length; i++) if (dis[i]) { let j = i; while (j + 1 < dis.length && dis[j + 1]) j++; mz.push([t[i], t[j]]); i = j; }
-  const ax = axes(g, w, h, [t[0], 0], [-lim, lim], { zones, zones2: mz, xl: 's', yl: 'mm', xf: v => v.toFixed(0) });
+  const ax = axes(g, w, h, [t[0], 0], [-lim, lim], { zones, zones2: mz, xl: 's', yl: live.unit, xf: v => v.toFixed(0) });
   const yc = v => Math.max(-lim, Math.min(lim, v));
   g.strokeStyle = CSS(PCOL[(p.id - 1) % 3]); g.lineWidth = 2; g.beginPath(); t.forEach((tt, i) => i ? g.lineTo(ax.X(tt), ax.Y(yc(y[i]))) : g.moveTo(ax.X(tt), ax.Y(yc(y[i])))); g.stroke();
-  $('waveTitle').textContent = `Breathing movement of person ${p.id} (echo at ${p.distCm.toFixed(0)} cm), last ${r.T.toFixed(0)} s – grey = no breathing movement, orange = body movement (left out)`;
+  $('waveTitle').textContent = `${isContact() ? 'Breathing movement (tilt of the phone)' : live.mode === 'near' ? `Breathing movement of the nearest breather (echo at ${p.distCm.toFixed(0)} cm)` : `Breathing movement of person ${p.id} (echo at ${p.distCm.toFixed(0)} cm)`}, last ${r.T.toFixed(0)} s – grey = no breathing movement, orange = body movement (left out)`;
 }
 function drawRates() {
   const { g, w, h } = prep('rates'), now = live.hist.length ? live.hist[live.hist.length - 1].t : 0, ax = axes(g, w, h, [-300, 0], [0, 35], { xl: 's', yl: '/min', xf: v => v.toFixed(0) });
@@ -643,7 +799,7 @@ function drawEvents() {
 const fmtT = t => { const s = Math.max(0, t - startT); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
 function drawTrace() {
   const { g, w, h } = prep('trace'), c = lastCycle; if (!c) return;
-  const ax = axes(g, w, h, [0, live.maxRange * 100], [-70, 0], { xl: 'cm', yl: 'dB', zones: [[0, 15]] });
+  const ax = axes(g, w, h, [0, live.maxRange * 100], [-70, 0], { xl: 'cm', yl: 'dB', zones: live.mode === 'near' ? [[0, 15], [80, live.maxRange * 100]] : [[0, 15]] });
   g.strokeStyle = '#999'; g.setLineDash([4, 3]); const yn = ax.Y(Math.max(-70, 20 * Math.log10(c.nRel))); g.beginPath(); g.moveTo(ax.box.l, yn); g.lineTo(ax.box.r, yn); g.stroke(); g.setLineDash([]);
   g.strokeStyle = CSS('--blue'); g.lineWidth = 1.2; g.beginPath(); for (let k = 0; k < live.K; k++) { const x = ax.X(live.dist(k) * 100), y = ax.Y(Math.max(-70, 20 * Math.log10(c.mag[k] + 1e-12))); k ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
   for (const p of live.tracker.people) { g.fillStyle = CSS(PCOL[(p.id - 1) % 3]); const x = ax.X(p.distCm); g.beginPath(); g.moveTo(x - 5, ax.box.t); g.lineTo(x + 5, ax.box.t); g.lineTo(x, ax.box.t + 9); g.fill(); }
@@ -654,12 +810,14 @@ function drawWF() {
   g.drawImage(wfOff, l + (live.dist(0) * 100) / (live.maxRange * 100) * (r - l), 4, (r - l) * (live.dist(live.K - 1) * 100 - live.dist(0) * 100) / (live.maxRange * 100), h - 22);
 }
 window.addEventListener('resize', requestDraw);
+updateControls();
 setInterval(() => { if (running) requestDraw(); }, 1000);
 
 // ---------- files ----------
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 $('wavBtn').onclick = () => {
+  if (isContact()) { $('warn').textContent = 'Contact mode records no sound – Save CSV includes the motion data.'; return; }
   if (!ring || !ringN) { $('warn').textContent = 'Nothing recorded yet.'; return; }
   const n = Math.min(ringN, ring.length), x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = ring[(ringN - n + i) % ring.length];
   const start = ringEnd - n;
@@ -667,18 +825,24 @@ $('wavBtn').onclick = () => {
 };
 $('csvBtn').onclick = () => {
   if (!live) { $('warn').textContent = 'Nothing to save yet.'; return; }
-  const T = live.tracker, L = [], rel = t => (t - startT).toFixed(2);
-  L.push(`# phone sonar (breathing) export ${new Date().toISOString()}`);
-  L.push(`# band_hz ${live.f0}-${live.f1}; fs ${live.fs}; beep_every_s ${live.every}; max_range_m ${live.maxRange}; gap_cm ${live.gap * 100}; wavelength_mm ${(live.lambda * 1000).toFixed(3)}; mic ${JSON.stringify(trackSettings || {}).replace(/,/g, ';')}`);
-  L.push('', '# people over time (one row per person per analysis, ~1 s)', 'time_s,person,dist_cm,state,rate_per_min,depth_pp_mm,movement_rms_mm,no_breathing_movement_for_s');
+  const T = live.tracker, L = [], rel = t => (t - startT).toFixed(2), C = isContact(), u = C ? 'deg' : 'mm';
+  L.push(`# phone sonar (breathing) export ${new Date().toISOString()} · mode ${live.mode}`);
+  if (C) L.push(`# contact mode: breathing from the phone's tilt (${live.hasGyro ? 'gyroscope' : 'accelerometer, no gyroscope'}); depths in degrees; bins of ${live.dt} s`);
+  else L.push(`# band_hz ${live.f0}-${live.f1}; fs ${live.fs}; beep_every_s ${live.every}; max_range_m ${live.maxRange}; gap_cm ${live.gap * 100}; wavelength_mm ${(live.lambda * 1000).toFixed(3)}; mic ${JSON.stringify(trackSettings || {}).replace(/,/g, ';')}`);
+  L.push('', '# people over time (one row per person per analysis, ~1 s)', `time_s,person,dist_cm,state,rate_per_min,depth_pp_${u},movement_rms_${u},no_breathing_movement_for_s`);
   for (const r of T.log) L.push([rel(r.t), r.id, r.distCm.toFixed(1), r.state, r.rate !== null ? r.rate.toFixed(1) : '', r.ppMm !== null ? r.ppMm.toFixed(2) : '', r.rmsMm.toFixed(3), r.holdS ? r.holdS.toFixed(1) : ''].join(','));
-  L.push('', '# breaths', 'person,start_s,length_s,rate_per_min,depth_mm');
+  L.push('', '# breaths', `person,start_s,length_s,rate_per_min,depth_${u}`);
   for (const p of T.people) for (const b of p.breaths) L.push([p.id, rel(b.t), b.len.toFixed(2), b.rate.toFixed(1), b.depth.toFixed(2)].join(','));
   L.push('', '# pauses in breathing movement', 'person,start_s,end_s,length_s');
   for (const z of T.holds || []) L.push([z.id, rel(z.start), rel(z.end), (z.end - z.start).toFixed(1)].join(','));
   L.push('', '# events', 'time_s,event'); for (const e of T.events) L.push(`${rel(e.t)},"${e.text}"`);
-  L.push('', '# beeps', 'beep,time_s,direct_snr_db,delay_ms,bad,phone_moving,motion_rot_max_dps,motion_acc_max_ms2');
-  for (const c of cycleLog) L.push([c.i, rel(c.t), c.snr.toFixed(1), c.lat.toFixed(2), c.bad ? 1 : 0, c.moving ? 1 : 0, c.rot !== null ? c.rot.toFixed(2) : '', c.acc !== null ? c.acc.toFixed(3) : ''].join(','));
+  if (C) {
+    L.push('', '# motion sensors, 0.1 s averages (gravity m/s², rotation rate °/s)', 'time_s,g_x,g_y,g_z,rot_alpha,rot_beta,rot_gamma,rot_peak_dps');
+    for (const b of contactLog) L.push([rel(b.t), b.g[0].toFixed(4), b.g[1].toFixed(4), b.g[2].toFixed(4), b.w ? b.w[0].toFixed(3) : '', b.w ? b.w[1].toFixed(3) : '', b.w ? b.w[2].toFixed(3) : '', b.wmax.toFixed(2)].join(','));
+  } else {
+    L.push('', '# beeps', 'beep,time_s,direct_snr_db,delay_ms,bad,phone_moving,phone_shake,motion_rot_max_dps,motion_acc_max_ms2,motion_rot_mean_dps,motion_acc_mean_ms2');
+    for (const c of cycleLog) L.push([c.i, rel(c.t), c.snr.toFixed(1), c.lat.toFixed(2), c.bad ? 1 : 0, c.moving ? 1 : 0, c.jolt ? 1 : 0, c.rot !== null ? c.rot.toFixed(2) : '', c.acc !== null ? c.acc.toFixed(3) : '', c.rotM != null ? c.rotM.toFixed(2) : '', c.accM != null ? c.accM.toFixed(3) : ''].join(','));
+  }
   download(new Blob([L.join('\n')], { type: 'text/csv' }), `sonar_${stamp()}.csv`);
 };
 $('testBtn').onclick = async () => {
