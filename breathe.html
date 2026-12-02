@@ -144,6 +144,74 @@ const CFG = {
   openRamp: 1.04     // without feedback: period × 1.04 per guide breath
 };
 
+// The rhythm of a breath waveform [{t, v, m}] (m = left out: movement): autocorrelation of the last 20–40 s on a 4 Hz grid. Left-out samples
+// (and 2 s after them) are skipped and each remaining stretch is centred on its own, so short movements don't blank it; if too little is left,
+// it looks back 40 s. Doesn't wait for whole breaths. conf = how clear the rhythm is (0–1).
+function rhythmOf(S0, Tguess = 5, wide = false, hintT = null) {
+  const n0 = S0.length; if (n0 < 20) return { rate: null, conf: 0, why: 'starting' };
+  const want = wide ? 40 : clamp(3 * Tguess, 20, 40), tEnd = S0[n0 - 1].t, tBeg = Math.max(S0[0].t, tEnd - want), dt = 0.25, N = Math.floor((tEnd - tBeg) / dt) + 1;
+  if (N < 40) return { rate: null, conf: 0, why: 'starting' };
+  const x = new Float64Array(N), w = new Uint8Array(N); let j = 0, lastMove = -1e9;
+  for (const q of S0) { if (q.t >= tBeg) break; if (q.m) lastMove = q.t; }
+  while (j < n0 - 1 && S0[j + 1].t < tBeg) j++;
+  for (let n = 0; n < N; n++) {
+    const tt = tBeg + n * dt; while (j < n0 - 2 && S0[j + 1].t < tt) { j++; if (S0[j].m) lastMove = S0[j].t; }
+    const a = S0[j], b = S0[Math.min(j + 1, n0 - 1)], f = b.t > a.t ? clamp((tt - a.t) / (b.t - a.t), 0, 1) : 0;
+    x[n] = a.v + f * (b.v - a.v); w[n] = !a.m && !b.m && b.t - a.t <= 1 && tt - lastMove > 2 ? 1 : 0;
+  }
+  // slower movements the sonar didn't flag (a lean, reaching): samples moving ≥ 4× faster than the typical breathing slope are left out (±0.5 s)
+  { const sl = []; for (let n = 1; n < N; n++) if (w[n] && w[n - 1]) sl.push(Math.abs(x[n] - x[n - 1]));
+    if (sl.length > 20) { const lim = 4 * Math.max(pct(sl, 0.5), 1e-6), bad = new Uint8Array(N);
+      for (let n = 1; n < N; n++) if (w[n] && w[n - 1] && Math.abs(x[n] - x[n - 1]) > lim) for (let i = Math.max(0, n - 2); i <= Math.min(N - 1, n + 2); i++) bad[i] = 1;
+      for (let n = 0; n < N; n++) if (bad[n]) w[n] = 0; } }
+  // each stretch: its own straight-line trend removed (the drift filter is still recovering after a movement – that slow slope is not breathing)
+  for (let n = 0; n < N;) { if (!w[n]) { n++; continue; } let m = n; while (m < N && w[m]) m++; const L = m - n;
+    if (L * dt < 4) for (let i = n; i < m; i++) w[i] = 0;
+    else { let sx = 0, sy = 0, sxx = 0, sxy = 0; for (let i = 0; i < L; i++) { sx += i; sy += x[n + i]; sxx += i * i; sxy += i * x[n + i]; } const b1 = (L * sxy - sx * sy) / (L * sxx - sx * sx || 1), b0 = (sy - b1 * sx) / L; for (let i = 0; i < L; i++) x[n + i] -= b0 + b1 * i; }
+    n = m; }
+  let nv = 0; for (let n = 0; n < N; n++) nv += w[n];
+  // what's left: clipped at ±2.5 robust spreads, so one leftover bump can't outweigh many breaths
+  { const v = []; for (let n = 0; n < N; n++) if (w[n]) v.push(x[n]); if (v.length > 20) { const m = pct(v, 0.5), sp = 1.4826 * pct(v.map(a => Math.abs(a - m)), 0.5), lim = 2.5 * Math.max(sp, 1e-6); for (let n = 0; n < N; n++) if (w[n]) x[n] = clamp(x[n], m - lim, m + lim); } }
+  if (nv * dt < 12) return !wide && want < 40 ? rhythmOf(S0, Tguess, true, hintT) : { rate: null, conf: 0, why: S0[n0 - 1].m ? 'moving' : `still ${(nv * dt).toFixed(0)} s of 12 s` };
+  const kmin = Math.round(1.5 / dt), kmax = Math.min(Math.round(15 / dt), Math.floor(0.6 * N)), r = new Float64Array(kmax + 2);
+  for (let k = kmin - 1; k <= kmax + 1 && k < N; k++) { let sxy = 0, sxx = 0, syy = 0, np = 0; for (let i = 0; i + k < N; i++) if (w[i] && w[i + k]) { sxy += x[i] * x[i + k]; sxx += x[i] * x[i]; syy += x[i + k] * x[i + k]; np++; } r[k] = np >= 24 && sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0; }
+  const peaks = []; for (let k = kmin; k <= kmax; k++) if (r[k] > r[k - 1] && r[k] >= r[k + 1]) peaks.push(k);
+  if (!peaks.length) return { rate: null, conf: 0, why: 'no rhythm' };
+  const best = Math.max(...peaks.map(k => r[k]));
+  let k = peaks.find(q => r[q] >= 0.7 * best && r[q] >= 0.3);   // the shortest clear period (not two breaths at once, nor a slow sway)
+  let hinted = false;
+  if (hintT) { const near = peaks.filter(q => r[q] >= 0.3 && Math.abs(Math.log(q * dt / hintT)) < Math.log(1.3)).sort((a, b) => r[b] - r[a])[0]; if (near !== undefined) { k = near; hinted = true; } }   // the period the last whole breaths had, if the waveform shows it too
+  // two breaths read as one (the usual mistake, as in pitch detection): if half the period also shows a clear rhythm, take the half
+  if (!hinted) { const h = peaks.filter(q => Math.abs(q - k / 2) <= Math.max(2, 0.12 * k) && r[q] >= 0.3 && r[q] >= 0.5 * r[k]).sort((a, b) => r[b] - r[a])[0]; if (h !== undefined && h >= kmin) k = h; }
+  const den = r[k - 1] - 2 * r[k] + r[k + 1], off = den < 0 ? clamp(0.5 * (r[k - 1] - r[k + 1]) / den, -0.5, 0.5) : 0, T = (k + off) * dt;
+  let sd = 0; for (let n = 0; n < N; n++) if (w[n]) sd += x[n] * x[n]; sd = Math.sqrt(sd / Math.max(1, nv));
+  const why = S0[n0 - 1].m ? 'moving now – from before' : nv < 0.8 * N ? `${Math.round(100 * (1 - nv / N))}% of the window left out (movement)` : '';
+  if (r[k] < 0.45) return { rate: null, conf: r[k], why: 'rhythm unclear', sd };   // below this a reading is right only about half the time
+  return { rate: 60 / T, conf: r[k], why, win: (N - 1) * dt, sd };
+}
+
+// One echo's breath waveform, beep by beep: phase → distance (mm), jumps held through, 8 s drift removed, 0.45 s smoothing.
+// big = a fast, large movement (a gesture, reaching, a lean) – those samples are left out of the rhythm; small fast jitter (typing) is kept.
+class EchoTrack {
+  constructor(k) { this.k = k; this.prevA = null; this.off = 0; this.rawPrev = null; this.rep = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.steps = []; this.rolls = []; this.clean = []; this.bigUntil = -1e9; this.rhythm = null; }
+  push(t, re, im, lmm, k2mm) {
+    const a = Math.atan2(im, re); if (this.prevA === null) { this.prevA = a; this.off = 0; }
+    const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
+    const raw = (a + this.off) * k2mm, step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
+    const p90 = this.clean.length >= 20 ? pct(this.clean, 0.9) : 0, jumpThr = Math.max(lmm / 8, 3 * p90), jumped = Math.abs(step) > jumpThr;
+    if (!jumped) { this.clean.push(Math.abs(step)); if (this.clean.length > 150) this.clean.shift(); }
+    this.rep += jumped ? 0 : step;
+    this.steps.push(Math.min(Math.abs(step), jumpThr)); if (this.steps.length > 7) this.steps.shift();
+    const roll = Math.sqrt(mean(this.steps.map(x => x * x))); this.rolls.push(roll); if (this.rolls.length > 150) this.rolls.shift();
+    const thr = Math.max(1, lmm / 18.5, 2.5 * pct(this.rolls, 0.3)), busy = jumped || roll > thr, big = jumped || roll > 2.5 * thr;
+    if (big) this.bigUntil = t + 1;
+    const dt = this.lastT === null ? 0.32 : Math.max(1e-3, t - this.lastT); this.lastT = t;
+    this.slow += (1 - Math.exp(-dt / CFG.hpTau)) * (this.rep - this.slow); this.lpv += (1 - Math.exp(-dt / CFG.lpTau)) * ((this.rep - this.slow) - this.lpv);
+    this.sig.push({ t, v: this.lpv, m: t < this.bigUntil }); while (this.sig.length && this.sig[0].t < t - 45) this.sig.shift();
+    return { raw, step, roll, thr, jumped, busy, big };
+  }
+}
+
 class Coach {
   constructor(o = {}) {
     this.L = o.lengthS || 720; this.targetRate = o.targetRate || 6;
@@ -155,6 +223,7 @@ class Coach {
     this.braceHold = o.braceHold ?? true;   // hold the pace while you seem tense
     this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
     this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
+    this.busyS = 0; this.shiftN = 0; this.beepLog = []; this.noLockSince = null; this.cands = new Map(); this.candGood = {}; this.tried = {}; this.lastGood = null; this.probation = null; this.magRef = null; this.goodMags = [];
     this.pol = -1; this.polSrc = 'assumed'; this.polVotes = 0; this.polScore = 0;   // pol −1: breathing in moves the chest towards the phone (phone in front)
     this.base = null; this.pacer = null; this.minPacerRate = null; this.fc = 0; this.nf = 0; this.backs = {}; this.ceilT = null; this.guard = false; this.bright = 1;
     this.pacHist = []; this.follow = []; this.log = []; this.events = []; this.lastLogE = -1; this.allBreaths = []; this.summary = null;
@@ -162,7 +231,7 @@ class Coach {
     this.moveEvents = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
-  _resetSignal() { this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; }
+  _resetSignal() { this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -175,39 +244,86 @@ class Coach {
       else { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
     }
     const lastEnd = this.breaths.length ? this.breaths[this.breaths.length - 1].t + this.breaths[this.breaths.length - 1].T : this.lockT ?? t;
+    const rhythmOk = this.rn && this.rn.rate !== null && this.rn.conf >= 0.45 && t - (this.rnAt ?? -1e9) < 3;
+    if (rhythmOk) this.lastRhythmT = t;
+    if (rhythmOk && this.lockId !== null) this.lastGood = { distCm: this.lockDist, rate: this.rn.rate, t };
+    const drop = why => { this.ev(t, why); if (this.lockK !== null) this.tried[this.lockK] = t; this.lockId = null; this.lockK = null; this.state = 'none'; this.probation = null; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null; this.rn = null; this._resetSignal(); };
+    if (this.lockId !== null && this.weakSince !== null && this.weakSince !== undefined && t - this.weakSince > 10) drop('your echo went faint – you may have moved away');
     if (this.lockId === 'own') {
       const same = ppl.find(q => this.lockK !== null && Math.abs(q.k - this.lockK) <= 3);
-      if (same) { this.lockId = same.id; p = same; }   // the sonar sees them again at the same distance
-      else if (t - lastEnd > 40 || (this.breaths.length >= 8 && !this._steady(0.5, 8, 4))) { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
+      if (same) { this.lockId = same.id; p = same; this.probation = null; }   // the sonar sees them again at the same distance
+      else if (this.probation && t - this.probation > 60) { if (t - (this.lastRhythmT ?? -1e9) < 40) this.probation = null; else drop('that echo had no steady breathing rhythm – looking again'); }
+      else if (!this.probation && t - lastEnd > 40 && t - (this.lastRhythmT ?? Math.max(this.lockT ?? t, t - 30)) > 30) drop('lost the breathing echo');
     }
     if (this.lockId === null) {
+      if (this.noLockSince === null) this.noLockSince = t;
       const c = ppl.filter(q => q.state === 'breathing').sort((a, b) => b.R * b.ppMm - a.R * a.ppMm)[0];   // clearest, biggest rhythm
-      if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); this.ev(t, this.unit === '°' ? `found your breathing (${c.rate.toFixed(0)}/min)` : `found your breathing at ${c.distCm.toFixed(0)} cm (${c.rate.toFixed(0)}/min)`); }
-    }
+      if (c) { p = c; this.lockId = c.id; this.lockT = t; this.noLockSince = null; this._resetSignal(); this.cands.clear(); this.candGood = {}; this.probation = null; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null;
+        if (this.base && this.phase === P.MIRROR && this.lockDist !== null && Math.abs(c.distCm - this.lockDist) > 5) { this.base = null; this.phase = P.LISTEN; } this.ev(t, this.unit === '°' ? `found your breathing (${c.rate.toFixed(0)}/min)` : `found your breathing at ${c.distCm.toFixed(0)} cm (${c.rate.toFixed(0)}/min)`); }
+      else if (this.unit === '°' && t - this.noLockSince >= 15) {   // contact: the phone is on the body – measure it directly even while you move
+        this.lockId = 'own'; this.lockK = 0; this.lockT = t; this.noLockSince = null; this.trkState = null; this._resetSignal(); this.ev(t, 'you keep moving – measuring the phone directly');
+      } else if (live.mode === 'near' && t - this.noLockSince >= 8) {
+        // someone who keeps moving (working, fidgeting) never looks 'breathing' to the sonar page: follow every strong echo at 15–80 cm ourselves
+        // (holding through jumps, leaving out gestures) and lock the one with the clearest breathing rhythm – not simply the nearest (that is often the hands)
+        const lg = this.lastGood && t - this.lastGood.t < 300 ? this.lastGood : null, near = q => lg ? Math.abs(q.distCm - lg.distCm) : 0;
+        const slots = ((live.result && live.result.slots) || []).filter(q => q.distCm >= 15 && q.distCm <= 80 && q.snrDb >= 20 && !(t - (this.tried[q.k] ?? -1e9) < 120)).sort((a, b) => near(a) - near(b) || a.distCm - b.distCm).slice(0, 6);
+        for (const q of slots) if (!this.cands.has(q.k)) this.cands.set(q.k, { k: q.k, distCm: q.distCm, track: new EchoTrack(q.k), seen: t, since: t }); else this.cands.get(q.k).seen = t;
+        let best = null;
+        for (const c of this.cands.values()) {
+          if (t - c.seen > 10) { this.cands.delete(c.k); continue; }
+          if (t - c.since < 20) continue;
+          const r = rhythmOf(c.track.sig, 5); c.r = r; const ok = r.rate !== null && r.conf >= 0.5 && r.rate >= 4 && r.rate <= 30 && r.sd >= 0.15;   // a real rhythm, and it moves like a chest
+          this.candGood[c.k] = ok ? (this.candGood[c.k] || 0) + 1 : 0;
+          c.score = !ok ? 0 : r.conf * (lg && Math.abs(c.distCm - lg.distCm) <= 12 ? 1.3 : 1) * (lg && Math.abs(Math.log(r.rate / lg.rate)) < Math.log(1.4) ? 1.2 : 1);
+          if (ok && this.candGood[c.k] >= 3 && (!best || c.score > best.score)) best = c;
+        }
+        if (best) { this.lockId = 'own'; this.lockK = best.k; this.lockDist = best.distCm; this.lockT = t; this.noLockSince = null; this.trkState = null; this._resetSignal();
+          this.cands.clear(); this.candGood = {}; this.probation = t; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null;
+          if (this.base && (this.phase === P.LISTEN || this.phase === P.MIRROR)) { this.base = null; this.phase = P.LISTEN; }
+          this.ev(t, `found your breathing at ${best.distCm.toFixed(0)} cm while you move (${best.r.rate.toFixed(0)}/min, rhythm ${Math.round(100 * best.r.conf)}% clear)`); }
+      }
+    } else { this.noLockSince = null; if (this.cands.size) { this.cands.clear(); this.candGood = {}; } }
     if (p && (this.phase === P.OPEN || this.phase === P.LISTEN || this.phase === P.MIRROR) && this.breaths.length >= 5 && !this._steady()) {
       const c = ppl.filter(q => q.id !== p.id && q.state === 'breathing' && q.R * q.ppMm > 1.5 * (p.R || 0) * (p.ppMm || 0))[0];
       if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); if (this.phase === P.MIRROR) { this.phase = P.LISTEN; this.base = null; } this.ev(t, `switched to a clearer breathing echo at ${c.distCm.toFixed(0)} cm`); }
     }
-    if (p) { this.lockK = p.k; this.lockDist = p.distCm; this.trkState = p.state; } else this.trkState = null;
+    if (p) { this.lockK = p.k; this.lockDist = p.distCm; this.trkState = p.state; } else if (this.lockId !== 'own') this.trkState = null;
   }
-  get state() { return this.lockId === null ? 'none' : this.movingNow ? 'moving' : this.trkState === 'moving' ? 'moving' : this.trkState || 'followed directly'; }
+  get state() { return this.lockId === null ? 'none' : this.movingNow ? 'moving' : this.busyNow || this.trkState === 'moving' ? 'busy' : this.trkState === 'lost' ? 'followed directly' : this.trkState || 'followed directly'; }
   set state(v) { }
 
   // ---- 2. live breath signal from that person's echo, every beep ----
   // phase → distance (mm), unwrapped; minus an 8 s running average (drift); 0.45 s smoothing. Causal, so it can drive sound live.
   onCycle(res, live) {
     if (res.phoneMoving || res.phoneMoved) { if (this.d !== null) this.ev(res.t, 'phone moved – re-finding your breathing'); this._resetSignal(); return; }
-    if (this.lockK === null || res.bad) return;
+    if (res.bad) return;
+    if (this.cands.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.cands.values()) if (res.pr[c.k] !== undefined) c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km); }
+    if (this.lockK === null) return;
     if (res.jolt) { this.moveUntil = res.t + 1.5; this.movingNow = true; this.distSince = true; this.cand = null; return; }   // near mode: the phone shook during this beep – left out, no restart
-    const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000;
-    if (this.curK !== k) { const dc = this.d === null ? 0 : this.d; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to the next distance bin: continue smoothly
+    const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000, mag = Math.hypot(res.pi[k], res.pr[k]);
+    let binJump = false;
+    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2) binJump = true; const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
-    const d = (a + this.off) * k2mm, step = this.d === null ? 0 : Math.abs(d - this.d);
-    // body movement (same idea as the sonar page): a jump > λ/8 in one beep, or fast movement over the last 7 beeps; 1.5 s added after it
-    this.steps.push(step); if (this.steps.length > 7) this.steps.shift();
+    const raw = (a + this.off) * k2mm, step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
+    // 1. a jump bigger than any breath makes in one beep (or a skipped half-wavelength when the body moves fast) is held through –
+    //    like a GPS receiver repairing a cycle slip – so typing, a gesture or a shuffle doesn't wreck the breathing curve
+    const p90 = this.cleanSteps.length >= 20 ? pct(this.cleanSteps, 0.9) : 0, jumpThr = Math.max(lmm / 8, 3 * p90), jumped = Math.abs(step) > jumpThr;
+    if (!jumped) { this.cleanSteps.push(Math.abs(step)); if (this.cleanSteps.length > 150) this.cleanSteps.shift(); }
+    this.dRep += jumped ? 0 : step;
+    // 2. busy = fast small movement over the last 7 beeps, or a jump: we keep measuring (repaired). shift = a real change of position or posture:
+    //    the echo got ≥ 6 dB stronger/weaker than its last 10 s, or moved ≥ 2 distance steps – measuring pauses and restarts after it
+    this.steps.push(Math.min(Math.abs(step), jumpThr)); if (this.steps.length > 7) this.steps.shift();
     const roll = Math.sqrt(mean(this.steps.map(s => s * s))); this.rolls.push(roll); if (this.rolls.length > 150) this.rolls.shift();
     const thr = Math.max(1, lmm / 18.5, 2.5 * pct(this.rolls, 0.3));   // a steady deep breather moves fast all the time: the limit rises to 2.5× their usual pace
-    this._push(res.t, d, step > lmm / 8 || roll > thr || this.trkState === 'moving', live.every);
+    this.mags.push({ t: res.t, m: mag }); while (this.mags.length && this.mags[0].t < res.t - 10) this.mags.shift();
+    if (this.rn && this.rn.rate !== null && this.rn.conf >= 0.45) { this.goodMags.push(mag); if (this.goodMags.length > 200) this.goodMags.shift(); if (this.goodMags.length >= 30) this.magRef = med(this.goodMags); }
+    const m3 = med(this.mags.filter(x => x.t > res.t - 3).map(x => x.m)); this.weak = this.magRef !== null && m3 < 0.35 * this.magRef;   // ≥ 9 dB weaker than while breathing was clear: they have probably left
+    const mMed = med(this.mags.map(x => x.m)), ampShift = this.mags.length >= 15 && mMed > 0 && (mag > 2 * mMed || mag < 0.5 * mMed);
+    // big = a gesture, reaching or a lean (a jump, or ≥ 2.5× the movement limit): those seconds are left out of breaths and the rhythm, nothing restarts
+    const busy = jumped || roll > thr || this.trkState === 'moving', big = jumped || roll > 2.5 * thr, shift = ampShift || binJump;
+    if (shift && !this.movingNow) this.shiftN++;
+    this.beepLog.push({ t: res.t, raw, rep: this.dRep, step, roll, thr, jumped, busy, big, shift, db: 20 * Math.log10(mag + 1e-12), k }); if (this.beepLog.length > 4000) this.beepLog.shift();
+    this._push(res.t, this.dRep, shift, live.every, busy, big);
   }
   // contact mode: one 0.1 s bin of motion-sensor data → tilt of the phone along the breathing axis (°)
   onBin(bin, live) {
@@ -239,18 +355,26 @@ class Coach {
     }
     this.spd = this.spd || []; this.spd.push(speed); if (this.spd.length > 10) this.spd.shift(); const roll = Math.sqrt(mean(this.spd.map(x => x * x)));
     this.rolls.push(roll); if (this.rolls.length > 600) this.rolls.shift();
-    this._push(bin.t, v, jump || roll > Math.max(5, 2.5 * pct(this.rolls, 0.3)) || this.trkState === 'moving', dt);
+    if (jump && !this.movingNow) this.shiftN++;
+    this._push(bin.t, v, jump, dt, roll > Math.max(5, 2.5 * pct(this.rolls, 0.3)) || this.trkState === 'moving');   // a posture change pauses measuring; fast small movement is measured through
   }
   // shared by both: drift removal (8 s) and smoothing (0.45 s), then turning points; a disturbed sample marks movement for 1.5 s
-  _push(t, d, disturbed, dtDefault) {
+  _push(t, d, disturbed, dtDefault, busy = false, big = false) {
     const dt = this.lastT === null ? dtDefault : Math.max(1e-3, t - this.lastT);
+    if (busy || big) this.busyUntil = t + 1; this.busyNow = t < this.busyUntil; if (this.busyNow && !disturbed) this.busyS += Math.min(dt, 1);
+    if (big) { if (t >= this.maskUntil && !this.movingNow) { this.moveEvents.push(t); if (this.moveEvents.length > 2000) this.moveEvents.shift(); } this.lastMoveT = t; this.maskUntil = t + 1; }   // a gesture counts as a movement for stillness (rain, rocking); typing jitter doesn't
     this.d = d; this.lastT = t; this.lastSampleT = t;
     this.slow += (1 - Math.exp(-dt / CFG.hpTau)) * (d - this.slow);
     this.lpv += (1 - Math.exp(-dt / CFG.lpTau)) * ((d - this.slow) - this.lpv);
     if (disturbed) { if (t >= this.moveUntil) this.moveEvents.push(t); this.lastMoveT = t; this.moveUntil = t + 1.5; if (this.moveEvents.length > 2000) this.moveEvents.shift(); }
     this.movingNow = t < this.moveUntil;
-    this.sig.push({ t, v: this.lpv, m: this.movingNow }); while (this.sig.length && this.sig[0].t < t - 45) this.sig.shift();
-    if (this.movingNow) { this.distSince = true; this.cand = null; return; }   // breaths across movement are not used
+    // the same rule as the rhythm finder: the curve moving ≥ 4× faster than its typical breathing slope is a lean or reach, not a breath
+    const vel = Math.abs(this.lpv - (this.prevLpv ?? this.lpv)) / dt; this.prevLpv = this.lpv;
+    if (!this.movingNow && t >= this.maskUntil) { this.vels = this.vels || []; this.vels.push(vel); if (this.vels.length > 300) this.vels.shift(); }
+    if (this.vels && this.vels.length > 40 && vel > 4 * Math.max(pct(this.vels, 0.5), 1e-6)) this.maskUntil = Math.max(this.maskUntil, t + 0.5);
+    const masked = this.movingNow || t < this.maskUntil;
+    this.sig.push({ t, v: this.lpv, m: masked, b: this.busyNow }); while (this.sig.length && this.sig[0].t < t - 45) this.sig.shift();
+    if (masked) { this.distSince = true; this.cand = null; return; }   // breaths across movement are not used
     this._turning(t, this.lpv);
   }
   // turning points (end of breathing in / end of breathing out) with hysteresis; the time stamp is the true extreme
@@ -388,35 +512,15 @@ class Coach {
   // only breaths that ended in the last 75 s count – a breath from minutes ago says nothing about now
   _inliers(tol = 0.35, n = 7) { const now = this.lastT ?? -1e9, B = this.breaths.filter(b => b.t + b.T >= now - 75).slice(-n), m = med(B.map(b => b.T)); return B.filter(b => Math.abs(b.T / m - 1) <= tol); }
   // the measured breaths agree with the waveform's own rhythm (when that rhythm is clear)
-  _agrees(tol = 0.35) { const r = this.rn; if (!r || r.rate === null || r.conf < 0.5) return true; const B = this._inliers(); if (!B.length) return false; return Math.abs((60 / med(B.map(b => b.T))) / r.rate - 1) <= tol; }
-  // breathing rate right now, every second: the rhythm of the last 20–40 s of the breath waveform (autocorrelation). Seconds with body movement
-  // (and 2 s after) are left out and each still stretch is centred on its own, so short movements don't blank it. Doesn't wait for whole breaths.
-  // conf = how clear the rhythm is (0–1).
-  liveRate(t, wide = false) {
-    const S0 = this.sig, n0 = S0.length;
-    if (this.lockId === null || t - this.lastSampleT > 2 || n0 < 20) return { rate: null, conf: 0, why: this.lockId === null ? 'no person' : 'no signal' };
-    const want = wide ? 40 : clamp(3 * (this.rnT || 5), 20, 40), tEnd = S0[n0 - 1].t, tBeg = Math.max(S0[0].t, tEnd - want), dt = 0.25, N = Math.floor((tEnd - tBeg) / dt) + 1;
-    if (N < 40) return { rate: null, conf: 0, why: 'starting' };
-    const x = new Float64Array(N), w = new Uint8Array(N); let j = 0, lastMove = -1e9;
-    for (const q of S0) if (q.m && q.t < tBeg) lastMove = q.t;
-    for (let n = 0; n < N; n++) {
-      const tt = tBeg + n * dt; while (j < n0 - 2 && S0[j + 1].t < tt) { j++; if (S0[j].m) lastMove = S0[j].t; }
-      const a = S0[j], b = S0[Math.min(j + 1, n0 - 1)], f = b.t > a.t ? clamp((tt - a.t) / (b.t - a.t), 0, 1) : 0;
-      x[n] = a.v + f * (b.v - a.v); w[n] = !a.m && !b.m && b.t - a.t <= 1 && tt - lastMove > 2 ? 1 : 0;
-    }
-    // still stretches shorter than 4 s are dropped; each one keeps its own mean (the drift filter is still settling after a movement)
-    for (let n = 0; n < N;) { if (!w[n]) { n++; continue; } let m = n; while (m < N && w[m]) m++; if ((m - n) * dt < 4) for (let i = n; i < m; i++) w[i] = 0; else { let mu = 0; for (let i = n; i < m; i++) mu += x[i] / (m - n); for (let i = n; i < m; i++) x[i] -= mu; } n = m; }
-    let nv = 0; for (let n = 0; n < N; n++) nv += w[n];
-    if (nv * dt < 12) return !wide && want < 40 ? this.liveRate(t, true) : { rate: null, conf: 0, why: S0[n0 - 1].m ? 'moving' : `still ${(nv * dt).toFixed(0)} s of 12 s` };   // too much movement: look further back (40 s)
-    const kmin = Math.round(1.5 / dt), kmax = Math.min(Math.round(15 / dt), Math.floor(0.6 * N)), r = new Float64Array(kmax + 2);
-    for (let k = kmin - 1; k <= kmax + 1 && k < N; k++) { let sxy = 0, sxx = 0, syy = 0, np = 0; for (let i = 0; i + k < N; i++) if (w[i] && w[i + k]) { sxy += x[i] * x[i + k]; sxx += x[i] * x[i]; syy += x[i + k] * x[i + k]; np++; } r[k] = np >= 24 && sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0; }
-    const peaks = []; for (let k = kmin; k <= kmax; k++) if (r[k] > r[k - 1] && r[k] >= r[k + 1]) peaks.push(k);
-    if (!peaks.length) return { rate: null, conf: 0, why: 'no rhythm' };
-    const best = Math.max(...peaks.map(k => r[k])), k = peaks.find(q => r[q] >= 0.85 * best);   // the shortest clear period (not two breaths at once)
-    const den = r[k - 1] - 2 * r[k] + r[k + 1], off = den < 0 ? clamp(0.5 * (r[k - 1] - r[k + 1]) / den, -0.5, 0.5) : 0, T = (k + off) * dt;
-    const why = S0[n0 - 1].m ? 'moving now – from before' : nv < 0.8 * N ? `${Math.round(100 * (1 - nv / N))}% of the window left out (movement)` : '';
-    if (r[k] < 0.3) return { rate: null, conf: r[k], why: 'rhythm unclear' };
-    this.rnT = T; return { rate: 60 / T, conf: r[k], why, win: (N - 1) * dt };
+  _agrees(tol = 0.35) { const r = this.rnFree; if (!r || r.rate === null || r.conf < 0.5) return true; const B = this._inliers(); if (!B.length) return false; return Math.abs((60 / med(B.map(b => b.T))) / r.rate - 1) <= tol; }
+  // breathing rate right now, every second (see rhythmOf): from the locked echo's breath waveform
+  liveRate(t) {
+    if (this.lockId === null || t - this.lastSampleT > 2 || this.sig.length < 20) return { rate: null, conf: 0, why: this.lockId === null ? 'no person' : 'no signal' };
+    if (this.weak) { this.weakSince = this.weakSince ?? t; return { rate: null, conf: 0, why: 'echo much weaker – away?' }; } else this.weakSince = null;
+    // two readings: free (the waveform alone – used to check whole breaths) and the shown one, which prefers the period of the last whole breaths
+    const R = this.breaths.filter(b => b.t + b.T >= t - 30).slice(-3), hint = R.length >= 2 ? med(R.map(b => b.T)) : null;
+    this.rnFree = rhythmOf(this.sig, this.rnT || 5);
+    const r = hint ? rhythmOf(this.sig, this.rnT || 5, false, hint) : this.rnFree; if (r.rate !== null) this.rnT = 60 / r.rate; return r;
   }
   _steady(tol = 0.35, n = 7, need = 5) { return this.breaths.length >= need && this._inliers(tol, n).length >= need; }
   _makeBase() { const B = this._inliers(0.35, 9), T = med(B.map(b => b.T)); return { T, rate: 60 / T, depth: med(B.map(b => b.depth)), fi: med(B.map(b => b.fi)), V: med(B.map(b => b.depth / b.T)), cv: sd(B.map(b => b.T)) / mean(B.map(b => b.T)), n: B.length }; }
@@ -496,6 +600,7 @@ class Coach {
     const evIn = (a, b) => this.moveEvents.filter(x => x - this.t0 >= a && x - this.t0 < b).length;
     return { base: this.base, guided: m ? st(inR(Math.max(leadStart, leadEnd - 120), leadEnd)) : null, own, ownWhere: pt[P.SILENCE] ? 'silence' : 'release',
       settleS: settle, stillShare: after.length ? after.filter(r => !mv(r)).length / after.length : null, measuredS: Lg.length,
+      busyShare: Lg.length ? Lg.filter(r => r.state === 'busy').length / Lg.length : null, shifts: this.shiftN,
       movesFirst3: Lg.length ? evIn(this.openS, this.openS + 180) : null, movesLast3: Lg.length ? evIn(endE - 180, endE) : null, sighs: this.sighs.length, braceN: this.braceN,
       minPacerRate: this.minPacerRate, followPct: this.follow.length ? ok / this.follow.length : null, nBreaths: B.length, openLoop: this.openLoop, measured: this.base !== null,
       polSrc: this.polSrc, ceilRate: this.ceilT ? 60 / this.ceilT : null, minutes: (tEnd - this.t0) / 60 };
@@ -1127,7 +1232,8 @@ function showSummary(s, early) {
     if (s.own) rows.push([s.ownWhere === 'silence' ? 'In the silence at the end' : 'On your own afterwards', `${s.own.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.own.fi)} · varied ${pctTxt(s.own.cv)}`]);
   }
   if (s.measured && s.measuredS > 30) {
-    rows.push(['Stillness', s.settleS === null ? 'you moved now and then all through (no 30 s fully still)' : `settled ${s.settleS < 5 ? 'right away' : `after ${fmt(s.settleS)}`} · still ${pctTxt(s.stillShare)} of the time after that · movements: ${s.movesFirst3} in the first 3 min, ${s.movesLast3} in the last 3`]);
+    rows.push(['Stillness', s.settleS === null ? 'you changed position now and then all through (no 30 s without a shift)' : `settled ${s.settleS < 5 ? 'right away' : `after ${fmt(s.settleS)}`} · no shifts ${pctTxt(s.stillShare)} of the time after that · shifts: ${s.movesFirst3} in the first 3 min, ${s.movesLast3} in the last 3`]);
+    if (s.busyShare) rows.push(['Small movements', `${pctTxt(s.busyShare)} of the time (typing, gestures – breathing was measured through them)`]);
     if (s.sighs || s.braceN) rows.push(['Also noticed', [s.sighs ? `${s.sighs} sigh${s.sighs > 1 ? 's' : ''}` : '', s.braceN ? `${s.braceN} tense spell${s.braceN > 1 ? 's' : ''} (sound softened)` : ''].filter(Boolean).join(' · ')]);
   }
   const cs = cond ? cond.summary() : null;
@@ -1147,6 +1253,7 @@ $('csvBtn').onclick = () => {
   if (s.guided) L.push(`guided_rate,${s.guided.rate.toFixed(2)}`, `guided_exhale_share,${(1 - s.guided.fi).toFixed(3)}`, `guided_variation,${s.guided.cv.toFixed(3)}`);
   if (s.own) L.push(`own_rate_after,${s.own.rate.toFixed(2)}`, `own_exhale_share,${(1 - s.own.fi).toFixed(3)}`, `own_variation,${s.own.cv.toFixed(3)}`);
   L.push(`slowest_guide_rate,${s.minPacerRate ? s.minPacerRate.toFixed(2) : ''}`, `followed_share,${s.followPct !== null && s.followPct !== undefined ? s.followPct.toFixed(3) : ''}`, `limit_rate,${s.ceilRate ? s.ceilRate.toFixed(2) : ''}`);
+  L.push(`small_movement_share,${s.busyShare !== null && s.busyShare !== undefined ? s.busyShare.toFixed(3) : ''}`, `position_shifts,${s.shifts ?? ''}`);
   L.push(`own_measured_in,${s.ownWhere || ''}`, `settle_time_s,${s.settleS ?? ''}`, `still_share_after_settling,${s.stillShare !== null && s.stillShare !== undefined ? s.stillShare.toFixed(3) : ''}`, `movements_first_3min,${s.movesFirst3 ?? ''}`, `movements_last_3min,${s.movesLast3 ?? ''}`, `sighs,${s.sighs ?? ''}`, `tense_spells,${s.braceN ?? ''}`);
   const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`);
   const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);
@@ -1161,6 +1268,11 @@ $('csvBtn').onclick = () => {
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
   L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text}"`);
   if (cond) { L.push('', '# sound events', 'time_s,type,detail'); for (const x of cond.sndLog) L.push(`${x.e.toFixed(1)},${x.type},"${x.detail}"`); }
+  if (coach.beepLog && coach.beepLog.length) {
+    L.push('', '# breathing echo, each beep (raw_mm: distance change as measured; repaired_mm: after holding through jumps; step_mm: change since the last beep; jump: bigger than any breath makes in one beep – held; busy: fast small movement, measured through; shift: echo ±6 dB or moved – measuring paused; echo_db: strength; bin: distance step)',
+      'time_s,raw_mm,repaired_mm,step_mm,roll_mm,limit_mm,jump,busy,shift,echo_db,bin');
+    for (const b of coach.beepLog) L.push([(b.t - coach.t0).toFixed(2), b.raw.toFixed(3), b.rep.toFixed(3), b.step.toFixed(3), b.roll.toFixed(3), b.thr.toFixed(3), b.jumped ? 1 : 0, b.busy ? 1 : 0, b.shift ? 1 : 0, b.db.toFixed(1), b.k].join(','));
+  }
   if (CONTACT) { L.push('', `# motion-sensor bins of 0.1 s (${live.hasGyro ? 'with gyroscope' : 'no gyroscope'}): gravity+acceleration m/s², rotation °/s`, 'time_s,gx,gy,gz,wx,wy,wz,w_max');
     for (const b of binLog) L.push([(b.t - coach.t0).toFixed(2), b.g[0].toFixed(4), b.g[1].toFixed(4), b.g[2].toFixed(4), b.w ? b.w[0].toFixed(3) : '', b.w ? b.w[1].toFixed(3) : '', b.w ? b.w[2].toFixed(3) : '', b.wmax.toFixed(2)].join(',')); }
   L.push('', `# each beep (sonar mode ${live ? live.mode : ''}): signal = direct sound above noise; delay = speaker→mic; bad = beep unusable; moving/shake/moved = from the motion sensors (rotation °/s, acceleration m/s², mean and peak over the beep)`,
