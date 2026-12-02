@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -16,6 +18,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -30,6 +33,7 @@ import org.json.JSONObject;
 
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * Breathe: the "Breathe with sound" page in a WebView, plus native sonar sound (see SonarAudio).
@@ -39,6 +43,7 @@ public class MainActivity extends Activity {
     static final String PAGE = "https://harshal8126.github.io/breathe.html?app=1";
     WebView web;
     SonarAudio sonar;
+    TextToSpeech tts; volatile boolean ttsReady = false;   // spoken prompts (e.g. "I can't find your breathing – bring the phone closer")
     final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
@@ -72,6 +77,7 @@ public class MainActivity extends Activity {
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        tts = new TextToSpeech(this, st -> ttsReady = st == TextToSpeech.SUCCESS);
     }
 
     @Override
@@ -82,6 +88,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (sonar != null) sonar.stop();
+        if (tts != null) { tts.shutdown(); tts = null; }
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
     }
@@ -129,6 +136,31 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void stop() { sonar.stop(); }
 
         @JavascriptInterface public String routes() { return sonar.routes(); }
+
+        /** Speaks a prompt. lang: "en", "hi", "gu". loud = play on the alarm stream (heard even when the media volume is down). Returns "ok" or why not. */
+        @JavascriptInterface public String speak(String text, String lang, boolean loud) {
+            if (tts == null || !ttsReady) return "no voice yet";
+            Locale loc = "hi".equals(lang) ? new Locale("hi", "IN") : "gu".equals(lang) ? new Locale("gu", "IN") : new Locale("en", "IN");
+            int r = tts.isLanguageAvailable(loc);
+            if (r < TextToSpeech.LANG_AVAILABLE) { loc = Locale.US; if (!"en".equals(lang)) return "no " + lang + " voice on this phone"; }
+            tts.setLanguage(loc); tts.setSpeechRate(0.85f);
+            tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(loud ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            return tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "p" + System.nanoTime()) == TextToSpeech.SUCCESS ? "ok" : "could not speak";
+        }
+
+        /** Media volume, mic mute and what is connected – to explain why the sonar can't hear itself. */
+        @JavascriptInterface public String audioInfo() {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                JSONObject o = new JSONObject();
+                o.put("mediaVol", am.getStreamVolume(AudioManager.STREAM_MUSIC)); o.put("mediaMax", am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                o.put("micMuted", am.isMicrophoneMute()); o.put("routes", sonar.routes());
+                JSONArray outs = new JSONArray();
+                for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) { String n = SonarAudio.name(d); if (!n.equals("phone speaker") && !n.equals("earpiece") && !n.startsWith("type ")) outs.put(n); }
+                o.put("connected", outs);
+                return o.toString();
+            } catch (Exception e) { return "{}"; }
+        }
 
         /** Saves the last `seconds` of the sonar's raw mic audio (with beep positions) as a WAV in Downloads, for the Sonar inspector. */
         @JavascriptInterface public String saveWav(int seconds, String metaJson, String name) {

@@ -79,7 +79,7 @@ final class SonarAudio {
         if (spk != null) track.setPreferredDevice(spk);
 
         synchronized (ringLock) { if (ring == null) ring = new short[FS * 180]; ringEnd = 0; marks.clear(); }
-        running = true; offset = Double.NaN; nextBeep = 0;
+        running = true; offset = Double.NaN; nextBeep = 0; routeTick = 0; reroutes = 0; routeNote = "";
         rec.startRecording(); recStartNano = System.nanoTime();
         track.play(); playStartNano = System.nanoTime();
 
@@ -95,6 +95,17 @@ final class SonarAudio {
         return "ok";
     }
 
+    int routeTick = 0, reroutes = 0; String routeNote = "";
+    /** Earphones (especially newer Bluetooth 'LE Audio' ones, or a wired headset with a mic) can take over the microphone or the beeps.
+     *  The sonar needs the phone's own speaker and mic: if either has moved, ask for it again and note it. */
+    private void keepRoutes(AudioRecord r, AudioTrack t) {
+        try {
+            AudioDeviceInfo rin = r.getRoutedDevice(), tout = t.getRoutedDevice();
+            if (rin != null && rin.getType() != AudioDeviceInfo.TYPE_BUILTIN_MIC) { AudioDeviceInfo mic = find(AudioManager.GET_DEVICES_INPUTS, AudioDeviceInfo.TYPE_BUILTIN_MIC); if (mic != null) r.setPreferredDevice(mic); reroutes++; routeNote = "mic had moved to " + name(rin); }
+            if (tout != null && tout.getType() != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { AudioDeviceInfo spk = find(AudioManager.GET_DEVICES_OUTPUTS, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER); if (spk != null) t.setPreferredDevice(spk); reroutes++; routeNote = "beeps had moved to " + name(tout); }
+        } catch (Exception e) { routeNote = "route check failed: " + e.getMessage(); }
+    }
+
     private void readLoop(AudioRecord r, AudioTrack t) {
         short[] buf = new short[CHUNK];
         long micFrame = 0;
@@ -105,6 +116,7 @@ final class SonarAudio {
             while (got < CHUNK && running) { int n = r.read(buf, got, CHUNK - got); if (n < 0) { running = false; sink.send("{\"err\":\"microphone stopped (" + n + ")\"}"); return; } got += n; }
             if (!running) break;
             long chunkStart = micFrame; micFrame += got;
+            if (++routeTick % 12 == 0) keepRoutes(r, t);   // every ~2 s: earphones can pull the mic or the beeps away from the phone
             synchronized (ringLock) { int N = ring.length; for (int i = 0; i < got; i++) ring[(int) ((chunkStart + i) % N)] = buf[i]; ringEnd = micFrame; }
 
             // where do the played beeps land in the recording?
@@ -151,7 +163,7 @@ final class SonarAudio {
         }
         JSONObject m = new JSONObject(metaJson == null || metaJson.isEmpty() ? "{}" : metaJson);
         JSONArray arr = new JSONArray(); for (long v : ms) arr.put(v);
-        m.put("beepsAtSample", arr); m.put("app", "Breathe"); m.put("micSource", recSourceName); m.put("beepInterval", E);
+        m.put("beepsAtSample", arr); m.put("app", "Breathe"); m.put("micSource", recSourceName); m.put("beepInterval", E); m.put("routes", routes());
         byte[] mb0 = m.toString().getBytes(StandardCharsets.UTF_8), mb = mb0;
         if (mb0.length % 2 == 1) { mb = new byte[mb0.length + 1]; System.arraycopy(mb0, 0, mb, 0, mb0.length); mb[mb0.length] = ' '; }
         int n = x.length, listLen = 4 + 8 + mb.length;
@@ -175,6 +187,7 @@ final class SonarAudio {
     String routes() {
         AudioTrack t = track; AudioRecord r = rec;
         return "beeps → " + name(t != null ? t.getRoutedDevice() : null) + " · mic ← " + name(r != null ? r.getRoutedDevice() : null) + " (" + recSourceName + ")"
+                + (reroutes > 0 ? " · re-routed " + reroutes + "× (" + routeNote + ")" : "")
                 + (Double.isNaN(offset) ? "" : String.format(java.util.Locale.US, " · delay %.0f ms", offset * 1000.0 / FS));
     }
 
@@ -190,6 +203,9 @@ final class SonarAudio {
             case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: return "Bluetooth";
             case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "Bluetooth call mode";
             case AudioDeviceInfo.TYPE_USB_HEADSET: return "USB headset";
+            case 26: return "Bluetooth LE headset";   // TYPE_BLE_HEADSET (API 31)
+            case 27: return "Bluetooth LE speaker";   // TYPE_BLE_SPEAKER (API 31)
+            case 30: return "Bluetooth LE broadcast"; // TYPE_BLE_BROADCAST (API 33)
             default: return "type " + d.getType();
         }
     }

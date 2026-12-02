@@ -55,6 +55,7 @@
     <div class="row">
       <label>Slowest pace <select id="target"><option value="5">5 /min</option><option value="6" selected>6 /min</option><option value="7">7 /min</option><option value="8">8 /min</option></select></label>
       <label>Sound volume <input id="vol" type="range" min="10" max="100" value="70" style="width:100px;vertical-align:middle"></label>
+      <label>Voice prompts <select id="voice"><option value="en" selected>English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option><option value="off">Chime only</option></select></label>
     </div>
     <details><summary>Sonar settings</summary>
       <div class="row">
@@ -78,7 +79,8 @@
   <details>
     <summary>How a session works</summary>
     <ol>
-      <li><b>Opening (≈45 s):</b> three Oms and a bell, while the phone quietly finds your breathing.</li>
+      <li><b>Opening (≈45 s):</b> three Oms and a bell, while the phone quietly finds your breathing. Within a few seconds it checks it can hear its own sonar; if not, it tells you (voice) what to check – media volume, earphones, a covered speaker or mic.</li>
+      <li><b>If it can’t find you:</b> it never guides blind. After 45 s it asks you (voice) to bring the phone closer, and keeps listening; guiding starts once it hears your breath. If it never does, the session stays a soundscape and ends in silence.</li>
       <li><b>Rock and settle:</b> the sound swings gently left and right like a pendulum and comes to rest – it keeps swinging while you still move, and settles as you settle. A soft rain fades as you become still and comes back gently if you move a lot (one twitch changes nothing).</li>
       <li><b>Body tour:</b> one soft tone on each breath-out, rising step by step from the feet to the crown, then one chord for the whole body. Just let each part soften as the tone sounds.</li>
       <li><b>Listening and mirroring:</b> it learns your pace, then the sound rises as you breathe in and falls as you breathe out. In “Garden”, birds and a stream; they thin out – fewer, lower, sparser – as your breath slows and your body is still.</li>
@@ -106,6 +108,7 @@
   <div id="orb"></div>
   <div id="phase">Opening</div>
   <div id="detail"></div>
+  <div id="prompt" style="margin:10px 18px 0;color:#f2c48d;font-size:16px;text-align:center;min-height:1.2em"></div>
   <button id="stopHold"><div class="fill"></div><span>Hold to stop</span></button>
   <button id="recNow" style="display:none;position:absolute;left:8px;bottom:22px;background:transparent;color:#5d7184;border:1px solid #2a3a4a;font-size:13px">Save last 2 min</button>
 </div>
@@ -221,6 +224,7 @@ class Coach {
     this.silenceS = o.silenceS ?? (this.L >= 700 ? 120 : 75);   // the silent ending: no guide, almost no sound – how you breathe here is the honest result
     this.releaseS = o.releaseS ?? (this.silenceS > 0 ? (this.L >= 700 ? 70 : 60) : 100);
     this.braceHold = o.braceHold ?? true;   // hold the pace while you seem tense
+    this.blind = o.blind ?? false;           // false: never guide without hearing the breath – keep listening and ask the person instead
     this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
     this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
     this.busyS = 0; this.shiftN = 0; this.beepLog = []; this.noLockSince = null; this.cands = new Map(); this.candGood = {}; this.tried = {}; this.lastGood = null; this.probation = null; this.magRef = null; this.goodMags = [];
@@ -546,7 +550,8 @@ class Coach {
       case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
       case P.LISTEN:
         if (this.lockId !== null && this._steady() && this._agrees()) { this.base = this._makeBase(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min – the sound now follows your breath`); }
-        else if ((e >= this.openS + this.listenMaxS && (this.lockId === null || t - (this.lockT ?? -1e9) > 90)) || e >= relS) { this.openLoop = true; go(P.LEAD, 'no steady breathing found – guiding without feedback'); this._startPacer(t); }
+        else if (this.blind && ((e >= this.openS + this.listenMaxS && (this.lockId === null || t - (this.lockT ?? -1e9) > 90)) || e >= relS)) { this.openLoop = true; go(P.LEAD, 'no steady breathing found – guiding without feedback'); this._startPacer(t); }
+        else if (!this.blind && e >= relS) go(P.RELEASE, 'breathing never found – no guide this time (a guide that can’t hear you isn’t a guide)');   // keep listening (and asking) until then
         break;
       case P.MIRROR: if (t - this.phaseStart >= this.mirrorS || e >= relS) { go(P.LEAD, 'guiding'); this._startPacer(t); } break;
       case P.LEAD:
@@ -1080,7 +1085,7 @@ async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navi
 document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') wake(); });
 
 function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; }
-const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale;   // with the beep (0.62) the speaker stays below full scale
+const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (performance.now() < duckUntil ? 0.35 : 1);   // quieter while a prompt is spoken   // with the beep (0.62) the speaker stays below full scale
 
 async function start() {
   $('err').textContent = ''; await loadEngine();
@@ -1153,13 +1158,68 @@ async function start() {
   const t0 = ctx.currentTime + 1; startT = t0;
   for (let i = 0; i < 3; i++) Sound.om(ctx, omGain, t0 + 11.5 * i, 9.5);
   Sound.bell(ctx, omGain, t0 + 34.5);
-  volScale = 1; micHot = 0;
+  volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   paramTimer = setInterval(step, 100);
 }
 
+// ---- voice prompts: when the app needs the person (it can't hear its own sonar, or can't find their breathing) it says so – no silent blind guiding ----
+const PROMPTS = {
+  deaf: { en: "I can't hear the phone's own sonar. Please turn the media volume up, and keep the phone's speaker and microphone uncovered.",
+    hi: 'फ़ोन अपनी सोनार आवाज़ नहीं सुन पा रहा। कृपया मीडिया वॉल्यूम बढ़ाएँ, और फ़ोन का स्पीकर और माइक खुला रखें।',
+    gu: 'ફોન પોતાનો સોનાર અવાજ સાંભળી શકતો નથી. કૃપા કરીને મીડિયા વોલ્યુમ વધારો, અને ફોનનું સ્પીકર અને માઇક ખુલ્લું રાખો.' },
+  deafVol: { en: 'The media volume is very low, so the phone cannot hear its sonar. Please turn the media volume up.',
+    hi: 'मीडिया वॉल्यूम बहुत कम है, इसलिए फ़ोन अपनी सोनार नहीं सुन पा रहा। कृपया मीडिया वॉल्यूम बढ़ाएँ।',
+    gu: 'મીડિયા વોલ્યુમ બહુ ઓછું છે, તેથી ફોન પોતાનો સોનાર સાંભળી શકતો નથી. કૃપા કરીને મીડિયા વોલ્યુમ વધારો.' },
+  near: { en: "I can't find your breathing yet. Please keep the phone within arm's length, pointing towards your chest.",
+    hi: 'आपकी साँस अभी पकड़ में नहीं आई। कृपया फ़ोन को हाथ भर की दूरी में, अपनी छाती की ओर रखें।',
+    gu: 'તમારો શ્વાસ હજી પકડાયો નથી. કૃપા કરીને ફોનને હાથના અંતરમાં, તમારી છાતી તરફ રાખો.' },
+  nearContact: { en: "I can't feel your breathing yet. Please rest the phone flat on your chest or belly.",
+    hi: 'आपकी साँस अभी महसूस नहीं हुई। कृपया फ़ोन को अपनी छाती या पेट पर सीधा रखें।',
+    gu: 'તમારો શ્વાસ હજી અનુભવાયો નથી. કૃપા કરીને ફોનને તમારી છાતી કે પેટ પર સીધો મૂકો.' },
+  lost: { en: "I've lost your breathing. Is the phone still near you, pointing towards your chest?",
+    hi: 'आपकी साँस पकड़ से छूट गई है। क्या फ़ोन अभी भी आपके पास, आपकी छाती की ओर है?',
+    gu: 'તમારો શ્વાસ પકડમાંથી છૂટી ગયો છે. શું ફોન હજી તમારી પાસે, તમારી છાતી તરફ છે?' } };
+let promptLog = [], promptLast = {}, promptN = {}, duckUntil = 0, deafSince = null, noBreathSince = null, audioInfo0 = null;
+function chime(found = false) {   // a soft two-note call (or one rising note when things are fine again)
+  if (!ctx || !omGain) return; const t = ctx.currentTime + 0.05;
+  for (const [f, dt] of found ? [[523.3, 0]] : [[659.3, 0], [523.3, 0.45]]) Sound.tone(ctx, omGain, t + dt, f, 0.16, 2.2);
+}
+function nativeAudioInfo() { try { return NATIVE && typeof NativeSonar.audioInfo === 'function' ? JSON.parse(NativeSonar.audioInfo()) : null; } catch (e) { return null; } }
+function say(key, loud = false) {
+  const lang = $('voice').value, P0 = PROMPTS[key], txt = P0[lang] || P0.en, e = coach && coach.t0 !== null ? coach.lastTickT - coach.t0 : 0;
+  $('prompt').textContent = txt; promptLast[key] = e; promptN[key] = (promptN[key] || 0) + 1; duckUntil = performance.now() + 9000;
+  let how = 'chime';
+  if (lang !== 'off') {
+    if (NATIVE && typeof NativeSonar.speak === 'function') { try { const r = NativeSonar.speak(txt, lang, loud); how = r === 'ok' ? 'voice' : 'chime (' + r + ')'; } catch (er) { } }
+    else if (window.speechSynthesis && window.SpeechSynthesisUtterance) { try { const u = new SpeechSynthesisUtterance(txt); u.lang = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN' }[lang]; u.rate = 0.85; speechSynthesis.cancel(); speechSynthesis.speak(u); how = 'voice (browser)'; } catch (er) { } }
+  }
+  if (!how.startsWith('voice')) chime(); else setTimeout(() => { }, 0);
+  promptLog.push({ e, key, how }); coach.ev(coach.lastTickT, `asked: “${P0.en}” (${how})`);
+}
+// called every step: does the sonar hear its own beeps? is a person's breathing found? – ask if not
+function checkAndAsk(st, e) {
+  const t = performance.now();
+  if (!CONTACT && beepLog.length >= 15 && e > 5) {
+    const sig = Coach.med(beepLog.slice(-15).map(b => b[1] ?? 0)), deaf = sig < 20;   // normally 40–60 dB above noise
+    if (deaf) {
+      if (deafSince === null) deafSince = e;
+      if (e - deafSince >= 4 && e - (promptLast.deaf ?? promptLast.deafVol ?? -1e9) > 45 && (promptN.deaf || 0) + (promptN.deafVol || 0) < 4) {
+        const ai = nativeAudioInfo(); say(ai && ai.mediaMax && ai.mediaVol / ai.mediaMax < 0.35 ? 'deafVol' : 'deaf', true);
+        if (ai) coach.ev(coach.lastTickT, `audio: media volume ${ai.mediaVol}/${ai.mediaMax}${ai.micMuted ? ', mic muted' : ''}${ai.connected && ai.connected.length ? ', connected: ' + ai.connected.join(', ') : ''} · ${ai.routes}`);
+      }
+      return;
+    } else if (deafSince !== null) { deafSince = null; if ((promptN.deaf || 0) + (promptN.deafVol || 0)) { chime(true); $('prompt').textContent = ''; coach.ev(coach.lastTickT, 'the sonar hears itself again'); } }
+  }
+  const searching = st.phase === 'listening' ? !coach.base : (st.phase === 'mirroring' || st.phase === 'guiding') && !st.locked;
+  if (searching && e > coach.openS) {
+    if (noBreathSince === null) noBreathSince = e;
+    const key = st.phase === 'listening' ? (CONTACT ? 'nearContact' : 'near') : 'lost', wait = st.phase === 'listening' ? 45 : 60, gap = key === 'lost' ? 120 : 80, max = key === 'lost' ? 2 : 3;
+    if (e - noBreathSince >= wait && e - (promptLast[key] ?? -1e9) > gap && (promptN[key] || 0) < max) say(key);
+  } else if (noBreathSince !== null) { noBreathSince = null; if (promptN.near || promptN.nearContact || promptN.lost) { chime(true); $('prompt').textContent = ''; } }
+}
 const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', mirroring: 'The sound follows your breath', guiding: 'Let your breath follow the sound', releasing: 'Breathe on your own', silence: 'Silence – just rest', closing: 'Closing', done: 'Done' };
 // a timed cue from the conductor → sound
 function playCue(c, at) {
@@ -1190,6 +1250,7 @@ function step() {
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
   if (micPeak > 0.98) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
   master.gain.setTargetAtTime(therapyVol(), now, 0.5);
+  checkAndAsk(st, e);
   // screen
   $('orb').style.transform = `scale(${(0.35 + 0.6 * mix).toFixed(3)})`;
   $('phase').textContent = PHASE_TEXT[st.phase] || st.phase;
@@ -1197,7 +1258,8 @@ function step() {
   let d = `${mm}:${String(ss).padStart(2, '0')} left`;
   if (st.phase === 'guiding' && st.pacerRate) d += ` · guide ${st.pacerRate.toFixed(1)}/min`;
   if (st.lastRate && st.phase !== 'opening') d += ` · you ${st.lastRate.toFixed(1)}/min`;
-  if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
+  if (deafSince !== null) d += '\nthe phone can’t hear its own sonar';
+  else if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
   $('detail').textContent = d;
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
     if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
@@ -1223,6 +1285,9 @@ function endSession(early) {
 function showSummary(s, early) {
   $('setup').style.display = 'none'; $('session').style.display = 'none'; $('summary').style.display = '';
   const pctTxt = v => (100 * v).toFixed(0) + '%', rows = [];
+  const sigMed = !CONTACT && beepLog.length ? Coach.med(beepLog.map(b => b[1] ?? 0)) : null;
+  if (sigMed !== null && sigMed < 20) rows.push(['Sonar', `the phone could hardly hear its own beeps (${sigMed.toFixed(0)} dB above noise; normally 40–60). Usually: media volume low, sound going to earphones/Bluetooth, or the speaker/mic covered.`]);
+  if (promptLog.length) rows.push(['Asked you', promptLog.map(p => `${fmt(p.e)} ${p.key === 'deaf' || p.key === 'deafVol' ? 'sonar can’t hear itself' : p.key === 'lost' ? 'breathing lost' : 'breathing not found'}`).join(' · ')]);
   if (!s.measured) rows.push(['Breathing', CONTACT ? 'not measured – no steady breathing found from the phone’s tilt. Rest it flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a steady breathing echo. The session ran as a fixed guide. Check the phone is still, 20–80 cm away, pointing at your body, media volume up.']);
   else {
     rows.push(['At the start', `${s.base.rate.toFixed(1)} breaths/min · breathing out ${pctTxt(1 - s.base.fi)} of each breath · breath lengths varied ${pctTxt(s.base.cv)}`]);
@@ -1255,6 +1320,9 @@ $('csvBtn').onclick = () => {
   L.push(`slowest_guide_rate,${s.minPacerRate ? s.minPacerRate.toFixed(2) : ''}`, `followed_share,${s.followPct !== null && s.followPct !== undefined ? s.followPct.toFixed(3) : ''}`, `limit_rate,${s.ceilRate ? s.ceilRate.toFixed(2) : ''}`);
   L.push(`small_movement_share,${s.busyShare !== null && s.busyShare !== undefined ? s.busyShare.toFixed(3) : ''}`, `position_shifts,${s.shifts ?? ''}`);
   L.push(`own_measured_in,${s.ownWhere || ''}`, `settle_time_s,${s.settleS ?? ''}`, `still_share_after_settling,${s.stillShare !== null && s.stillShare !== undefined ? s.stillShare.toFixed(3) : ''}`, `movements_first_3min,${s.movesFirst3 ?? ''}`, `movements_last_3min,${s.movesLast3 ?? ''}`, `sighs,${s.sighs ?? ''}`, `tense_spells,${s.braceN ?? ''}`);
+  const sigAll = !CONTACT && beepLog.length ? Coach.med(beepLog.map(b => b[1] ?? 0)) : null;
+  L.push(`sonar_signal_median_db,${sigAll !== null ? sigAll.toFixed(1) : ''}`, `beep_volume,${$('bvol').value}`, `voice_prompts,${$('voice').value}`, `prompts_given,${promptLog.length}`);
+  if (audioInfo0) L.push(`media_volume_at_start,${audioInfo0.mediaVol}/${audioInfo0.mediaMax}`, `mic_muted,${audioInfo0.micMuted ? 1 : 0}`, `connected_outputs,"${(audioInfo0.connected || []).join(' ')}"`, `routes,"${audioInfo0.routes || ''}"`);
   const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`);
   const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);
   L.push('', '# each second (calm 0–1: how far breath/stillness/time have come; temperature: how busy the soundscape is; rock: pendulum swing; rain, warmth, drone, bed: layer levels 0–1; still_s: seconds since the body last moved; your_rate: the last whole breath; rate_now: the rhythm of the last 15–40 s of waveform, every second, with how clear it is 0–1)',
@@ -1266,7 +1334,8 @@ $('csvBtn').onclick = () => {
   L.push('', '# breaths', 'start_s,length_s,in_s,out_s,rate_per_min,depth_mm');
   for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
-  L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text}"`);
+  L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text.replace(/"/g, "'")}"`);
+  if (promptLog.length) { L.push('', '# prompts (what the app asked the person)', 'time_s,prompt,how'); for (const p of promptLog) L.push(`${p.e.toFixed(1)},${p.key},"${p.how}"`); }
   if (cond) { L.push('', '# sound events', 'time_s,type,detail'); for (const x of cond.sndLog) L.push(`${x.e.toFixed(1)},${x.type},"${x.detail}"`); }
   if (coach.beepLog && coach.beepLog.length) {
     L.push('', '# breathing echo, each beep (raw_mm: distance change as measured; repaired_mm: after holding through jumps; step_mm: change since the last beep; jump: bigger than any breath makes in one beep – held; busy: fast small movement, measured through; shift: echo ±6 dB or moved – measuring paused; echo_db: strength; bin: distance step)',
