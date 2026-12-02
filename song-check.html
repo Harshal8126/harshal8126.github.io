@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song check</title>
+<style>
+  :root { --surface: #fff; --bg: #fafafa; --text: #191919; --text2: #666; --line: #e3e3e3; --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--text); font-size: 15px; }
+  main { max-width: 1000px; margin: 0 auto; padding: 14px; }
+  h1 { font-size: 21px; margin: 4px 0 6px; } h2 { font-size: 18px; margin: 0 0 6px; } h3 { font-size: 15px; margin: 0 0 8px; }
+  .muted { color: var(--text2); font-size: 13px; } .small { font-size: 13px; }
+  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+  .drop { display: block; border: 2px dashed #b9c9de; border-radius: 10px; padding: 18px; text-align: center; background: #f4f8fd; cursor: pointer; }
+  .drop.over { background: #e3effc; border-color: var(--c1); }
+  .drop input { display: none; } .drop b { color: var(--c1); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eee; vertical-align: top; }
+  th { color: var(--text2); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.pick { cursor: pointer; } tr.pick:hover td { background: #f3f7fc; } tr.sel td { background: #e8f1fc; }
+  .scroll { overflow-x: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 10px 0; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .tile .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .meter { height: 4px; background: #eef3f9; border-radius: 2px; margin-top: 4px; } .tile .meter i { display: block; height: 4px; border-radius: 2px; background: var(--c1); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 16px; font-size: 14px; }
+  .facts div span { color: var(--text2); }
+  .weather { font-size: 16px; font-style: italic; margin: 2px 0 4px; }
+  .lane { position: relative; margin: 0 0 2px; }
+  .lane .lt { font-size: 12px; color: var(--text2); margin: 6px 0 0 2px; } .lane .lt b { color: var(--text); font-weight: 600; }
+  canvas { display: block; width: 100%; touch-action: pan-y; }
+  #tip { position: fixed; pointer-events: none; background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; z-index: 9; max-width: 280px; line-height: 1.45; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text2); margin: 4px 0; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #c9d6e6; background: #fff; cursor: pointer; }
+  button.primary { background: var(--c1); color: #fff; border-color: var(--c1); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .why { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+  .why ul { margin: 4px 0; padding-left: 0; list-style: none; font-size: 13px; } .why li { margin: 2px 0; }
+  .why li b { display: inline-block; width: 38px; text-align: right; margin-right: 6px; font-variant-numeric: tabular-nums; }
+  .refs { font-size: 12px; color: var(--text2); padding-left: 20px; } .refs li { margin: 3px 0; }
+  sup { font-size: 10px; color: var(--c1); }
+  .status { font-size: 13px; color: var(--text2); margin: 6px 0 0; }
+  .seg { display: inline-flex; border: 1px solid #c9d6e6; border-radius: 6px; overflow: hidden; } .seg button { border: 0; border-radius: 0; padding: 4px 10px; font-size: 13px; } .seg button.on { background: #e3effc; }
+</style>
+</head>
+<body>
+<main>
+<h1>Song check</h1>
+<p class="muted">Drop in songs to see how each one is built – its pace, beat, loudness and tones, and where it gets fast or slow – and what published research predicts it does to a listener’s body and mood. No one has to listen: it reads the sound file. Everything runs on this device; nothing is uploaded.</p>
+
+<label class="drop" id="drop"><input type="file" id="file" multiple accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.webm,.mp4"><b>Choose songs</b> or drop them here<br><span class="muted">mp3, wav, m4a, ogg, flac … several at once is fine</span></label>
+<div id="status" class="status"></div>
+
+<div id="compare"></div>
+<div id="detail"></div>
+
+<div class="box small muted" id="about">
+  <h3 style="color:var(--text)">How to read this</h3>
+  <b>Stir</b> is the predicted arousal, from calm (−1) to stirring (+1). It mixes pace (sound events per second), a clear fast beat, loudness against the song’s own average, brightness and roughness, weighted by what studies found matters most; sudden hits and swells push it up for a few seconds.
+  The <b>breathing and heart-rate forecasts</b> are an average resting adult, with sizes kept to the modest changes reported in studies – a picture of the direction, not a measurement of anyone.
+  Real effect depends most on the listener: liking and familiarity change everything, and words in a song pull attention (this page cannot tell if there are lyrics).
+  The playback volume is unknown, so loudness here is about the file itself.
+</div>
+</main>
+<div id="tip"></div>
+
+<script id="core">
+// ================= Song check: analysis core (no DOM; also run by the Node tests) =================
+// Input: mono Float32Array at 22050 Hz. Everything is measured from the audio itself – no listener.
+const SongCore = (() => {
+'use strict';
+const FS = 22050, N = 2048, HOP = 512, FPS = FS / HOP, NB = N / 2 + 1;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const mean = a => { let s = 0; for (const v of a) s += v; return a.length ? s / a.length : NaN; };
+function pct(a, q) { const b = Array.from(a).filter(Number.isFinite).sort((x, y) => x - y); if (!b.length) return NaN; const i = (b.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return b[lo] + (b[hi] - b[lo]) * (i - lo); }
+const med = a => pct(a, 0.5);
+const std = a => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))); };
+const NOTE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const BANDS = [{ n: 'sub-bass', lo: 20, hi: 60 }, { n: 'bass', lo: 60, hi: 250 }, { n: 'low-mid', lo: 250, hi: 500 }, { n: 'mid', lo: 500, hi: 2000 }, { n: 'presence', lo: 2000, hi: 4000 }, { n: 'air', lo: 4000, hi: 11025 }];
+
+// ---- radix-2 FFT ----
+const REV = new Uint16Array(N), COS = new Float64Array(N / 2), SIN = new Float64Array(N / 2), WIN = new Float64Array(N);
+{ const bits = Math.log2(N); for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); REV[i] = r; }
+  for (let i = 0; i < N / 2; i++) { COS[i] = Math.cos(2 * Math.PI * i / N); SIN[i] = -Math.sin(2 * Math.PI * i / N); }
+  for (let i = 0; i < N; i++) WIN[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N); }
+function fft(re, im) {
+  for (let i = 0; i < N; i++) { const j = REV[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+  for (let size = 2; size <= N; size *= 2) { const half = size / 2, step = N / size;
+    for (let i = 0; i < N; i += size) for (let j = 0, k = 0; j < half; j++, k += step) { const a = i + j, b = a + half, tr = re[b] * COS[k] - im[b] * SIN[k], ti = re[b] * SIN[k] + im[b] * COS[k]; re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; } }
+}
+// ---- spectral peaks (parabolic interpolation in dB) ----
+function peaksOf(mag, fLo, fHi, maxN) {
+  const kLo = Math.max(2, Math.floor(fLo * N / FS)), kHi = Math.min(NB - 2, Math.ceil(fHi * N / FS)); let mx = 0; for (let k = kLo; k <= kHi; k++) mx = Math.max(mx, mag[k]);
+  const P = []; if (mx <= 0) return P; const thr = mx * 0.02;
+  for (let k = kLo; k <= kHi; k++) { const m = mag[k]; if (m > thr && m > mag[k - 1] && m >= mag[k + 1]) {
+    const a = 20 * Math.log10(mag[k - 1] + 1e-12), b = 20 * Math.log10(m + 1e-12), c = 20 * Math.log10(mag[k + 1] + 1e-12), d = a - 2 * b + c, p = d < 0 ? 0.5 * (a - c) / d : 0;
+    P.push({ f: (k + p) * FS / N, a: Math.pow(10, (b - 0.25 * (a - c) * p) / 20) }); } }
+  P.sort((x, y) => y.a - x.a); return P.slice(0, maxN);
+}
+// ---- sensory roughness (Sethares' fit of Plomp–Levelt): beating between nearby partials ----
+function roughness(P) {
+  const Q = P.slice(0, 16); let d = 0, sa = 0; for (const p of Q) sa += p.a; if (sa <= 0) return 0;
+  for (let i = 0; i < Q.length; i++) for (let j = i + 1; j < Q.length; j++) { const f1 = Math.min(Q[i].f, Q[j].f), df = Math.abs(Q[i].f - Q[j].f), s = 0.24 / (0.0207 * f1 + 18.96); d += Math.min(Q[i].a, Q[j].a) * (Math.exp(-3.51 * s * df) - Math.exp(-5.75 * s * df)); }
+  return d / sa;
+}
+// ---- melody (rough): the strongest harmonic series 100–1000 Hz (subharmonic summation over the peaks) ----
+const F0C = []; for (let c = 0; c < 160; c++) F0C.push(100 * Math.pow(2, c / 48));
+function melodyOf(P) {
+  if (P.length < 2) return { f0: 0, sal: 0 }; let best = 0, bf = 0, tot = 0; for (const p of P) tot += p.a;
+  for (const f0 of F0C) { let s = 0; for (const p of P) { const h = Math.round(p.f / f0); if (h < 1 || h > 8) continue; if (Math.abs(Math.log2(p.f / (h * f0))) < 1 / 48) s += p.a * Math.pow(0.8, h - 1); } if (s > best) { best = s; bf = f0; } }
+  return { f0: bf, sal: tot > 0 ? best / tot : 0 };
+}
+// ---- K-weighted loudness (ITU-R BS.1770 filters, designed for this sample rate) ----
+function kWeight(x) {
+  const biq = (b0, b1, b2, a0, a1, a2) => ({ b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 });
+  let f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196, A = Math.pow(10, G / 40), w = 2 * Math.PI * f0 / FS, al = Math.sin(w) / (2 * Q), cs = Math.cos(w), sA = Math.sqrt(A);
+  const s1 = biq(A * ((A + 1) + (A - 1) * cs + 2 * sA * al), -2 * A * ((A - 1) + (A + 1) * cs), A * ((A + 1) + (A - 1) * cs - 2 * sA * al), (A + 1) - (A - 1) * cs + 2 * sA * al, 2 * ((A - 1) - (A + 1) * cs), (A + 1) - (A - 1) * cs - 2 * sA * al);
+  f0 = 38.13547087602444; Q = 0.5003270373238773; w = 2 * Math.PI * f0 / FS; al = Math.sin(w) / (2 * Q); cs = Math.cos(w);
+  const s2 = biq((1 + cs) / 2, -(1 + cs), (1 + cs) / 2, 1 + al, -2 * cs, 1 - al);
+  const y = new Float32Array(x.length);
+  for (const s of [s1, s2]) { let x1 = 0, x2 = 0, y1 = 0, y2 = 0; const src = s === s1 ? x : y;
+    for (let i = 0; i < x.length; i++) { const v = src[i], o = s.b0 * v + s.b1 * x1 + s.b2 * x2 - s.a1 * y1 - s.a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = o; y[i] = o; } }
+  return y;
+}
+function loudness(chans) {
+  const blk = Math.round(0.1 * FS), nb = Math.floor(chans[0].length / blk), ms = new Float64Array(nb);
+  for (const x of chans) { const y = kWeight(x); for (let b = 0; b < nb; b++) { let s = 0; for (let i = b * blk; i < (b + 1) * blk; i++) s += y[i] * y[i]; ms[b] += s / blk; } }
+  const L = v => -0.691 + 10 * Math.log10(v + 1e-12), win = (w, i) => { let s = 0, n = 0; for (let k = Math.max(0, i - w + 1); k <= i; k++) { s += ms[k]; n++; } return s / n; };
+  const mom = new Float64Array(nb), st = new Float64Array(nb); for (let i = 0; i < nb; i++) { mom[i] = L(win(4, i)); st[i] = L(win(30, i)); }
+  // integrated: 400 ms blocks, gated at −70 LUFS and then −10 LU below the mean
+  const blocks = []; for (let i = 3; i < nb; i++) blocks.push(win(4, i));
+  let g = blocks.filter(v => L(v) > -70); const rel = L(mean(g)) - 10; g = g.filter(v => L(v) > rel); const integ = g.length ? L(mean(g)) : -70;
+  const stG = Array.from(st).filter(v => v > -70), stRel = L(mean(stG.map(v => Math.pow(10, (v + 0.691) / 10)))) - 20, stK = stG.filter(v => v > stRel);
+  return { mom, st, integ, lra: stK.length > 10 ? pct(stK, 0.95) - pct(stK, 0.1) : 0, rate: 10 };
+}
+// ---- tempo from an onset envelope: autocorrelation with a gentle preference for walking-pace tempi (log-normal around ref) ----
+function acfTempo(env, i0, i1, ref = 110, wOct = 1) {
+  const n = i1 - i0, lo = Math.round(FPS * 60 / 240), hi = Math.min(Math.round(FPS * 60 / 30), Math.floor(n / 2)); if (hi <= lo + 2) return { bpm: NaN, clarity: 0 };
+  let m = 0; for (let i = i0; i < i1; i++) m += env[i] / n; let e0 = 0; for (let i = i0; i < i1; i++) e0 += (env[i] - m) ** 2; if (e0 <= 0) return { bpm: NaN, clarity: 0 };
+  const r = new Float64Array(hi + 2); for (let L = lo - 1; L <= hi + 1; L++) { let s = 0; for (let i = i0; i + L < i1; i++) s += (env[i] - m) * (env[i + L] - m); r[L] = s / e0 * n / (n - L); }
+  let best = -1, bL = 0; for (let L = lo; L <= hi; L++) { if (!(r[L] > r[L - 1] && r[L] >= r[L + 1])) continue; const bpm = FPS * 60 / L, w = Math.exp(-0.5 * (Math.log2(bpm / ref) / wOct) ** 2), sc = r[L] * w; if (sc > best) { best = sc; bL = L; } }
+  if (!bL) return { bpm: NaN, clarity: 0 };
+  const d = r[bL - 1] - 2 * r[bL] + r[bL + 1], off = d < 0 ? clamp(0.5 * (r[bL - 1] - r[bL + 1]) / d, -0.5, 0.5) : 0;
+  return { bpm: FPS * 60 / (bL + off), clarity: clamp(r[bL], 0, 1) };
+}
+// ---- onsets: peaks of an onset envelope above an adaptive threshold ----
+function onsetsOf(env) {
+  // peaks that stand clearly above the local level: ≥1.6× the local median, ≥ mean + 1 sd, and not tiny next to the loudest nearby onset
+  const n = env.length, W = Math.round(1.5 * FPS), out = []; if (n < 8) return out;
+  const pre = new Float64Array(n + 1), pre2 = new Float64Array(n + 1); for (let i = 0; i < n; i++) { pre[i + 1] = pre[i] + env[i]; pre2[i + 1] = pre2[i] + env[i] * env[i]; }
+  const step = Math.max(1, Math.round(0.25 * FPS)), medAt = [], maxAt = [];
+  for (let c = 0; c < n; c += step) { const a = Math.max(0, c - W), b = Math.min(n, c + W); const w = Array.from(env.subarray ? env.subarray(a, b) : env.slice(a, b)); medAt.push(med(w)); let mx = 0; for (const v of w) mx = Math.max(mx, v); maxAt.push(mx); }
+  let last = -1e9;
+  for (let i = 3; i < n - 3; i++) { const v = env[i]; if (!(v >= env[i - 1] && v >= env[i + 1] && v >= env[i - 2] && v >= env[i + 2] && v >= env[i - 3] && v >= env[i + 3])) continue;
+    const a = Math.max(0, i - W), b = Math.min(n, i + W), c = b - a, m = (pre[b] - pre[a]) / c, sd = Math.sqrt(Math.max(0, (pre2[b] - pre2[a]) / c - m * m)), j = Math.min(medAt.length - 1, Math.round(i / step));
+    if (v > 1.6 * medAt[j] && v > m + sd && v > Math.max(0.5, 0.05 * maxAt[j]) && i - last >= 0.05 * FPS) { out.push(i); last = i; } }
+  return out;
+}
+// ---- key profiles (Krumhansl–Kessler) ----
+const KK_MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], KK_MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+function corr(a, b) { const ma = mean(a), mb = mean(b); let s = 0, sa = 0, sb = 0; for (let i = 0; i < a.length; i++) { s += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; } return sa > 0 && sb > 0 ? s / Math.sqrt(sa * sb) : 0; }
+function keyOf(ch) {
+  const R = []; for (let k = 0; k < 12; k++) { const rot = i => ch[(i + k) % 12]; const v = Array.from({ length: 12 }, (_, i) => rot(i)); R.push({ tonic: k, mode: 'major', r: corr(v, KK_MAJ) }, { tonic: k, mode: 'minor', r: corr(v, KK_MIN) }); }
+  R.sort((a, b) => b.r - a.r); return { ...R[0], name: NOTE[R[0].tonic] + ' ' + R[0].mode, clarity: R[0].r - R[1].r, second: NOTE[R[1].tonic] + ' ' + R[1].mode };
+}
+// ---- swaras and a few raga families (sets of notes relative to Sa; r = komal Re, g = komal Ga, M = tivra Ma, d = komal Dha, n = komal Ni) ----
+const SWARA = ['S', 'r', 'R', 'g', 'G', 'm', 'M', 'P', 'd', 'D', 'n', 'N'];
+const RAGAS = { Jaunpuri: 'S R g m P d n', Asavari: 'S R m P d', Bhupali: 'S R G P D', Durga: 'S R m P D', Hamsadhwani: 'S R G P N', Yaman: 'S R G M P D N', Bilawal: 'S R G m P D N', Khamaj: 'S R G m P D n N', Kafi: 'S R g m P D n', Bageshree: 'S R g m D n',
+  Darbari: 'S R g m P d n', Bhairav: 'S r G m P d N', Bhairavi: 'S r g m P d n', Todi: 'S r g M P d N', Marwa: 'S r G M D N', Malkauns: 'S g m d n', Desh: 'S R m P n N', Shivranjani: 'S R g P D' };
+
+// ================= main analysis =================
+async function analyze(x, o = {}) {
+  const tick = o.tick || (async () => { }), dur = x.length / FS, F = Math.max(1, Math.floor((x.length - N) / HOP) + 1);
+  const re = new Float64Array(N), im = new Float64Array(N), mag = new Float64Array(NB), prevLog = new Float64Array(NB);
+  // pass 1 (every 10th frame): tuning – how far the music sits from A = 440 Hz (Indian music is tuned to its own Sa)
+  let cs = 0, sn = 0;
+  for (let f = 0; f < F; f += 10) { for (let i = 0; i < N; i++) { re[i] = x[f * HOP + i] * WIN[i]; im[i] = 0; } fft(re, im); for (let k = 0; k < NB; k++) mag[k] = Math.hypot(re[k], im[k]);
+    for (const p of peaksOf(mag, 100, 2500, 20)) { const midi = 69 + 12 * Math.log2(p.f / 440), dv = midi - Math.round(midi); cs += p.a * Math.cos(2 * Math.PI * dv); sn += p.a * Math.sin(2 * Math.PI * dv); } }
+  const tuning = Math.atan2(sn, cs) / (2 * Math.PI);   // semitones (−0.5…0.5)
+  // pass 2: every frame
+  const chroma = new Float32Array(F * 12), flux = new Float32Array(F), bandE = new Float32Array(F * 6), bandFlux = new Float32Array(F * 6), chromaFlux = new Float32Array(F * 12);
+  const cent = new Float32Array(F), roll = new Float32Array(F), flat = new Float32Array(F), hf = new Float32Array(F), rms = new Float32Array(F), rough = new Float32Array(F).fill(NaN), f0 = new Float32Array(F), f0s = new Float32Array(F);
+  const bk = BANDS.map(b => [Math.max(1, Math.floor(b.lo * N / FS)), Math.min(NB - 1, Math.ceil(b.hi * N / FS))]), prevCh = new Float64Array(12);
+  const MB = Math.ceil(5000 * N / FS) + 2, F4 = Math.ceil(F / 4), spec4 = new Float32Array(F4 * MB);
+  const prevBand = new Float64Array(6), aciAcc = new Float64Array(NB), prevMag = new Float64Array(NB); let aciN = 0;
+  for (let f = 0; f < F; f++) {
+    if (f % 600 === 0) await tick(f / F);
+    let e = 0; for (let i = 0; i < N; i++) { const v = x[f * HOP + i]; re[i] = v * WIN[i]; im[i] = 0; if (i >= N / 2 - HOP / 2 && i < N / 2 + HOP / 2) e += v * v; } rms[f] = Math.sqrt(e / HOP);
+    fft(re, im); let tot = 0, wsum = 0, lsum = 0, nl = 0, fl = 0, hfe = 0;
+    for (let k = 0; k < NB; k++) { const m = Math.hypot(re[k], im[k]) / (N / 4); mag[k] = m; const p2 = m * m; tot += p2; wsum += p2 * k * FS / N; if (k * FS / N > 4000) hfe += p2;
+      if (k * FS / N >= 50 && k * FS / N <= 8000) { lsum += Math.log(m + 1e-9); nl++; fl += m; }
+      const lg = Math.log1p(1000 * m), d = lg - prevLog[k]; if (d > 0) flux[f] += d; prevLog[k] = lg;
+      aciAcc[k] += Math.abs(m - prevMag[k]); prevMag[k] = m; }
+    aciN++;
+    cent[f] = tot > 0 ? wsum / tot : 0; hf[f] = tot > 0 ? hfe / tot : 0; flat[f] = nl && fl > 0 ? Math.exp(lsum / nl) / (fl / nl) : 0;
+    { let c = 0, k = 0; while (k < NB && c < 0.85 * tot) { c += mag[k] * mag[k]; k++; } roll[f] = k * FS / N; }
+    for (let b = 0; b < 6; b++) { let s = 0; for (let k = bk[b][0]; k <= bk[b][1]; k++) s += mag[k] * mag[k]; bandE[f * 6 + b] = s; const lg = Math.log1p(1e4 * s), d = lg - prevBand[b]; bandFlux[f * 6 + b] = d > 0 ? d : 0; prevBand[b] = lg; }
+    const P = peaksOf(mag, 60, 5000, 40);
+    for (const p of P) { if (p.f < 100 || p.f > 2500) continue; const midi = 69 + 12 * Math.log2(p.f / 440) - tuning, lo = Math.floor(midi), w = midi - lo; chroma[f * 12 + ((lo % 12) + 12) % 12] += p.a * (1 - w); chroma[f * 12 + (((lo + 1) % 12) + 12) % 12] += p.a * w; }
+    let cm = 0; for (let c = 0; c < 12; c++) cm = Math.max(cm, chroma[f * 12 + c]);
+    for (let c = 0; c < 12; c++) { const v = cm > 0 ? chroma[f * 12 + c] / cm : 0, d = v - prevCh[c]; chromaFlux[f * 12 + c] = d > 0 ? d : 0; prevCh[c] = v; }
+    if (f % 4 === 0) { rough[f] = roughness(P); spec4.set(mag.subarray(0, MB), (f >> 2) * MB); }
+  }
+  await tick(1);
+  // melody: remove what is held for >3 s (drone, pads) so the moving voice stands out, then find the strongest harmonic series
+  { const H = 16, mn = new Float32Array(F4), res = new Float64Array(NB);
+    for (let k = 0; k < MB; k++) { for (let j = 0; j < F4; j++) mn[j] = spec4[j * MB + k];
+      // running minimum over ±H decimated frames (≈ ±1.5 s), then subtract it
+      const lo = new Float32Array(F4); for (let j = 0; j < F4; j++) { let m = Infinity; for (let q = Math.max(0, j - H); q <= Math.min(F4 - 1, j + H); q++) if (mn[q] < m) m = mn[q]; lo[j] = m; }
+      for (let j = 0; j < F4; j++) spec4[j * MB + k] = Math.max(0, mn[j] - 1.3 * lo[j]); }
+    for (let j = 0; j < F4; j++) { res.fill(0); for (let k = 0; k < MB; k++) res[k] = spec4[j * MB + k]; const m = melodyOf(peaksOf(res, 90, 4000, 24)); f0[j * 4] = m.f0; f0s[j * 4] = m.sal; } }
+  // ---- loudness, peaks ----
+  const loud = loudness(o.chans && o.chans.length ? o.chans : [x]);
+  // ---- per second ----
+  const S = Math.max(1, Math.floor(dur)), fr = s => [Math.floor(s * FPS), Math.min(F, Math.floor((s + 1) * FPS))];
+  const sec = []; const onsets = onsetsOf(flux), bandOn = BANDS.map((_, b) => onsetsOf(Float32Array.from({ length: F }, (_, f) => bandFlux[f * 6 + b])));
+  const chOn = Array.from({ length: 12 }, (_, c) => onsetsOf(Float32Array.from({ length: F }, (_, f) => chromaFlux[f * 12 + c] * (chroma[f * 12 + c] > 0 ? 1 : 0))));
+  const rate3 = (list, s) => list.filter(i => i >= (s - 1) * FPS && i < (s + 2) * FPS).length / 3;   // events per second over 3 s
+  // onset envelope for tempo: flux minus its 0.5 s moving average, rectified
+  const env = new Float32Array(F); { const W = Math.round(0.25 * FPS); let acc = 0; const q = []; for (let f = 0; f < F; f++) { acc += flux[f]; q.push(flux[f]); if (q.length > 2 * W + 1) acc -= q.shift(); env[Math.max(0, f - W)] = 0; } 
+    const pre = new Float64Array(F + 1); for (let f = 0; f < F; f++) pre[f + 1] = pre[f] + flux[f]; for (let f = 0; f < F; f++) { const a = Math.max(0, f - W), b = Math.min(F, f + W + 1); env[f] = Math.max(0, flux[f] - (pre[b] - pre[a]) / (b - a)); }
+    const g = [0.054, 0.242, 0.399, 0.242, 0.054], tmp = Float32Array.from(env); for (let f = 2; f < F - 2; f++) { let v = 0; for (let k = 0; k < 5; k++) v += g[k] * tmp[f + k - 2]; env[f] = v; } }
+  const gT = acfTempo(env, 0, F, 120, 1);
+  for (let s = 0; s < S; s++) {
+    const [a, b] = fr(s), n = Math.max(1, b - a), avg = arr => { let v = 0; for (let f = a; f < b; f++) v += arr[f]; return v / n; };
+    const w0 = Math.max(0, Math.round((s + 0.5 - 4) * FPS)), w1 = Math.min(F, Math.round((s + 0.5 + 4) * FPS)), lt = acfTempo(env, w0, w1, 120, 1);
+    const ch = new Array(12).fill(0); for (let f = a; f < b; f++) for (let c = 0; c < 12; c++) ch[c] += chroma[f * 12 + c]; const chs = ch.reduce((p, q) => p + q, 0); for (let c = 0; c < 12; c++) ch[c] = chs > 0 ? ch[c] / chs : 0;
+    const be = BANDS.map((_, bb) => { let v = 0; for (let f = a; f < b; f++) v += bandE[f * 6 + bb]; return v / n; });
+    const rr = []; for (let f = a; f < b; f++) if (Number.isFinite(rough[f])) rr.push(rough[f]);
+    const ff = []; for (let f = a; f < b; f++) if (f0[f] > 0 && f0s[f] > 0.35) ff.push(12 * Math.log2(f0[f] / 440) + 69);
+    const li = Math.min(loud.st.length - 1, Math.round((s + 1) * loud.rate)), mi = Math.min(loud.mom.length - 1, Math.round((s + 0.5) * loud.rate));
+    sec.push({ t: s, lufs: loud.st[li], mom: loud.mom[mi], tempo: lt.bpm, pulse: lt.clarity, notes: rate3(onsets, s), cent: avg(cent), roll: avg(roll), flat: avg(flat), hf: avg(hf), rms: avg(rms),
+      rough: rr.length ? mean(rr) : NaN, chroma: ch, band: be, bandRate: bandOn.map(L => rate3(L, s)), noteRate: chOn.map(L => rate3(L, s)), melody: ff.length ? med(ff) : NaN });
+  }
+  // ---- melody notes (rough): held stretches of the strongest harmonic series ----
+  const notes = []; { const step = 4 / FPS; let cur = null; const close = () => { if (cur && cur.n >= 2) notes.push({ t: cur.t, d: cur.n * step, midi: med(cur.v) }); cur = null; };
+    for (let f = 0; f < F; f += 4) { const ok = f0[f] > 0 && f0s[f] > 0.35, m = ok ? 69 + 12 * Math.log2(f0[f] / 440) - tuning : NaN;
+      if (!ok) { close(); continue; } if (cur && Math.abs(m - med(cur.v)) < 0.6) { cur.v.push(m); cur.n++; } else { close(); cur = { t: f / FPS, n: 1, v: [m] }; } } close(); }
+  let up = 0, down = 0; for (let i = 1; i < notes.length; i++) { const p = notes[i - 1], q = notes[i]; if (q.t - (p.t + p.d) > 1.0) continue; const d = q.midi - p.midi; if (d >= 0.7) up++; else if (d <= -0.7) down++; }
+  const melRange = notes.length > 5 ? pct(notes.map(q => q.midi), 0.95) - pct(notes.map(q => q.midi), 0.05) : NaN;
+  // ---- key (Krumhansl), drone, Sa, swaras ----
+  const voicedSec = sec.filter(z => z.rms > 1e-4);
+  const gch = new Array(12).fill(0); for (const z of voicedSec) for (let c = 0; c < 12; c++) gch[c] += z.chroma[c];
+  const key = keyOf(gch);
+  // persistence frame by frame: a drone sounds in almost every frame; an arpeggio's notes take turns
+  const persist = new Array(12).fill(0); let nf = 0; const rmsOn = Math.max(1e-4, 0.1 * pct(Array.from(rms), 0.9));
+  for (let f = 0; f < F; f += 2) { if (rms[f] < rmsOn) continue; let mx = 0; for (let c = 0; c < 12; c++) mx = Math.max(mx, chroma[f * 12 + c]); if (mx <= 0) continue; nf++; for (let c = 0; c < 12; c++) if (chroma[f * 12 + c] >= 0.5 * mx) persist[c]++; }
+  const pr = persist.map(v => nf ? v / nf : 0), dPc = pr.indexOf(Math.max(...pr)), nPersist = pr.filter(v => v >= 0.6).length;
+  // a drone = one or two notes sounding nearly all the time while the rest move (not a flat smear like noise or a fast arpeggio)
+  const second = pr.map((v, c) => c === dPc ? 0 : v).indexOf(Math.max(...pr.map((v, c) => c === dPc ? 0 : v))), pairOk = nPersist <= 1 || (nPersist === 2 && [5, 7].includes((second - dPc + 12) % 12));
+  const drone = pr[dPc] >= 0.75 && pairOk && voicedSec.length >= 8 ? { pc: dPc, note: NOTE[dPc], persistence: pr[dPc], withPa: Math.max(pr[(dPc + 7) % 12], pr[(dPc + 5) % 12]) >= 0.5 } : null;
+  const saPc = drone ? (pr[(dPc + 5) % 12] > pr[(dPc + 7) % 12] && pr[(dPc + 5) % 12] >= 0.6 ? (dPc + 5) % 12 : dPc) : key.tonic;
+  // swaras: chroma with the always-on floor (drone) removed, averaged with the melody's notes
+  const floor = Array.from({ length: 12 }, (_, c) => pct(voicedSec.map(z => z.chroma[c]), 0.2) || 0);
+  const chm = new Array(12).fill(0); for (const z of voicedSec) for (let c = 0; c < 12; c++) chm[c] += Math.max(0, z.chroma[c] - floor[c]);
+  const nh = new Array(12).fill(0); for (const q of notes) nh[((Math.round(q.midi) % 12) + 12) % 12] += q.d;
+  const nrm = v => { const m = Math.max(...v); return v.map(x => m > 0 ? x / m : 0); }, A1 = nrm(chm), A2 = nrm(nh), useN = notes.length >= 15;
+  const swRel = Array.from({ length: 12 }, (_, i) => { const c = (saPc + i) % 12; return useN ? 0.5 * A1[c] + 0.5 * A2[c] : A1[c]; }), swM = Math.max(...swRel.slice(1)); for (let i = 0; i < 12; i++) swRel[i] = swM > 0 ? Math.min(1, swRel[i] / swM) : 0; swRel[0] = 1;
+  const used = SWARA.filter((_, i) => swRel[i] >= 0.25);
+  const ragas = Object.entries(RAGAS).map(([name, nts]) => { const set = new Set(nts.split(' ')); let hit = 0, miss = 0, extra = 0; for (let i = 0; i < 12; i++) { const on = swRel[i] >= 0.25, inR = set.has(SWARA[i]); if (inR && on) hit += swRel[i]; else if (inR) miss++; else if (on) extra += swRel[i]; } return { name, notes: nts, score: hit - 0.8 * miss - 1.2 * extra }; }).sort((a, b) => b.score - a.score).slice(0, 3);
+  // ---- how often the tonal picture changes; local keys ----
+  let changes = 0; for (let s = 1; s < S; s++) { const a = sec[s - 1].chroma, b = sec[s].chroma; let d = 0, na = 0, nb2 = 0; for (let c = 0; c < 12; c++) { d += a[c] * b[c]; na += a[c] * a[c]; nb2 += b[c] * b[c]; } if (na > 0 && nb2 > 0 && 1 - d / Math.sqrt(na * nb2) > 0.25) changes++; }
+  const localKeys = []; for (let s = 0; s < S; s += 10) { const w = new Array(12).fill(0); for (let q = s; q < Math.min(S, s + 20); q++) for (let c = 0; c < 12; c++) w[c] += sec[q].chroma[c]; localKeys.push({ t: s, ...keyOf(w) }); }
+  // ---- structure: self-similarity (chroma + band shape) → novelty → sections; repetition ----
+  const fv = sec.map(z => { const lb = z.band.map(v => Math.log10(v + 1e-10)), m = mean(lb); return [...z.chroma.map(v => v * 2), ...lb.map(v => (v - m) / 4)]; });
+  const sim = (i, j) => { const a = fv[i], b = fv[j]; let d = 0, na = 0, nb2 = 0; for (let k = 0; k < a.length; k++) { d += a[k] * b[k]; na += a[k] * a[k]; nb2 += b[k] * b[k]; } return na > 0 && nb2 > 0 ? d / Math.sqrt(na * nb2) : 0; };
+  const K = 8, nov = new Float64Array(S); for (let s = K; s < S - K; s++) { let v = 0; for (let i = -K; i < K; i++) for (let j = -K; j < K; j++) { const g = Math.exp(-((i + 0.5) ** 2 + (j + 0.5) ** 2) / (2 * (K / 2) ** 2)); v += g * (Math.sign(i + 0.5) * Math.sign(j + 0.5)) * sim(s + i, s + j); } nov[s] = v; }
+  const nIn = Array.from(nov.slice(K, Math.max(K, S - K))), nm = mean(nIn), nsd = std(nIn), bounds = [0];
+  for (let s = K; s < S - K; s++) { let pk = true; for (let q = s - K; q <= s + K; q++) if (nov[q] > nov[s]) pk = false; if (pk && nov[s] > nm + 1.0 * nsd && s - bounds[bounds.length - 1] >= 15 && S - s >= 10) bounds.push(s); }
+  let rep = 0; for (let s = 12; s < S; s++) { let mx = 0; for (let q = 0; q < s - 10; q++) mx = Math.max(mx, sim(s, q)); if (mx > 0.97) rep++; }
+  // ---- phrases: slow rise-and-fall of loudness (4–20 s) – does the music 'breathe' in long phrases? ----
+  const le = Array.from(loud.mom).map(v => Math.max(v, loud.integ - 30)), n10 = le.length, ps = new Float64Array(n10 + 1); for (let i = 0; i < n10; i++) ps[i + 1] = ps[i] + le[i];
+  const box = (i, h) => { const a = Math.max(0, i - h), b = Math.min(n10, i + h + 1); return (ps[b] - ps[a]) / (b - a); };
+  const leS = le.map((_, i) => box(i, 10) - box(i, 150));     // 2 s smoothing, minus the 30 s trend
+  let phrase = { periodS: NaN, strength: 0, swingDb: 0 }; { const n = n10, e0 = leS.reduce((p, v) => p + v * v, 0), swing = Math.sqrt(e0 / Math.max(1, n)); if (n > 300 && e0 > 0) { let best = 0, bl = 0; const r = []; for (let L = 30; L <= 201; L++) { let s2 = 0; for (let i = 0; i + L < n; i++) s2 += leS[i] * leS[i + L]; r[L] = s2 / e0 * n / (n - L); } for (let L = 40; L <= 200; L++) if (r[L] > r[L - 1] && r[L] >= r[L + 1] && r[L] > best) { best = r[L]; bl = L; } if (bl && swing >= 1) phrase = { periodS: bl / 10, strength: clamp(best, 0, 1), swingDb: swing }; else phrase.swingDb = swing; } }
+  // ---- pauses, startles, swells (from loudness, 10 values per second) ----
+  const M = loud.mom, ST = loud.st, pauses = [], startles = []; { let p0 = -1; for (let i = 0; i < M.length; i++) { const quiet = M[i] < Math.max(loud.integ - 25, -60); if (quiet && p0 < 0) p0 = i; if ((!quiet || i === M.length - 1) && p0 >= 0) { if (i - p0 >= 4 && p0 > 5) pauses.push({ t: p0 / 10, d: (i - p0) / 10 }); p0 = -1; } } }
+  { let last = -1e9; for (let i = 20; i < M.length; i++) { const w1 = Array.from(M.slice(i - 20, i - 2)), w2 = Array.from(M.slice(Math.max(0, i - 80), i - 2)), base = Math.max(pct(w1, 0.5), pct(w2, 0.75) - 6);
+    if (M[i] - base >= 10 && M[i] > loud.integ - 15 && i - last > 30) { startles.push({ t: i / 10, jump: M[i] - base }); last = i; } } }
+  const nearStartle = t => startles.some(q => q.t > t - 4 && q.t < t + 7) || pauses.some(q => q.t < t + 7 && q.t + q.d > t - 3);
+  const swells = (sign) => { const out = []; for (let i = 90; i < ST.length; i += 5) { const d = sign * (ST[i] - ST[i - 60]), t = (i - 60) / 10; if (d >= 6 && ST[i - 60] > loud.integ - 25 && Math.max(ST[i], ST[i - 60]) > loud.integ - 15 && !nearStartle(t)) { const p = out[out.length - 1]; if (p && t <= p.t + p.d) p.d = t + 6 - p.t; else out.push({ t, d: 6 }); } }
+    for (const c of out) { const a = Math.round(c.t * 10), b = Math.min(ST.length - 1, Math.round((c.t + c.d) * 10)); c.change = sign * (ST[b] - ST[a]); } return out.filter(c => c.change >= 6); };
+  const cresc = swells(1), dec = swells(-1);
+  // ---- soundscape-ecology indices (used to rate nature recordings): acoustic complexity and spectral entropy ----
+  let aci = 0; { let tot = 0; for (let k = 0; k < NB; k++) tot += aciAcc[k]; aci = tot / Math.max(1, aciN); }
+  let Hf = 0; { const sp = new Float64Array(6); let tot = 0; for (const z of sec) for (let b = 0; b < 6; b++) sp[b] += z.band[b]; for (let b = 0; b < 6; b++) tot += sp[b]; for (let b = 0; b < 6; b++) { const p = tot > 0 ? sp[b] / tot : 0; if (p > 0) Hf -= p * Math.log(p); } Hf /= Math.log(6); }
+  // ---- fast vs slow: which tones and registers carry the busy parts, which are held ----
+  const evs = voicedSec.map(z => z.notes), q75 = pct(evs, 0.75), q25 = pct(evs, 0.25);
+  const prof = list => { if (!list.length) return null; const ch = new Array(12).fill(0), bd = new Array(6).fill(0), br = new Array(6).fill(0); for (const z of list) { for (let c = 0; c < 12; c++) ch[c] += z.chroma[c] / list.length; const bt = z.band.reduce((p, v) => p + v, 0); for (let b = 0; b < 6; b++) { bd[b] += (bt > 0 ? z.band[b] / bt : 0) / list.length; br[b] += z.bandRate[b] / list.length; } }
+    return { n: list.length, ev: mean(list.map(z => z.notes)), lufs: mean(list.map(z => z.lufs)), cent: med(list.map(z => z.cent)), tempo: med(list.map(z => z.tempo)), chroma: ch, band: bd, bandRate: br, times: list.map(z => z.t) }; };
+  const fast = prof(voicedSec.filter(z => z.notes >= q75 && z.notes > 0)), slow = prof(voicedSec.filter(z => z.notes <= q25));
+  const eTot = gch.reduce((p, v) => p + v, 0), oTot = [0]; const onPc = new Array(12).fill(0); for (const z of voicedSec) for (let c = 0; c < 12; c++) onPc[c] += z.noteRate[c]; const oSum = onPc.reduce((p, v) => p + v, 0);
+  const tones = Array.from({ length: 12 }, (_, c) => ({ pc: c, note: NOTE[c], swara: SWARA[(c - saPc + 12) % 12], energy: eTot > 0 ? gch[c] / eTot : 0, moves: oSum > 0 ? onPc[c] / oSum : 0 }));
+  const bandsAct = BANDS.map((b, i) => { let e = 0, r = 0; for (const z of voicedSec) { const bt = z.band.reduce((p, v) => p + v, 0); e += bt > 0 ? z.band[i] / bt : 0; r += z.bandRate[i]; } return { name: b.n, lo: b.lo, hi: b.hi, energy: e / Math.max(1, voicedSec.length), rate: r / Math.max(1, voicedSec.length) }; });
+  if (o.debug) Object.assign(o.debug, { flux, env, f0, f0s, notes });
+  return { dur, S, fps: FPS, tuningCents: Math.round(tuning * 100), sec, loud: { integ: loud.integ, lra: loud.lra, mom: loud.mom, st: loud.st, peakDb: loud.peakDb }, tempo: gT, key, drone, sa: { pc: saPc, note: NOTE[saPc] }, swaras: { rel: swRel, used }, ragas,
+    changesPerMin: changes / Math.max(1 / 60, dur / 60), localKeys, sections: bounds, repeatShare: S > 12 ? rep / (S - 12) : 0, phrase, pauses, cresc, dec, startles, onsets: onsets.length,
+    eco: { aci, entropy: Hf }, melody: { notes: notes.length, fallShare: up + down >= 6 ? down / (up + down) : NaN, rangeSt: melRange, moves: up + down }, bands: BANDS.map(b => b.n),
+    fastSlow: { q25, q75, contrast: q25 > 0 ? q75 / q25 : (q75 > 0 ? 9 : 1), fast, slow }, tones, bandsAct, voicedS: voicedSec.length };
+}
+return { analyze, FS, NOTE, BANDS, SWARA, RAGAS, pct, med, mean, std, clamp, keyOf };
+})();
+if (typeof module !== 'undefined') module.exports = SongCore;
+</script>
+<script id="predict">
+// ================= Song check: predicted effects (rules from published research; no listener involved) =================
+const SongPredict = (() => {
+'use strict';
+const SC = typeof SongCore !== 'undefined' ? SongCore : require('./core.js'), { clamp, mean, med, pct, std, NOTE, SWARA, BANDS } = SC;
+const REF = {
+  bernardi06: 'Bernardi, Porta & Sleight 2006, Heart 92:445 – faster music raised breathing rate, blood pressure and heart rate; slow music less so; a pause relaxed more than any music',
+  bernardi09: 'Bernardi et al. 2009, Circulation 119:3171 – crescendos raised blood pressure and heart rate, decrescendos relaxed; ~10 s phrases lined up with the body’s 0.1 Hz rhythm',
+  bernardi01: 'Bernardi et al. 2001, BMJ 323:1446 – rhythms of about 6 breaths a minute (10 s cycles) strengthen the calming baroreflex',
+  gomez07: 'Gomez & Danuser 2007, Emotion 7:377 – tempo and accents drive arousal and breathing; mode and harmony shape pleasantness',
+  schubert04: 'Schubert 2004, Music Perception 21:561 – loudness and tempo track felt arousal moment to moment',
+  eerola12: 'Eerola, Ferrer & Alluri 2012, Music Perception 30:49 – brighter timbre is heard as more energetic and tense',
+  plomp65: 'Plomp & Levelt 1965, JASA 38:548; Sethares 1993 – roughness: close partials beat and sound harsh',
+  lenc18: 'Lenc et al. 2018, PNAS 115:8221 – low-frequency (bass) beats are tracked more strongly by the brain and move the body',
+  grewe07: 'Grewe et al. 2007 and Guhn et al. 2007, Music Perception 24 – chills come with crescendos and new layers entering',
+  koch99: 'Koch 1999, Prog Neurobiol 59:107 – sudden loud rapid-rise sounds trigger the startle reflex',
+  jones93: 'Jones & Macken 1993, JEP:LMC 19:369 – sounds that keep changing disrupt memory and reading (changing-state effect)',
+  perham14: 'Perham & Currie 2014, Appl Cogn Psychol 28:279 – music with lyrics hurts reading comprehension',
+  thompson01: 'Thompson, Schellenberg & Husain 2001, Psych Science 12:248 – music helps tasks through arousal and mood, not magic',
+  scarratt23: 'Scarratt et al. 2023, PLOS ONE 18:e0278813 – music people sleep to is slower, quieter, lower-energy and mostly acoustic',
+  dewitte20: 'de Witte et al. 2020, Health Psych Review 14:294 – music reduces stress (moderate effect), more when people like it',
+  fernald89: 'Fernald 1989, Child Development 60:1497 – soothing voices use low, falling pitch contours (indirect evidence for music)',
+  hevner35: 'Hevner 1935, Am J Psychol 47:103 – major heard as happier, minor as sadder (Western listeners; weaker across cultures)',
+  haas86: 'Haas, Distenfeld & Axen 1986, J Appl Physiol 61:1185 – breathing partly locks to musical rhythm',
+  iso226: 'ISO 226 equal-loudness contours – the ear is most sensitive at 2–4 kHz',
+  krumhansl: 'Krumhansl & Kessler 1982 key profiles; ITU-R BS.1770 / EBU R128 loudness',
+  aci: 'Pieretti et al. 2011 (Acoustic Complexity Index); Sueur et al. 2008 (spectral entropy) – soundscape ecology indices',
+  who: 'WHO–ITU H.870 safe listening – about 80 dB(A) for 40 h a week for adults'
+};
+const SWARA_NAME = ['Sa', 'komal Re', 'Re', 'komal Ga', 'Ga', 'Ma', 'tivra Ma', 'Pa', 'komal Dha', 'Dha', 'komal Ni', 'Ni'];
+const fmtT = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function predict(r) {
+  const sec = r.sec, S = sec.length, voiced = z => z.rms > 1e-4 && z.lufs > r.loud.integ - 30;
+  // ---- per-second ingredients on fixed scales (so songs can be compared) ----
+  const ev = sec.map(z => Math.max(z.notes, ...z.bandRate.slice(1)));
+  const comp = sec.map((z, i) => {
+    const aEv = clamp(Math.log2(Math.max(ev[i], 0.05) / 1.5) / 2, -1, 1);
+    const aBeat = z.pulse >= 0.3 && Number.isFinite(z.tempo) ? z.pulse * clamp((z.tempo - 95) / 45, -1, 1) : 0;
+    const aLoud = 0.7 * clamp((z.lufs - r.loud.integ) / 8, -1, 1) + 0.3 * clamp((r.loud.integ + 16) / 10, -1, 1);
+    const aBright = clamp(Math.log2(Math.max(z.cent, 50) / 1200) / 1.5, -1, 1);
+    const aRough = Number.isFinite(z.rough) ? clamp((z.rough - 0.04) / 0.05, -1, 1) : 0;
+    return { aEv, aBeat, aLoud, aBright, aRough };
+  });
+  const W = { aEv: 0.32, aBeat: 0.18, aLoud: 0.25, aBright: 0.15, aRough: 0.10 };
+  const raw = comp.map(c => Object.keys(W).reduce((s, k) => s + W[k] * c[k], 0));
+  // event spikes: startles jolt, swells push up while they rise
+  const spike = new Float64Array(S);
+  for (const q of r.startles) for (let s = Math.floor(q.t); s < Math.min(S, q.t + 5); s++) spike[s] += 0.6 * Math.exp(-(s - q.t) / 2);
+  for (const c of r.cresc) for (let s = Math.floor(c.t); s < Math.min(S, c.t + c.d); s++) spike[s] += 0.25 * (s - c.t) / c.d;
+  const A = new Float64Array(S); { const k = 0.4; let a = raw[0] || 0; for (let s = 0; s < S; s++) { a += k * (raw[s] + spike[s] - a); A[s] = clamp(a, -1, 1); } }
+  // ---- 'digital twin': an average resting adult (illustrative sizes) ----
+  const pBreath = r.phrase.strength >= 0.35 && r.phrase.periodS >= 6 && r.phrase.periodS <= 15 ? 60 / r.phrase.periodS : NaN, wPh = Number.isFinite(pBreath) ? 0.35 * r.phrase.strength : 0;
+  const inPause = s => r.pauses.some(p => s >= p.t && s < p.t + p.d + 2);
+  const breath = new Float64Array(S), hr = new Float64Array(S); { let b = 14, h = 72; for (let s = 0; s < S; s++) {
+    let tb = 14 * (1 + 0.15 * A[s]); if (wPh && A[s] < 0.3) tb = (1 - wPh) * tb + wPh * pBreath; if (inPause(s)) tb -= 0.7; b += (tb - b) / 25; breath[s] = b;
+    let th = 72 + 4 * A[s]; for (const c of r.cresc) if (s >= c.t && s < c.t + c.d + 3) th += 2 * c.change / 6; for (const c of r.dec) if (s >= c.t && s < c.t + c.d + 3) th -= 1.5 * c.change / 6; if (inPause(s)) th -= 1.5;
+    for (const q of r.startles) { const d = s - q.t; if (d >= 0 && d < 2) th -= 2; else if (d >= 2 && d < 8) th += 4 * Math.exp(-(d - 2) / 2.5); }
+    h += (th - h) / 8; hr[s] = h; } }
+  // ---- song-level numbers ----
+  const vs = sec.map((z, i) => i).filter(i => voiced(sec[i])), Av = vs.map(i => A[i]), meanA = Av.length ? mean(Av) : 0, volA = Av.length > 2 ? std(Av) : 0;
+  const third = Math.max(1, Math.floor(vs.length / 3)), trend = vs.length > 6 ? mean(vs.slice(-third).map(i => A[i])) - mean(vs.slice(0, third).map(i => A[i])) : 0;
+  const mins = Math.max(0.5, r.dur / 60), spm = r.startles.length / mins, evMed = med(vs.map(i => ev[i])), beatC = r.tempo.clarity, bpm = r.tempo.bpm, brightMed = med(vs.map(i => comp[i].aBright));
+  const tonal = r.key.r, minorish = r.key.mode === 'minor' ? 1 : -1, roughMed = med(vs.map(i => comp[i].aRough));
+  const V = clamp(-0.45 * minorish * clamp(r.key.clarity / 0.15, 0, 1) - 0.25 * roughMed + 0.1 * brightMed + 0.2 * clamp((bpm - 95) / 45, -1, 1) * (beatC > 0.3 ? 1 : 0), -1, 1);
+  const endQuiet = (() => { const n = Math.min(30, Math.floor(S / 4)); if (n < 5) return false; return mean(sec.slice(-n).map(z => z.lufs).filter(Number.isFinite)) < r.loud.integ - 3; })();
+  const phraseOk = Number.isFinite(pBreath), fall = r.melody.fallShare;
+  // ---- scores with reasons (points shown so the logic is visible) ----
+  const mk = (name, base, baseWhy) => ({ name, pts: [[Math.round(base), baseWhy, null]], add(p, why, ref) { if (p) this.pts.push([Math.round(p), why, ref]); }, get v() { return clamp(Math.round(this.pts.reduce((s, q) => s + q[0], 0)), 0, 100); } });
+  const stir = meanA < -0.35 ? 'very calm' : meanA < -0.1 ? 'calm' : meanA < 0.15 ? 'moderate' : meanA < 0.4 ? 'lively' : 'very lively';
+  const relax = mk('Relax', 50 - 40 * meanA, `overall stir is ${stir} (pace, beat, loudness, brightness)`);
+  relax.add(-Math.min(30, 12 * spm * 2), `${r.startles.length} sudden loud hit${r.startles.length === 1 ? '' : 's'}`, 'koch99');
+  relax.add(-Math.min(16, 4 * r.cresc.length), `${r.cresc.length} big swell${r.cresc.length === 1 ? '' : 's'} (crescendo)`, 'bernardi09');
+  relax.add(-Math.min(20, 60 * Math.max(0, volA - 0.15)), 'energy keeps changing', 'schubert04');
+  if (phraseOk) relax.add(8 * r.phrase.strength / 0.5, `phrases rise and fall every ~${r.phrase.periodS.toFixed(0)} s – close to slow breathing`, 'bernardi09');
+  if (r.drone) relax.add(5, `steady drone on ${r.drone.note}`, null);
+  if (r.pauses.length) relax.add(3, `${r.pauses.length} pause${r.pauses.length > 1 ? 's' : ''} of silence`, 'bernardi06');
+  if (r.loud.lra > 12) relax.add(-8, `wide loud–soft range (${r.loud.lra.toFixed(0)} LU)`, 'bernardi09');
+  if (fall >= 0.6) relax.add(4, 'melody mostly steps downward', 'fernald89');
+  if (roughMed > 0.3) relax.add(-6, 'harsh, beating sound (roughness)', 'plomp65');
+  const sleep = mk('Sleep', 50 - 50 * meanA, `overall stir is ${stir}`);
+  sleep.add(-Math.min(40, 18 * spm * 2), `${r.startles.length} sudden loud hit${r.startles.length === 1 ? '' : 's'} – can wake or jolt`, 'koch99');
+  sleep.add(-Math.min(24, 6 * r.cresc.length), `${r.cresc.length} swell${r.cresc.length === 1 ? '' : 's'}`, 'bernardi09');
+  if (r.loud.lra > 8) sleep.add(-10, `loud–soft range ${r.loud.lra.toFixed(0)} LU (quiet bits invite turning it up)`, 'scarratt23');
+  if (beatC > 0.5 && bpm > 95) sleep.add(-10, `clear beat at ${bpm.toFixed(0)} BPM`, 'scarratt23');
+  if (brightMed > 0.2) sleep.add(-8, 'bright, treble-heavy sound', 'eerola12');
+  if (endQuiet) sleep.add(6, 'ends quieter than it runs', 'bernardi09');
+  if (r.drone) sleep.add(5, 'steady drone', null);
+  if (phraseOk) sleep.add(5, 'breath-like phrasing', 'bernardi01');
+  const focus = mk('Focus', 80 - 60 * Math.abs(meanA + 0.05), 'moderate stir suits focus best; very low or very high costs');
+  focus.add(-0.6 * clamp(r.changesPerMin - 10, 0, 40), `tonal picture changes ${r.changesPerMin.toFixed(0)}× a minute`, 'jones93');
+  if (evMed > 3) focus.add(-10, `busy: ~${evMed.toFixed(1)} sound events a second`, 'jones93');
+  focus.add(-Math.min(30, 15 * spm * 2), `${r.startles.length} sudden hit${r.startles.length === 1 ? '' : 's'} pull attention`, 'koch99');
+  if (r.repeatShare > 0.4) focus.add(8, `${Math.round(100 * r.repeatShare)}% of it repeats earlier material (predictable)`, 'jones93');
+  focus.add(-Math.min(10, 25 * Math.max(0, volA - 0.2)), 'mood keeps shifting', 'thompson01');
+  const energy = mk('Energise', 50 + 45 * meanA, `overall stir is ${stir}`);
+  if (beatC > 0.6 && bpm >= 105 && bpm <= 150) energy.add(10, `clear beat at ${bpm.toFixed(0)} BPM`, 'gomez07');
+  if (brightMed > 0.15) energy.add(5, 'bright sound', 'eerola12');
+  if (r.cresc.length) energy.add(Math.min(10, 4 * r.cresc.length), `${r.cresc.length} build-up${r.cresc.length > 1 ? 's' : ''}`, 'grewe07');
+  if (evMed < 1) energy.add(-10, 'very few events', 'gomez07');
+  if (r.bandsAct[1].rate > 1.2 && beatC > 0.5) energy.add(5, 'beat carried in the bass', 'lenc18');
+  const app = mk('Breathe app bed', 60 - 30 * Math.max(0, meanA + 0.2) / 0.6 * 2, 'how well it could sit under a guided calming session');
+  app.add(-Math.min(40, 25 * spm), `${r.startles.length} sudden hit${r.startles.length === 1 ? '' : 's'}`, 'koch99');
+  if (beatC > 0.5 && bpm > 80) app.add(-12, `its own clear beat (${bpm.toFixed(0)} BPM) would fight a breathing guide`, 'haas86');
+  if (evMed > 2) app.add(-10, 'too busy to fade into the background', 'jones93');
+  if (r.loud.lra > 6) app.add(-8, `loudness swings ${r.loud.lra.toFixed(0)} LU`, 'bernardi09');
+  app.add(-Math.min(15, 5 * r.cresc.length), `${r.cresc.length} swell${r.cresc.length === 1 ? '' : 's'}`, 'bernardi09');
+  if (r.drone) app.add(10, `drone on ${r.drone.note} – fits the tanpura bed`, null);
+  if (phraseOk) app.add(8, 'phrases already near breathing pace', 'bernardi01');
+  const scores = [relax, sleep, focus, energy, app].map(q => ({ name: q.name, v: q.v, why: q.pts.map(([p, w, ref]) => ({ p, w, ref })) }));
+  // ---- moments ----
+  const moments = [];
+  for (const q of r.startles) moments.push({ t: q.t, kind: 'jolt', text: `sudden loud hit (+${q.jump.toFixed(0)} dB) – startle, heart rate dips then jumps`, ref: 'koch99' });
+  for (const c of r.cresc) moments.push({ t: c.t, d: c.d, kind: 'swell', text: `swell +${c.change.toFixed(0)} dB over ${c.d.toFixed(0)} s – heart rate and blood pressure rise`, ref: 'bernardi09' });
+  for (const c of r.dec) moments.push({ t: c.t, d: c.d, kind: 'ease', text: `fades −${c.change.toFixed(0)} dB over ${c.d.toFixed(0)} s – body eases`, ref: 'bernardi09' });
+  for (const p of r.pauses) moments.push({ t: p.t, d: p.d, kind: 'pause', text: `${p.d.toFixed(1)} s of near-silence – a reset; relaxes more than slow music`, ref: 'bernardi06' });
+  // chills: a big swell, or a new high layer entering after quieter music
+  for (const c of r.cresc) if (c.change >= 8) moments.push({ t: c.t + c.d, kind: 'chills', text: 'peak after a big swell – chills / goosebumps possible', ref: 'grewe07' });
+  for (let s = 10; s < S - 3; s++) { const before = med(sec.slice(s - 10, s).map(z => z.roll)), after = med(sec.slice(s, s + 3).map(z => z.roll)); if (after > 2 * before && sec[s].lufs > r.loud.integ - 8 && !moments.some(m => m.kind === 'chills' && Math.abs(m.t - s) < 10)) { moments.push({ t: s, kind: 'chills', text: 'a bright new layer enters – lift, chills possible', ref: 'grewe07' }); s += 10; } }
+  moments.sort((a, b) => a.t - b.t);
+  // ---- sections ----
+  const bounds = [...r.sections, S], sections = [];
+  for (let i = 0; i + 1 < bounds.length; i++) { const a = bounds[i], b = bounds[i + 1], idx = []; for (let s = a; s < b; s++) idx.push(s); const iv = idx.filter(s => voiced(sec[s])); if (!iv.length) { sections.push({ t0: a, t1: b, quiet: true }); continue; }
+    const w = new Array(12).fill(0); for (const s of idx) for (let c = 0; c < 12; c++) w[c] += sec[s].chroma[c]; const k = SC.keyOf(w), sa = mean(iv.map(s => A[s]));
+    sections.push({ t0: a, t1: b, ev: med(iv.map(s => ev[s])), tempo: med(iv.map(s => sec[s].tempo)), pulse: med(iv.map(s => sec[s].pulse)), lufs: mean(iv.map(s => sec[s].lufs)), cent: med(iv.map(s => sec[s].cent)), key: k.name, keyClear: k.clarity, A: sa,
+      label: sa < -0.35 ? 'settling' : sa < -0.1 ? 'calm' : sa < 0.15 ? 'steady' : sa < 0.4 ? 'lively' : 'driving', breath: mean(idx.map(s => breath[s])), hr: mean(idx.map(s => hr[s])) }); }
+  // ---- fast vs slow, by tone and register ----
+  const fs = r.fastSlow; let fastSlow = null;
+  if (fs.fast && fs.slow && fs.contrast >= 1.4) {
+    const nm = c => NOTE[c] + (r.drone || r.key.r > 0.6 ? ` (${SWARA_NAME[(c - r.sa.pc + 12) % 12]})` : '');
+    const d = fs.fast.chroma.map((v, c) => ({ c, d: v - fs.slow.chroma[c] })).sort((a, b) => b.d - a.d);
+    const up = d.filter(q => q.d > 0.03).slice(0, 3).map(q => nm(q.c)), down = d.slice().reverse().filter(q => q.d < -0.03).slice(0, 3).map(q => nm(q.c));
+    const brs = fs.fast.bandRate.map((v, b) => ({ b, d: v - fs.slow.bandRate[b] })).sort((a, b) => b.d - a.d), br = brs[0].d >= 0.5 && brs[2].d < 0.7 * brs[0].d ? brs[0] : null;
+    const fastA = mean(fs.fast.times.map(t => A[t])), slowA = mean(fs.slow.times.map(t => A[t])), fastB = mean(fs.fast.times.map(t => breath[t])), slowB = mean(fs.slow.times.map(t => breath[t]));
+    const effect = !br ? 'busier everywhere at once, no single register leads' : { 0: 'felt in the body', 1: 'bass drive pulls the body to move (bass beats are tracked most strongly)', 2: 'warm low-mid movement – busy but not sharp', 3: 'melody-range movement – draws attention to the tune', 4: 'activity at 2–4 kHz, where hearing is most sensitive – alerting', 5: 'shimmer and cymbals up top – brightness, energy' }[br.b];
+    const effRef = br && { 1: 'lenc18', 4: 'iso226', 5: 'eerola12' }[br.b] || 'gomez07';
+    const spans = []; for (const t of fs.fast.times) { const p = spans[spans.length - 1]; if (p && t <= p[1] + 3) p[1] = t; else spans.push([t, t]); }
+    fastSlow = { fastEv: fs.fast.ev, slowEv: fs.slow.ev, up, down, band: br ? BANDS[br.b].n : null, effect, effRef, fastA, slowA, fastB, slowB, spans: spans.filter(p => p[1] - p[0] >= 3).slice(0, 4).map(p => fmtT(p[0]) + '–' + fmtT(p[1] + 1)),
+      fastLufs: fs.fast.lufs, slowLufs: fs.slow.lufs, fastCent: fs.fast.cent, slowCent: fs.slow.cent };
+  }
+  // ---- weather (a plain picture of the whole song) ----
+  let weather = meanA < -0.35 ? (phraseOk ? 'Slow sea swell – long, even waves' : 'Still lake at dusk – almost nothing moves') : meanA < -0.1 ? 'Light breeze through trees – gentle movement, nothing sudden' : meanA < 0.15 ? 'Partly cloudy with a steady breeze' : meanA < 0.4 ? 'Brisk wind – keeps you moving' : 'Storm-force wind – high energy throughout';
+  const adds = []; if (trend > 0.25) adds.push('building like gathering clouds'); if (trend < -0.25) adds.push('clearing towards the end'); if (volA > 0.3) adds.push('changeable'); if (r.startles.length) adds.push(`thunderclap${r.startles.length > 1 ? 's' : ''} at ${r.startles.slice(0, 3).map(q => fmtT(q.t)).join(', ')}`);
+  if (adds.length) weather += '; ' + adds.join(', ');
+  // ---- ear check (playback level is unknown; these are about the file itself) ----
+  const loudest = pct(sec.filter(voiced).map(z => z.lufs), 0.98), quietest = pct(sec.filter(voiced).map(z => z.lufs), 0.1), ear = [];
+  if (loudest - quietest > 15) ear.push(`Loudest part is ${(loudest - quietest).toFixed(0)} dB above the quiet parts – if you set the volume in a quiet bit, the loud bit will be much louder.`);
+  if (r.startles.length) ear.push('Has sudden hits – keep the volume moderate on earphones.');
+  if (r.loud.integ > -10) ear.push(`Mastered very loud (${r.loud.integ.toFixed(0)} LUFS) – little quiet space; tiring over long listening.`);
+  return { A: Array.from(A), breath: Array.from(breath), hr: Array.from(hr), comp, ev, meanA, volA, trend, V, scores, moments, sections, fastSlow, weather, ear, pBreath, REF, fmtT };
+}
+return { predict, REF, fmtT, SWARA_NAME };
+})();
+if (typeof module !== 'undefined') module.exports = SongPredict;
+</script>
+<script id="ui">
+'use strict';
+const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const SEQ = ['#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96', '#0e3d7e'];
+const C = { c1: '#257de0', c2: '#f47230', c3: '#00b894', c4: '#f2a600', grid: '#eeeeee', axis: '#c8c8c8', text: '#191919', text2: '#666', gray: '#9a9a9a' };
+const fmtT = SongPredict.fmtT, songs = []; let cur = -1, hoverT = null, laneDefs = [], notesMode = 'sound';
+const audio = new Audio(); let playUrl = null, rafOn = false;
+
+// ---------- decoding: any format the browser can read → 22 050 Hz ----------
+async function decode(file) {
+  const ab = await file.arrayBuffer();
+  const tmp = new OfflineAudioContext(1, 1, 44100), buf = await tmp.decodeAudioData(ab);
+  let peak = 0, clip = 0; for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); let run = 0; for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; if (a >= 0.999) { if (++run === 3) clip++; } else run = 0; } }
+  const nCh = Math.min(2, buf.numberOfChannels), oc = new OfflineAudioContext(nCh, Math.ceil(buf.duration * SongCore.FS), SongCore.FS);
+  const src = oc.createBufferSource(); src.buffer = buf; src.connect(oc.destination); src.start(); const out = await oc.startRendering();
+  const chans = []; for (let c = 0; c < nCh; c++) chans.push(out.getChannelData(c));
+  const x = new Float32Array(chans[0].length); for (const ch of chans) for (let i = 0; i < x.length; i++) x[i] += ch[i] / chans.length;
+  return { x, chans, info: { sr: buf.sampleRate, ch: buf.numberOfChannels, peakDb: 20 * Math.log10(peak + 1e-9), clip } };
+}
+async function addFiles(list) {
+  for (const f of list) {
+    const it = { name: f.name.replace(/\.[^.]+$/, ''), file: f, status: 'waiting' }; songs.push(it);
+  }
+  renderStatus();
+  for (const it of songs) {
+    if (it.status !== 'waiting') continue;
+    try {
+      it.status = 'reading…'; renderStatus(); await new Promise(r => setTimeout(r, 20));
+      const d = await decode(it.file);
+      if (d.x.length / SongCore.FS < 8) throw new Error('too short (under 8 s)');
+      it.r = await SongCore.analyze(d.x, { chans: d.chans, tick: async p => { it.status = `analysing ${Math.round(p * 100)}%`; renderStatus(); await new Promise(r => setTimeout(r, 0)); } });
+      it.r.file = d.info; it.p = SongPredict.predict(it.r); it.status = 'done';
+      if (cur < 0) cur = songs.indexOf(it);
+    } catch (e) { it.status = 'could not read: ' + (e && e.message || e); console.error(e); }
+    renderStatus(); renderCompare(); if (songs[cur] === it) renderDetail();
+  }
+}
+function renderStatus() {
+  const busy = songs.filter(s => s.status !== 'done');
+  $('#status').innerHTML = busy.map(s => `${esc(s.name)} – ${esc(s.status)}`).join('<br>');
+}
+$('#file').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files].filter(f => /^audio|video\/mp4/.test(f.type) || /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|webm|mp4)$/i.test(f.name))));
+
+// ---------- helpers ----------
+const scoreCell = v => { const i = Math.max(0, Math.min(12, Math.round(v / 100 * 12))); return `<td class="num" style="background:${SEQ[i]};color:${i >= 7 ? '#fff' : C.text}">${v}</td>`; };
+const keyText = r => r.drone ? `Sa ${r.sa.note} (drone${r.drone.withPa ? ' with Pa' : ''})` : r.key.clarity >= 0.05 && r.key.r > 0.5 ? r.key.name : 'no clear key';
+const beatText = r => r.tempo.clarity >= 0.3 ? `${r.tempo.bpm.toFixed(0)} BPM` : 'no clear beat';
+const stirWord = a => a < -0.35 ? 'very calm' : a < -0.1 ? 'calm' : a < 0.15 ? 'moderate' : a < 0.4 ? 'lively' : 'very lively';
+const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+
+// ---------- comparison table ----------
+function renderCompare() {
+  const done = songs.map((s, i) => ({ s, i })).filter(q => q.s.r);
+  if (!done.length) { $('#compare').innerHTML = ''; return; }
+  const names = done[0].s.p.scores.map(q => q.name);
+  $('#compare').innerHTML = `<div class="box"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${done.length > 1 ? 'Compare songs' : 'Song'}</h3>${done.length > 1 ? '<button id="csvAll">Download table (CSV)</button>' : ''}</div>
+  <p class="muted" style="margin:4px 0 6px">Scores are 0–100 predictions from the music alone. Tap a row to open it.</p><div class="scroll"><table><thead><tr><th>Song</th><th class="num">Length</th><th class="num">Pace /s</th><th>Beat</th><th>Key / Sa</th><th class="num">LUFS</th><th>Stir</th>${names.map(n => `<th class="num">${n.replace(' app bed', '')}</th>`).join('')}</tr></thead><tbody>
+  ${done.map(({ s, i }) => `<tr class="pick${i === cur ? ' sel' : ''}" data-i="${i}"><td>${esc(s.name)}</td><td class="num">${fmtT(s.r.dur)}</td><td class="num">${SongCore.med(s.p.ev).toFixed(1)}</td><td>${beatText(s.r)}</td><td>${keyText(s.r)}</td><td class="num">${s.r.loud.integ.toFixed(0)}</td><td>${stirWord(s.p.meanA)}</td>${s.p.scores.map(q => scoreCell(q.v)).join('')}</tr>`).join('')}
+  </tbody></table></div></div>`;
+  $('#compare').querySelectorAll('tr.pick').forEach(tr => tr.onclick = () => { cur = +tr.dataset.i; renderCompare(); renderDetail(); $('#detail').scrollIntoView({ behavior: 'smooth' }); });
+  const b = $('#csvAll'); if (b) b.onclick = () => download('songs.csv', compareCsv(done.map(q => q.s)));
+}
+
+// ---------- detail ----------
+function renderDetail() {
+  const s = songs[cur]; if (!s || !s.r) { $('#detail').innerHTML = ''; return; }
+  const r = s.r, p = s.p, refs = [], refN = k => { if (!k) return ''; let i = refs.indexOf(k); if (i < 0) { refs.push(k); i = refs.length - 1; } return `<sup>${i + 1}</sup>`; };
+  const tonalOk = r.drone || r.key.r > 0.6, mood = p.V > 0.3 ? 'leans bright / happy' : p.V < -0.3 ? 'leans dark / sad' : 'neutral';
+  const fs = p.fastSlow, phraseTxt = r.phrase.strength >= 0.35 ? `rise and fall every ~${r.phrase.periodS.toFixed(0)} s` : 'no regular swell';
+  const facts = [
+    ['Length', fmtT(r.dur)], ['Beat', r.tempo.clarity >= 0.3 ? `${r.tempo.bpm.toFixed(0)} BPM, clarity ${r.tempo.clarity.toFixed(2)}` : 'no clear beat'],
+    ['Pace', `${SongCore.med(p.ev).toFixed(1)} sound events / s (busiest ${SongCore.pct(p.ev, 0.95).toFixed(1)})`],
+    ['Key', r.key.r > 0.5 ? `${r.key.name} (${r.key.clarity < 0.05 ? 'weak' : r.key.clarity < 0.15 ? 'fair' : 'clear'}; next: ${r.key.second})` : 'no clear key'],
+    ['Sa', r.drone ? `${r.sa.note} – drone heard ${Math.round(100 * r.drone.persistence)}% of the time${r.drone.withPa ? ', with Pa' : ''}` : `${r.sa.note} (taken from the key)`],
+    ['Notes used', tonalOk ? r.swaras.used.map(w => SongPredict.SWARA_NAME[SongCore.SWARA.indexOf(w)]).join(', ') : 'too unclear to say'],
+    ['Closest raga note-sets', tonalOk && r.ragas[0].score > 0.5 ? r.ragas.filter(q => q.score > 0.5).map(q => q.name).join(', ') + ' <span class="muted">(notes only, not the full raga)</span>' : '–'],
+    ['Tuning', `${r.tuningCents >= 0 ? '+' : ''}${r.tuningCents} cents from A = 440 Hz`],
+    ['Loudness', `${r.loud.integ.toFixed(1)} LUFS · loud–soft range ${r.loud.lra.toFixed(1)} LU · peak ${r.file ? r.file.peakDb.toFixed(1) + ' dBFS' : '–'}${r.file && r.file.clip ? ` · ${r.file.clip} clipped spots` : ''}`],
+    ['Phrases', phraseTxt], ['Melody', Number.isFinite(r.melody.fallShare) ? `${Math.round(100 * r.melody.fallShare)}% of steps go down · range ${r.melody.rangeSt.toFixed(0)} semitones <span class="muted">(rough)</span>` : 'not clear'],
+    ['Repeats', `${Math.round(100 * r.repeatShare)}% revisits earlier material`], ['Tonal change', `${r.changesPerMin.toFixed(0)} per minute`],
+    ['Soundscape indices', `complexity ${r.eco.aci.toFixed(2)} · spread across bands ${r.eco.entropy.toFixed(2)}${refN('aci')}`],
+    ['Mood lean', `${mood} <span class="muted">(weakest prediction)</span>${refN('hevner35')}`],
+  ];
+  const tiles = p.scores.map(q => `<div class="tile"><div class="muted">${q.name}</div><div class="v">${q.v}</div><div class="meter"><i style="width:${q.v}%"></i></div></div>`).join('');
+  const fsHtml = !fs ? `<p>The pace stays fairly even (busiest quarter ${r.fastSlow.q75.toFixed(1)} vs calmest quarter ${r.fastSlow.q25.toFixed(1)} events/s), so there is no real fast-versus-slow contrast to compare.</p>` :
+    `<p><b>Fast parts</b> (${fs.fastEv.toFixed(1)} events/s${fs.spans.length ? ', e.g. ' + fs.spans.join(', ') : ''}) ${fs.up.length ? 'lean on ' + fs.up.join(', ') : 'use the same notes'}${fs.band ? `, with the extra activity in the <b>${fs.band}</b> range – ${fs.effect}` : ` – ${fs.effect}`}${refN(fs.effRef)}.
+     <b>Slow parts</b> (${fs.slowEv.toFixed(1)} events/s) ${fs.down.length ? 'rest on ' + fs.down.join(', ') : 'use the same notes'}.
+     Predicted stir: ${fs.fastA >= 0 ? '+' : ''}${fs.fastA.toFixed(2)} in fast parts vs ${fs.slowA >= 0 ? '+' : ''}${fs.slowA.toFixed(2)} in slow parts${refN('gomez07')}; fast parts are ${Math.abs(fs.fastLufs - fs.slowLufs) < 1.5 ? 'about as loud' : Math.abs(fs.fastLufs - fs.slowLufs).toFixed(0) + ' dB ' + (fs.fastLufs > fs.slowLufs ? 'louder' : 'quieter')} and ${Math.abs(Math.log2(fs.fastCent / fs.slowCent)) < 0.25 ? 'similar in brightness' : fs.fastCent > fs.slowCent ? 'brighter' : 'darker'}.</p>`;
+  const why = p.scores.map(q => `<div><h3>${q.name} – ${q.v}</h3><ul>${q.why.map(w => `<li><b>${sign(w.p)}</b>${esc(w.w)}${refN(w.ref)}</li>`).join('')}</ul></div>`).join('');
+  const mom = p.moments.length ? `<table><thead><tr><th>Time</th><th>What</th><th>Predicted effect</th></tr></thead><tbody>${p.moments.map(m => `<tr><td>${fmtT(m.t)}${m.d ? '–' + fmtT(m.t + m.d) : ''}</td><td>${MK[m.kind].g} ${MK[m.kind].name}</td><td>${esc(m.text)}${refN(m.ref)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No sudden hits, big swells or pauses.</p>';
+  const secs = `<table><thead><tr><th>Part</th><th class="num">Pace /s</th><th>Beat</th><th class="num">LUFS</th><th class="num">Bright</th><th>Key</th><th>Stir</th><th class="num">Breath</th><th class="num">Heart</th></tr></thead><tbody>${p.sections.map(q => q.quiet ? `<tr><td>${fmtT(q.t0)}–${fmtT(q.t1)}</td><td colspan="8" class="muted">quiet</td></tr>` :
+    `<tr><td>${fmtT(q.t0)}–${fmtT(q.t1)}</td><td class="num">${q.ev.toFixed(1)}</td><td>${q.pulse >= 0.3 ? q.tempo.toFixed(0) + ' BPM' : '–'}</td><td class="num">${q.lufs.toFixed(0)}</td><td class="num">${(q.cent / 1000).toFixed(1)} kHz</td><td>${q.keyClear >= 0.05 ? q.key : '–'}</td><td>${q.label}</td><td class="num">${q.breath.toFixed(1)}</td><td class="num">${q.hr.toFixed(0)}</td></tr>`).join('')}</tbody></table>`;
+  const ear = p.ear.length ? `<div class="box"><h3>Ears</h3><ul class="small" style="margin:0;padding-left:18px">${p.ear.map(e => `<li>${esc(e)}</li>`).join('')}</ul><p class="muted" style="margin:6px 0 0">Safe listening: keep it comfortable – roughly conversation level for long sessions${refN('who')}.</p></div>` : '';
+  refN('bernardi06'); refN('schubert04'); refN('krumhansl'); refN('dewitte20');
+  $('#detail').innerHTML = `<div class="box"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2>${esc(s.name)}</h2><div class="weather">${esc(p.weather)}</div></div>
+    <div class="row"><button class="primary" id="play">▶ Play</button><span class="muted" id="ptime"></span></div></div>
+    <div class="tiles">${tiles}</div><div class="facts">${facts.map(([k, v]) => `<div><span>${k}:</span> ${v}</div>`).join('')}</div></div>
+  <div class="box"><h3>Through the song</h3><p class="muted" style="margin:0 0 4px">Hover or touch to read values at any moment; tap to play from there. Faint lines mark where the music changes section.</p>
+    <div class="legend">${Object.values(MK).map(m => `<span><span style="color:${m.c};font-weight:700">${m.g}</span> ${m.name}</span>`).join('')}</div>
+    <div id="lanes"></div></div>
+  <div class="box"><h3>Fast vs slow – which tones carry it</h3>${fsHtml}
+    <div class="lane"><div class="lt"><b>Activity by register</b> · sound events per second in each frequency range (darker = busier)</div><canvas id="hmBand"></canvas></div>
+    <div class="lane"><div class="row" style="justify-content:space-between"><div class="lt"><b>Notes</b> · ${notesMode === 'sound' ? 'how strongly each note sounds' : 'how often each note is struck'} (darker = more)</div><div class="seg"><button data-m="sound" class="${notesMode === 'sound' ? 'on' : ''}">sounding</button><button data-m="struck" class="${notesMode === 'struck' ? 'on' : ''}">struck</button></div></div><canvas id="hmNote"></canvas></div>
+    ${fs ? `<div class="lane"><div class="lt"><b>Share of each note</b> in the fast and slow parts</div><div class="legend"><span><i style="background:${C.c1}"></i>fast parts</span><span><i style="background:${C.c2}"></i>slow parts</span></div><canvas id="barFS"></canvas></div>` : ''}
+    ${HM_LEGEND}</div>
+  <div class="box"><h3>Moments</h3>${mom}</div>
+  <div class="box"><h3>Parts of the song</h3><div class="scroll">${secs}</div></div>
+  ${ear}
+  <div class="box"><h3>Why these scores</h3><div class="why">${why}</div></div>
+  <div class="box"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Evidence used</h3><div class="row"><button id="csv1">Per-second data (CSV)</button><button id="json1">Summary (JSON)</button></div></div>
+    <ol class="refs">${refs.map(k => `<li>${esc(SongPredict.REF[k])}</li>`).join('')}</ol>
+    <p class="muted">The rules and their weights come from these studies; the exact numbers are this page’s estimates, not measured on listeners. Raga time-of-day traditions are not used.</p></div>`;
+  $('#csv1').onclick = () => download(s.name + ' – per second.csv', perSecondCsv(s));
+  $('#json1').onclick = () => download(s.name + ' – summary.json', JSON.stringify(summary(s), null, 1));
+  $('#detail').querySelectorAll('.seg button').forEach(b => b.onclick = () => { notesMode = b.dataset.m; renderDetail(); });
+  setupLanes(s); setupPlay(s); drawAll();
+}
+const MK = { jolt: { g: '⚡', name: 'sudden hit', c: C.c2 }, swell: { g: '▲', name: 'swell', c: '#b37a00' }, ease: { g: '▼', name: 'fade', c: '#008a6c' }, pause: { g: '‖', name: 'pause', c: C.gray }, chills: { g: '✦', name: 'chills possible', c: C.c1 } };
+const HM_LEGEND = `<div class="legend" style="margin-top:6px">less ${SEQ.filter((_, i) => i % 2 === 0).map(c => `<i style="background:${c};margin:0"></i>`).join('')} more</div>`;
+
+// ---------- lanes (small multiples sharing one time axis) ----------
+const GL = 52, GR = 8;
+function setupLanes(s) {
+  const r = s.r, p = s.p, S = r.sec.length, sec = r.sec;
+  const lo = SongCore.pct(sec.map(z => z.lufs).filter(v => v > -70), 0.02), hi = Math.max(...sec.map(z => z.lufs).filter(Number.isFinite));
+  laneDefs = [
+    { id: 'mom', h: 30, moments: true, title: 'Moments' },
+    { id: 'loud', title: 'Loudness', unit: 'LUFS (3 s)', get: t => sec[t].lufs, min: Math.floor((lo - 2) / 5) * 5, max: Math.ceil((hi + 1) / 5) * 5, fmt: v => v.toFixed(0) + ' LUFS', col: C.c1 },
+    { id: 'pace', title: 'Pace', unit: 'sound events per second', get: t => p.ev[t], min: 0, max: Math.max(4, Math.ceil(SongCore.pct(p.ev, 0.98))), fmt: v => v.toFixed(1) + ' /s', col: C.c1 },
+    { id: 'beat', title: 'Beat', unit: 'BPM – darker dots = clearer beat', dots: true, get: t => sec[t].pulse >= 0.3 ? sec[t].tempo : NaN, alpha: t => sec[t].pulse, min: 40, max: 200, fmt: v => v.toFixed(0) + ' BPM', col: C.c1 },
+    { id: 'bright', title: 'Brightness', unit: 'spectral centre, Hz (log)', log: true, get: t => sec[t].cent, min: 150, max: 6000, fmt: v => v >= 1000 ? (v / 1000).toFixed(1) + ' kHz' : v.toFixed(0) + ' Hz', col: C.c1 },
+    { id: 'stir', title: 'Predicted stir', unit: 'calm −1 … +1 stirring', get: t => p.A[t], min: -1, max: 1, zero: true, fmt: v => (v >= 0 ? '+' : '') + v.toFixed(2), col: C.c2 },
+    { id: 'breath', title: 'Breathing – forecast', unit: 'breaths / min, average resting adult', get: t => p.breath[t], min: Math.min(10, Math.floor(Math.min(...p.breath))), max: Math.max(17, Math.ceil(Math.max(...p.breath))), fmt: v => v.toFixed(1) + ' /min', col: C.c3 },
+    { id: 'hr', title: 'Heart rate – forecast', unit: 'beats / min, average resting adult', get: t => p.hr[t], min: Math.min(65, Math.floor(Math.min(...p.hr))), max: Math.max(79, Math.ceil(Math.max(...p.hr))), fmt: v => v.toFixed(0) + ' bpm', col: C.c3, axis: true }
+  ];
+  $('#lanes').innerHTML = laneDefs.map(L => `<div class="lane">${L.moments ? '' : `<div class="lt"><b>${L.title}</b> · ${L.unit}</div>`}<canvas id="ln_${L.id}"></canvas></div>`).join('');
+  for (const L of laneDefs) { const cv = $('#ln_' + L.id); L.cv = cv; cv.style.height = (L.h || 64) + (L.axis ? 18 : 0) + 'px'; bindHover(cv, s); }
+  for (const id of ['hmBand', 'hmNote', 'barFS']) { const cv = $('#' + id); if (cv) bindHover(cv, s, id); }
+}
+function ctxOf(cv) { const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); } const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); return { g, w, h }; }
+const xOf = (t, S, w) => GL + (t + 0.5) / S * (w - GL - GR);
+const tOf = (x, S, w) => Math.max(0, Math.min(S - 1, Math.floor((x - GL) / (w - GL - GR) * S)));
+function drawAll() { const s = songs[cur]; if (!s || !s.r) return; for (const L of laneDefs) drawLane(L, s); drawHeat(s, 'hmBand'); drawHeat(s, 'hmNote'); drawBars(s); }
+function overlays(g, w, h, s, top, bottom) {
+  const S = s.r.sec.length; g.strokeStyle = '#d6d6d6'; g.setLineDash([3, 3]); g.lineWidth = 1;
+  for (const b of s.r.sections.slice(1)) { const x = Math.round(xOf(b - 0.5, S, w)) + 0.5; g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); }
+  g.setLineDash([]);
+  const pt = !audio.paused || audio.currentTime > 0 ? audio.currentTime : null;
+  if (pt != null && songs[cur] && playUrl) { const x = Math.round(xOf(pt - 0.5, S, w)) + 0.5; g.strokeStyle = C.c2; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); }
+  if (hoverT != null) { const x = Math.round(xOf(hoverT, S, w)) + 0.5; g.strokeStyle = '#555'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); }
+}
+function drawLane(L, s) {
+  const { g, w, h } = ctxOf(L.cv), S = s.r.sec.length, top = 4, bot = (L.h || 64) - 4;
+  if (L.moments) {
+    for (const m of s.p.moments) { const mk = MK[m.kind]; if (m.d) { g.fillStyle = mk.c + '22'; const x0 = xOf(m.t - 0.5, S, w), x1 = xOf(m.t + m.d - 0.5, S, w); g.fillRect(x0, 4, Math.max(2, x1 - x0), h - 8); } }
+    g.font = '15px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const m of s.p.moments) { const mk = MK[m.kind]; g.fillStyle = mk.c; g.fillText(mk.g, xOf(m.t, S, w), h / 2); }
+    g.fillStyle = C.text2; g.font = '11px system-ui'; g.textAlign = 'left'; g.fillText('Moments', 2, h / 2);
+    overlays(g, w, h, s, 0, h); return;
+  }
+  const yOf = v => { const a = L.log ? Math.log(Math.max(v, L.min)) : v, lo = L.log ? Math.log(L.min) : L.min, hi = L.log ? Math.log(L.max) : L.max; return bot - (Math.max(lo, Math.min(hi, a)) - lo) / (hi - lo) * (bot - top); };
+  // grid + y labels
+  const ticks = L.log ? [250, 1000, 4000].filter(v => v >= L.min && v <= L.max) : niceTicks(L.min, L.max, L.zero ? 2 : 3);
+  g.font = '11px system-ui'; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (const v of ticks) { const y = Math.round(yOf(v)) + 0.5; g.strokeStyle = L.zero && v === 0 ? '#bdbdbd' : C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(GL, y); g.lineTo(w - GR, y); g.stroke(); g.fillStyle = C.text2; g.fillText(L.log ? (v >= 1000 ? v / 1000 + 'k' : v) : (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(2))), GL - 6, y); }
+  // data
+  if (L.dots) { for (let t = 0; t < S; t++) { const v = L.get(t); if (!Number.isFinite(v)) continue; const a = Math.max(0.15, Math.min(1, (L.alpha(t) - 0.3) / 0.6)); g.fillStyle = hexA(L.col, a); g.beginPath(); g.arc(xOf(t, S, w), yOf(v), 2.6, 0, 7); g.fill(); } }
+  else { g.strokeStyle = L.col; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath(); let on = false; for (let t = 0; t < S; t++) { const v = L.get(t); if (!Number.isFinite(v)) { on = false; continue; } const x = xOf(t, S, w), y = yOf(v); if (on) g.lineTo(x, y); else { g.moveTo(x, y); on = true; } } g.stroke(); }
+  overlays(g, w, h, s, top, bot);
+  if (hoverT != null && !L.dots) { const v = L.get(hoverT); if (Number.isFinite(v)) { g.fillStyle = '#fff'; g.strokeStyle = L.col; g.lineWidth = 2; g.beginPath(); g.arc(xOf(hoverT, S, w), yOf(v), 4, 0, 7); g.fill(); g.stroke(); } }
+  if (L.axis) { g.fillStyle = C.text2; g.textAlign = 'center'; g.textBaseline = 'top'; const step = S > 600 ? 120 : S > 240 ? 60 : S > 90 ? 30 : S > 40 ? 10 : 5; for (let t = 0; t <= S; t += step) g.fillText(fmtT(t), xOf(t - 0.5, S, w), bot + 6); }
+}
+function niceTicks(a, b, n) { const span = b - a, st = Math.pow(10, Math.floor(Math.log10(span / n))), m = [1, 2, 2.5, 5, 10].find(k => span / (k * st) <= n) * st, out = []; for (let v = Math.ceil(a / m) * m; v <= b + 1e-9; v += m) out.push(+v.toFixed(6)); return out; }
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
+
+// ---------- heatmaps ----------
+function heatData(s, id) {
+  const r = s.r, sec = r.sec;
+  if (id === 'hmBand') return { rows: SongCore.BANDS.map((b, i) => ({ label: b.n, i })).reverse(), val: (t, i) => sec[t].bandRate[i], unit: v => v.toFixed(1) + ' events/s' };
+  const sa = r.sa.pc, rows = []; for (let k = 11; k >= 0; k--) { const c = (sa + k) % 12; rows.push({ label: SongCore.NOTE[c] + ((r.drone || r.key.r > 0.6) ? ' ' + SongPredict.SWARA_NAME[k].replace('komal ', 'k.').replace('tivra ', 't.') : ''), i: c }); }
+  return notesMode === 'sound' ? { rows, val: (t, c) => sec[t].chroma[c], unit: v => Math.round(100 * v) + '% of the note energy' } : { rows, val: (t, c) => sec[t].noteRate[c], unit: v => v.toFixed(1) + ' strikes/s' };
+}
+function drawHeat(s, id) {
+  const cv = $('#' + id); if (!cv) return; const D = heatData(s, id), S = s.r.sec.length, rowH = id === 'hmBand' ? 14 : 11; cv.style.height = D.rows.length * rowH + 4 + 'px';
+  const { g, w, h } = ctxOf(cv), all = []; for (let t = 0; t < S; t++) for (const rw of D.rows) all.push(D.val(t, rw.i)); const top = Math.max(1e-9, SongCore.pct(all, 0.98));
+  const cw = (w - GL - GR) / S;
+  D.rows.forEach((rw, j) => { const y = 2 + j * rowH; g.fillStyle = C.text2; g.font = '10px system-ui'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(rw.label, GL - 4, y + rowH / 2);
+    for (let t = 0; t < S; t++) { const v = D.val(t, rw.i) / top; if (v < 0.04) continue; const k = Math.max(0, Math.min(12, Math.round(v * 12))); g.fillStyle = SEQ[k]; g.fillRect(GL + t * cw, y + 1, Math.max(1, cw + 0.3), rowH - 2); } });
+  overlays(g, w, h, s, 0, h);
+}
+function drawBars(s) {
+  const cv = $('#barFS'); if (!cv) return; const fs = s.r.fastSlow; cv.style.height = '130px'; const { g, w, h } = ctxOf(cv), r = s.r, top = 6, bot = h - 20;
+  const order = Array.from({ length: 12 }, (_, k) => (r.sa.pc + k) % 12), mx = Math.max(...fs.fast.chroma, ...fs.slow.chroma, 0.01), gw = (w - GL - GR) / 12, bw = Math.min(14, gw / 2 - 3);
+  for (const v of niceTicks(0, mx, 2)) { const y = Math.round(bot - v / mx * (bot - top)) + 0.5; g.strokeStyle = C.grid; g.beginPath(); g.moveTo(GL, y); g.lineTo(w - GR, y); g.stroke(); g.fillStyle = C.text2; g.font = '11px system-ui'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(Math.round(v * 100) + '%', GL - 6, y); }
+  order.forEach((c, k) => { const cx = GL + gw * (k + 0.5);
+    [[fs.fast.chroma[c], C.c1, -1], [fs.slow.chroma[c], C.c2, 1]].forEach(([v, col, sd]) => { const x = cx + (sd < 0 ? -bw - 1 : 1), y = bot - v / mx * (bot - top); g.fillStyle = col; roundTop(g, x, y, bw, bot - y, 3); });
+    g.fillStyle = C.text2; g.font = '10px system-ui'; g.textAlign = 'center'; g.textBaseline = 'top'; g.fillText(SongCore.NOTE[c], cx, bot + 4); });
+  if (cv._hk != null) { const k = cv._hk, cx = GL + gw * (k + 0.5); g.strokeStyle = '#555'; g.strokeRect(cx - bw - 3, top, 2 * bw + 6, bot - top); }
+}
+function roundTop(g, x, y, w, hh, rad) { if (hh <= 0) return; rad = Math.min(rad, hh, w / 2); g.beginPath(); g.moveTo(x, y + hh); g.lineTo(x, y + rad); g.quadraticCurveTo(x, y, x + rad, y); g.lineTo(x + w - rad, y); g.quadraticCurveTo(x + w, y, x + w, y + rad); g.lineTo(x + w, y + hh); g.closePath(); g.fill(); }
+
+// ---------- hover / touch ----------
+function bindHover(cv, s, kind) {
+  const move = e => { const rc = cv.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top, S = s.r.sec.length;
+    if (kind === 'barFS') { const gw = (rc.width - GL - GR) / 12, k = Math.floor((x - GL) / gw); if (k < 0 || k > 11) return hide(); cv._hk = k; drawBars(s); const c = (s.r.sa.pc + k) % 12, fs = s.r.fastSlow;
+      return tip(e, `<b>${SongCore.NOTE[c]} · ${SongPredict.SWARA_NAME[k]}</b><br><span class="sw" style="background:${C.c1}"></span>fast parts ${Math.round(100 * fs.fast.chroma[c])}%<br><span class="sw" style="background:${C.c2}"></span>slow parts ${Math.round(100 * fs.slow.chroma[c])}%`); }
+    if (x < GL - 2) return hide(); hoverT = tOf(x, S, rc.width); drawAll();
+    let extra = ''; if (kind) { const D = heatData(s, kind), rowH = kind === 'hmBand' ? 14 : 11, j = Math.floor((y - 2) / rowH); if (D.rows[j]) extra = `<br><b>${D.rows[j].label}</b>: ${D.unit(D.val(hoverT, D.rows[j].i))}`; }
+    tip(e, readout(s, hoverT) + extra); };
+  const hide = () => { $('#tip').style.display = 'none'; if (hoverT != null || cv._hk != null) { hoverT = null; cv._hk = null; drawAll(); } };
+  cv.addEventListener('pointermove', move); cv.addEventListener('pointerdown', move); cv.addEventListener('pointerleave', hide);
+  if (kind !== 'barFS') cv.addEventListener('click', e => { if (!playUrl) return; const rc = cv.getBoundingClientRect(), t = tOf(e.clientX - rc.left, s.r.sec.length, rc.width); audio.currentTime = t; if (audio.paused) togglePlay(); });
+}
+function tip(e, html) { const el = $('#tip'); el.innerHTML = html; el.style.display = 'block'; const W = el.offsetWidth, H = el.offsetHeight; let x = e.clientX + 14, y = e.clientY + 14; if (x + W > innerWidth - 6) x = e.clientX - W - 14; if (y + H > innerHeight - 6) y = e.clientY - H - 14; el.style.left = Math.max(4, x) + 'px'; el.style.top = Math.max(4, y) + 'px'; }
+function readout(s, t) {
+  const r = s.r, p = s.p, z = r.sec[t], sect = p.sections.find(q => t >= q.t0 && t < q.t1), near = p.moments.filter(m => t >= m.t - 2 && t <= m.t + (m.d || 0) + 2);
+  return `<b>${fmtT(t)}</b>${sect && !sect.quiet ? ` · part ${fmtT(sect.t0)}–${fmtT(sect.t1)} (${sect.label})` : ''}<br>Loudness ${z.lufs.toFixed(0)} LUFS · Pace ${p.ev[t].toFixed(1)}/s<br>Beat ${z.pulse >= 0.3 ? z.tempo.toFixed(0) + ' BPM (clarity ' + z.pulse.toFixed(2) + ')' : 'not clear'}<br>Brightness ${z.cent >= 1000 ? (z.cent / 1000).toFixed(1) + ' kHz' : z.cent.toFixed(0) + ' Hz'}<br>Stir ${(p.A[t] >= 0 ? '+' : '') + p.A[t].toFixed(2)} · Breath ${p.breath[t].toFixed(1)}/min · Heart ${p.hr[t].toFixed(0)}` +
+    near.map(m => `<br><span style="color:${MK[m.kind].c}">${MK[m.kind].g}</span> ${esc(m.text)}`).join('');
+}
+// ---------- playback (optional – only to check by ear) ----------
+function setupPlay(s) {
+  if (playUrl && audio._for !== s) { audio.pause(); URL.revokeObjectURL(playUrl); playUrl = null; }
+  if (!playUrl) { playUrl = URL.createObjectURL(s.file); audio.src = playUrl; audio._for = s; }
+  $('#play').onclick = togglePlay; updPlay();
+}
+function togglePlay() { if (audio.paused) audio.play().catch(() => { }); else audio.pause(); updPlay(); if (!rafOn) { rafOn = true; requestAnimationFrame(tickPlay); } }
+function updPlay() { const b = $('#play'); if (b) b.textContent = audio.paused ? '▶ Play' : '❚❚ Pause'; const pt = $('#ptime'); if (pt) pt.textContent = audio.currentTime ? fmtT(audio.currentTime) : ''; }
+let lastDraw = -1;
+function tickPlay() { if (Math.abs(audio.currentTime - lastDraw) > 0.25) { lastDraw = audio.currentTime; drawAll(); updPlay(); } if (!audio.paused) requestAnimationFrame(tickPlay); else { rafOn = false; updPlay(); drawAll(); } }
+audio.addEventListener('ended', () => updPlay());
+
+// ---------- exports ----------
+function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: name.endsWith('.json') ? 'application/json' : 'text/csv' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+const n2 = v => Number.isFinite(v) ? +v.toFixed(4) : '';
+function perSecondCsv(s) {
+  const r = s.r, p = s.p, B = SongCore.BANDS.map(b => b.n.replace('-', '_')), N = SongCore.NOTE.map(n => n.replace('#', 's'));
+  const head = ['t_s', 'lufs_short', 'lufs_momentary', 'events_per_s', 'tempo_bpm', 'pulse_clarity', 'centroid_hz', 'rolloff_hz', 'flatness', 'roughness', 'melody_midi', 'stir', 'breath_forecast', 'hr_forecast', ...B.map(b => 'rate_' + b), ...B.map(b => 'energy_' + b), ...N.map(n => 'chroma_' + n), ...N.map(n => 'strikes_' + n)];
+  const rows = r.sec.map((z, t) => { const bt = z.band.reduce((a, b) => a + b, 0); return [t, n2(z.lufs), n2(z.mom), n2(p.ev[t]), n2(z.tempo), n2(z.pulse), n2(z.cent), n2(z.roll), n2(z.flat), n2(z.rough), n2(z.melody), n2(p.A[t]), n2(p.breath[t]), n2(p.hr[t]), ...z.bandRate.map(n2), ...z.band.map(v => n2(bt > 0 ? v / bt : 0)), ...z.chroma.map(n2), ...z.noteRate.map(n2)].join(','); });
+  return head.join(',') + '\n' + rows.join('\n') + '\n';
+}
+function summary(s) {
+  const r = s.r, p = s.p;
+  return { song: s.name, file: r.file, length_s: +r.dur.toFixed(1), weather: p.weather, scores: Object.fromEntries(p.scores.map(q => [q.name, { score: q.v, reasons: q.why.map(w => `${sign(w.p)} ${w.w}`) }])), stir_mean: +p.meanA.toFixed(3), mood_lean: +p.V.toFixed(3),
+    beat: { bpm: +r.tempo.bpm.toFixed(1), clarity: +r.tempo.clarity.toFixed(2) }, pace_median: +SongCore.med(p.ev).toFixed(2), key: r.key.name, key_clarity: +r.key.clarity.toFixed(3), sa: r.sa.note, drone: r.drone, notes_used: r.swaras.used, raga_note_sets: r.ragas, tuning_cents: r.tuningCents,
+    loudness: { integrated_lufs: +r.loud.integ.toFixed(1), range_lu: +r.loud.lra.toFixed(1) }, phrase: r.phrase, melody: r.melody, repeat_share: +r.repeatShare.toFixed(2), tonal_changes_per_min: +r.changesPerMin.toFixed(1), soundscape: r.eco,
+    moments: p.moments.map(m => ({ t: m.t, d: m.d, kind: m.kind, text: m.text })), sections: p.sections, fast_vs_slow: p.fastSlow, ears: p.ear };
+}
+function compareCsv(list) {
+  const names = list[0].p.scores.map(q => q.name);
+  const head = ['song', 'length_s', 'pace_per_s', 'beat_bpm', 'beat_clarity', 'key', 'sa', 'drone', 'lufs', 'loudness_range_lu', 'stir', 'mood_lean', 'startles', 'swells', 'pauses', ...names];
+  return head.join(',') + '\n' + list.map(s => [JSON.stringify(s.name), s.r.dur.toFixed(1), SongCore.med(s.p.ev).toFixed(2), s.r.tempo.bpm.toFixed(1), s.r.tempo.clarity.toFixed(2), JSON.stringify(s.r.key.name), s.r.sa.note, s.r.drone ? s.r.drone.note : '', s.r.loud.integ.toFixed(1), s.r.loud.lra.toFixed(1), s.p.meanA.toFixed(3), s.p.V.toFixed(3), s.r.startles.length, s.r.cresc.length, s.r.pauses.length, ...s.p.scores.map(q => q.v)].join(',')).join('\n') + '\n';
+}
+let rsz; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(drawAll, 120); });
+</script>
+</body>
+</html>
