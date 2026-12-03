@@ -355,7 +355,7 @@ function analyzeBreathing(H, L, extraKs) {
     const yw = y.subarray(disturbedNow ? n - Math.min(n, nWin) : Math.max(runStart, n - nWin)), rh = rhythm(yw, dt);
     const r4 = y.subarray(disturbedNow ? n - n4 : Math.max(runStart, n - n4));
     let moving4 = 0; for (let i = n - n4; i < n; i++) moving4 += dis[i]; moving4 /= n4;
-    return { k, peak, distCm: L.dist(k) * 100, db: 20 * Math.log10(mm[k]), snrDb: 20 * Math.log10(mm[k] / nRel), y, yw, dis, disturbedNow, cleanS,
+    return { k, peak, distCm: L.dist(k) * 100, db: 20 * Math.log10(mm[k]), snrDb: 20 * Math.log10(mm[k] / nRel), d, y, yw, dis, disturbedNow, cleanS,
       runStartT: H[runStart].t, rms4: rms(r4), canBeStill: !disturbedNow && n - runStart >= n3, rms20: rms(yw), moving4, ...rh,
       rhythmic: peak && !disturbedNow && cleanS >= MIN_CLEAN && Math.min(cleanS, WIN) * rh.rate / 60 >= 2.5 && rh.R >= 0.4 && rh.ppMm >= 0.25 && rh.sharp >= 6 && !rh.edge };
   };
@@ -371,6 +371,71 @@ function analyzeBreathing(H, L, extraKs) {
   return { status: 'ok', slots, byK, n, dt, T, t0: H[0].t, tEnd: H[n - 1].t, pattern, nRel, nMov, nSolid: solid.length, movShare };
 }
 const tailCorr = (a, b) => { const m = Math.min(a.length, b.length); return m < 8 ? 0 : corr(a.subarray(a.length - m), b.subarray(b.length - m)); };
+
+// ---------------- timeline: what one echo did over a recording, in plain segments (for review, in hindsight) ----------------
+// Unlike the live analysis, which must wait for 12 s of calm plus 6 s to confirm, this looks back over the whole recording:
+//  - movement: the stretches marked as movement (same rule as live), with how far the echo moved (mm or °);
+//  - no breathing movement: ≥ 5 s where the rolling 3 s rms stays below 30% of the usual (the person's usual if known),
+//    or that the live analysis reported as a pause;
+//  - the rest of each calm stretch is cut into windows of about 12 s (at least 6 s); in each, the best sinusoid at 8–30/min:
+//    breathing if it explains ≥ 35% of the movement and is ≥ 2 smallest breaths (0.24 mm / 0.06°) peak-to-peak and not at the
+//    band edge; otherwise slow waves if a 3–8/min sinusoid explains ≥ 40% and is ≥ 0.5 mm (0.1°) – slow deep breaths or swaying;
+//    otherwise calm, no clear rhythm. Neighbouring breathing windows within 2.5/min of each other are joined;
+//  - deep breaths: single peak→trough→peak swings ≥ 2× the usual breath depth, listed where they happen.
+function fitSin(y, dt, fLo, fHi) {   // best single sinusoid between fLo and fHi (Hz) after removing the mean and a linear trend
+  const n = y.length, tm = (n - 1) / 2; let my = 0, sxy = 0, sxx = 0; for (let i = 0; i < n; i++) my += y[i] / n;
+  for (let i = 0; i < n; i++) { sxy += (i - tm) * (y[i] - my); sxx += (i - tm) ** 2; } const sl = sxx ? sxy / sxx : 0;
+  const z = Float64Array.from(y, (v, i) => v - my - sl * (i - tm)); let tot = 0; for (const v of z) tot += v * v;
+  let best = { R: 0, f: fLo, pp: 0 };
+  for (let f = fLo; f <= fHi + 1e-9; f += 0.0025) { let c = 0, s = 0, cc = 0, ss = 0, cs = 0; for (let i = 0; i < n; i++) { const a = TAU * f * i * dt, co = Math.cos(a), si = Math.sin(a); c += z[i] * co; s += z[i] * si; cc += co * co; ss += si * si; cs += co * si; }
+    const det = cc * ss - cs * cs; if (det <= 0) continue; const A = (c * ss - s * cs) / det, Bc = (s * cc - c * cs) / det, fit = A * c + Bc * s;
+    if (tot > 0 && fit / tot > best.R) best = { R: fit / tot, f, pp: 2 * Math.hypot(A, Bc) }; }
+  return { rate: best.f * 60, R: best.R, pp: best.pp, edge: best.f < fLo + 0.006 || best.f > fHi - 0.006 };
+}
+function breathTimeline(s, r, L, opt = {}) {
+  const y = s.y, dis = s.dis, dt = r.dt, n = y.length, t = i => r.t0 + i * dt, minB = L.minBreath ?? 0.12, deg = L.unit === '°';
+  const runs = []; for (let i = 0; i < n;) { let j = i; while (j + 1 < n && dis[j + 1] === dis[i]) j++; runs.push([i, j, dis[i]]); i = j + 1; }
+  // rolling 3 s rms inside calm stretches → usual level and pauses
+  const hw = Math.round(1.5 / dt), roll = new Float64Array(n).fill(NaN);
+  for (const [a, b, m] of runs) { if (m) continue; for (let i = a; i <= b; i++) { let q = 0, c = 0; for (let j = Math.max(a, i - hw); j <= Math.min(b, i + hw); j++) { q += y[j] * y[j]; c++; } roll[i] = Math.sqrt(q / c); } }
+  const calm = Array.from(roll).filter(v => !isNaN(v)).sort((p, q) => p - q), typical = opt.typical || (calm.length ? calm[Math.floor(0.65 * (calm.length - 1))] : 0);
+  const thr = Math.min(L.stillMax ?? 0.15, Math.max(L.stillMin ?? 0.06, 0.3 * typical));
+  const segs = [];
+  for (const [a, b, m] of runs) {
+    if (m) { let lo = Infinity, hi = -Infinity; for (let i = a; i <= b; i++) { lo = Math.min(lo, s.d[i]); hi = Math.max(hi, s.d[i]); } segs.push({ type: 'movement', a: t(a), b: t(b), size: hi - lo }); continue; }
+    // pauses inside this calm stretch, then the pieces between them
+    const q = i => roll[i] < thr || (opt.holds || []).some(h => t(i) >= h.start && t(i) <= h.end);   // the live analysis's pauses count too
+    const cuts = []; for (let i = a; i <= b;) { if (!q(i)) { i++; continue; } let j = i; while (j + 1 <= b && q(j + 1)) j++; if ((j - i) * dt >= 5) cuts.push([i, j]); i = j + 1; }
+    let p0 = a;
+    const piece = (i0, i1) => {   // a calm piece without pauses → windows of ~12 s
+      const len = (i1 - i0) * dt; if (len < 6) { if (len > 0) segs.push({ type: 'calm', a: t(i0), b: t(i1) }); return; }
+      const nw = Math.max(1, Math.round(len / 12)), wl = (i1 - i0 + 1) / nw;
+      for (let w = 0; w < nw; w++) { const w0 = i0 + Math.round(w * wl), w1 = Math.min(i1, i0 + Math.round((w + 1) * wl) - 1), seg = y.subarray(w0, w1 + 1);
+        const rh = fitSin(seg, dt, 8 / 60, 30 / 60), sl = fitSin(seg, dt, 3 / 60, 8 / 60), pp = rh.pp / bpGain(rh.rate / 60, dt);
+        if (rh.R >= 0.35 && pp >= 2 * minB && !rh.edge) segs.push({ type: 'breathing', a: t(w0), b: t(w1), rate: rh.rate, depth: pp, R: rh.R });
+        else if (sl.R >= 0.4 && sl.pp >= (deg ? 0.1 : 0.5)) segs.push({ type: 'slow', a: t(w0), b: t(w1), rate: sl.rate, depth: sl.pp, R: sl.R });
+        else segs.push({ type: 'calm', a: t(w0), b: t(w1) }); }
+    };
+    for (const [c0, c1] of cuts) { if (c0 > p0) piece(p0, c0 - 1); segs.push({ type: 'pause', a: t(c0), b: t(c1) }); p0 = c1 + 1; }
+    if (p0 <= b) piece(p0, b);
+  }
+  // join neighbours: breathing within 2.5/min (weighted by length), slow with slow, calm with calm
+  const out = [];
+  for (const g of segs) { const p = out[out.length - 1];
+    if (p && p.type === g.type && g.a - p.b <= 1.5 * dt + 1e-9 && (g.type === 'calm' || g.type === 'slow' || g.type === 'pause' || (g.type === 'breathing' && Math.abs(p.rate - g.rate) <= 2.5))) {
+      if (g.rate !== undefined) { const wa = p.b - p.a, wb = g.b - g.a; p.rate = (p.rate * wa + g.rate * wb) / (wa + wb); p.depth = (p.depth * wa + g.depth * wb) / (wa + wb); p.R = (p.R * wa + g.R * wb) / (wa + wb); }
+      p.b = g.b; } else out.push({ ...g }); }
+  // deep breaths: single swings ≥ 2× the usual breath depth (peak→trough→peak, hysteresis = the smallest breath)
+  const deep = [], br = out.filter(g => g.type === 'breathing'), usual = br.length ? median(br.map(g => g.depth)) : 0;
+  if (usual > 0) for (const [a, b, m] of runs) { if (m) continue; const ex = []; let dir = 0, cand = a, mx = a, mn = a;
+    for (let i = a + 1; i <= b; i++) {
+      if (dir === 0) { if (y[i] > y[mx]) mx = i; if (y[i] < y[mn]) mn = i; if (y[mx] - y[mn] >= minB) { if (mx > mn) { ex.push({ i: mn, hi: 0 }); dir = 1; cand = mx; } else { ex.push({ i: mx, hi: 1 }); dir = -1; cand = mn; } } }
+      else if (dir === 1) { if (y[i] > y[cand]) cand = i; else if (y[cand] - y[i] >= minB) { ex.push({ i: cand, hi: 1 }); dir = -1; cand = i; } }
+      else { if (y[i] < y[cand]) cand = i; else if (y[i] - y[cand] >= minB) { ex.push({ i: cand, hi: 0 }); dir = 1; cand = i; } } }
+    for (let q = 0; q + 2 < ex.length; q++) if (ex[q].hi && !ex[q + 1].hi && ex[q + 2].hi) { const p1 = ex[q].i, tr = ex[q + 1].i, p2 = ex[q + 2].i, per = (p2 - p1) * dt, dpt = (y[p1] + y[p2]) / 2 - y[tr];
+      if (per >= 2 && per <= 20 && dpt >= 2 * usual && dpt >= 3 * minB) deep.push({ a: t(p1), b: t(p2), at: t(tr), depth: dpt }); } }
+  return { segs: out, deep, usual, typical, thr };
+}
 
 // ---------------- contact mode: phone resting on the chest or belly; breathing from how it tilts (no sound) ----------------
 // Each breath tilts a phone lying on the body by a fraction of a degree to a few degrees. The gyroscope measures that rotation
@@ -586,7 +651,7 @@ class Tracker {
   }
 }
 
-return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, makeChirp, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
+return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, breathTimeline, makeChirp, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
 })();
 if (typeof module !== 'undefined') module.exports = Sonar;
 

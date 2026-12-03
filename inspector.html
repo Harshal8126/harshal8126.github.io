@@ -25,10 +25,29 @@
   #status { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
   .nums { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
   input[type=range] { width: 100%; }
+  #brBox { border-left: 4px solid var(--blue); }
+  #brBox.empty .plot, #brBox.empty .key, #brBox.empty .read, #brBox.empty .tl, #brBox.empty .row, #brBox.empty .what, #brBox.empty details { display: none; }
+  #brHead { font-size: 17px; font-weight: 600; margin: 2px 0; }
+  #brSub { font-size: 13px; color: var(--text2); }
+  .tl { font-size: 13px; margin: 4px 0; }
+  .tl div { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px solid #f0f0f0; }
+  .tl .tm { font-family: ui-monospace, monospace; font-size: 12px; color: var(--text2); min-width: 84px; }
+  .tl .sw { width: 10px; min-width: 10px; border-radius: 2px; margin: 2px 0; }
+  .tl b { font-weight: 600; }
 </style>
 </head>
 <body>
 <h1>Sonar inspector – see what the sonar sees</h1>
+<div class="box empty" id="brBox">
+  <div id="brHead">Breathing: press Record, or open a recording – the result shows up here.</div>
+  <div id="brSub"></div>
+  <div class="plot" style="margin-top:4px"><canvas id="cb" style="height:150px"></canvas><canvas class="ov" id="cbo"></canvas></div>
+  <div class="key" id="brKey"><i style="background:#cfe3fb;height:10px"></i>breathing <i style="background:#fbe3cf;height:10px"></i>movement <i style="background:#e4e4e4;height:10px"></i>no breathing movement <i style="background:#ebe3f7;height:10px"></i>slow waves</div>
+  <div class="read" id="rb"></div>
+  <div class="tl" id="brTl"></div>
+  <div class="row" style="margin:2px 0"><span id="brFocus" class="what" style="flex:1;margin:0"></span><button id="brBack" style="display:none;font-size:13px;padding:4px 10px">Back to the breathing echo</button></div>
+  <details class="what"><summary>How this is worked out</summary>While recording this runs the main page’s analysis (it confirms someone after about 12 s of calm breathing plus 6 s). Afterwards it looks back over the whole recording: each calm stretch is cut into ~12 s windows and the best rhythm at 8–30/min is found (“rhythm clarity” = how much of the movement it explains); movement is marked as in the main page; “no breathing movement” = 5 s or more below 30% of the usual movement.</details>
+</div>
 
 <div class="box">
   <div class="row"><b>Open a recording:</b> <input type="file" id="file" accept=".wav,audio/wav"></div>
@@ -47,6 +66,7 @@
   </div>
   <div id="status">Open a WAV saved by the sonar page (“Save WAV”), or press Record (phone media volume up, phone still).</div>
 </div>
+
 
 <h2>1. The beep we send</h2>
 <div class="what">A 10 ms “chirp”: its pitch sweeps up through the band. Top: the sound wave. Bottom: pitch over time (darker = louder).</div>
@@ -101,6 +121,563 @@
 <div class="nums" id="n7"></div>
 
 <!-- ================= core (no DOM; also run by the Node test) ================= -->
+<script id="sonar-core">
+// the breathing engine of the main sonar page (sonar.html), copied unchanged so both pages analyse the same way
+const Sonar = (() => {
+'use strict';
+const TAU = 2 * Math.PI;
+
+// ---------------- basic tools (same maths as the inspector) ----------------
+class FFT {
+  constructor(n) {
+    this.n = n; this.cos = new Float64Array(n / 2); this.sin = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) { this.cos[i] = Math.cos(-TAU * i / n); this.sin[i] = Math.sin(-TAU * i / n); }
+    this.rev = new Uint32Array(n);
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; this.rev[i] = j; }
+  }
+  fwd(re, im) {
+    const n = this.n, rev = this.rev;
+    for (let i = 1; i < n; i++) { const j = rev[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const half = len >> 1, step = n / len;
+      for (let i = 0; i < n; i += len) for (let k = 0; k < half; k++) {
+        const wr = this.cos[k * step], wi = this.sin[k * step], a = i + k, b = a + half;
+        const xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+      }
+    }
+  }
+}
+const ffts = {}; const getFFT = n => ffts[n] || (ffts[n] = new FFT(n));
+function median(a) { const b = Array.from(a).sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : 0.5 * (b[n / 2 - 1] + b[n / 2])) : 0; }
+
+function parseWav(buf) {
+  const v = new DataView(buf), tag = o => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (v.byteLength < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a WAV file');
+  let o = 12, fmt = null, data = null, meta = null;
+  while (o + 8 <= v.byteLength) {
+    const id = tag(o), n = v.getUint32(o + 4, true), b = o + 8;
+    if (id === 'fmt ') fmt = { format: v.getUint16(b, true), ch: v.getUint16(b + 2, true), fs: v.getUint32(b + 4, true), bits: v.getUint16(b + 14, true) };
+    else if (id === 'data') data = { off: b, len: Math.min(n, v.byteLength - b) };
+    else if (id === 'LIST' && b + 4 <= v.byteLength && tag(b) === 'INFO') {
+      let p = b + 4;
+      while (p + 8 <= Math.min(b + n, v.byteLength)) {
+        const sid = tag(p), sn = v.getUint32(p + 4, true);
+        if (sid === 'ICMT') { try { meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, p + 8, Math.min(sn, v.byteLength - p - 8))).replace(/\0+$/, '').trim()); } catch (e) { } }
+        p += 8 + sn + (sn & 1);
+      }
+    }
+    o = b + n + (n & 1);
+  }
+  if (!fmt || !data) throw new Error('WAV has no audio data');
+  const bps = fmt.bits / 8, frames = Math.floor(data.len / (bps * fmt.ch)), x = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) { const p = data.off + i * bps * fmt.ch; x[i] = fmt.bits === 16 ? v.getInt16(p, true) / 32768 : fmt.format === 3 ? v.getFloat32(p, true) : v.getInt32(p, true) / 2147483648; }
+  return { fs: fmt.fs, x, meta };
+}
+function makeWav(x, fs, meta) {
+  const n = x.length, pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(x[i] * 32767)));
+  let mj = JSON.stringify(meta); if (mj.length % 2) mj += ' ';
+  const mb = new TextEncoder().encode(mj), listLen = 4 + 8 + mb.length, buf = new ArrayBuffer(44 + pcm.byteLength + 8 + listLen), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, buf.byteLength - 8, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, fs, true); v.setUint32(28, fs * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, pcm.byteLength, true); new Int16Array(buf, 44, n).set(pcm);
+  const o = 44 + pcm.byteLength; str(o, 'LIST'); v.setUint32(o + 4, listLen, true); str(o + 8, 'INFO'); str(o + 12, 'ICMT'); v.setUint32(o + 16, mb.length, true); new Uint8Array(buf, o + 20, mb.length).set(mb);
+  return buf;
+}
+// The beep: 10 ms Hann-windowed linear chirp; tr/ti = its complex (analytic) version for the matched filter
+function makeChirp(fs, f0, f1, ms) {
+  const M = Math.round(ms / 1000 * fs), play = new Float32Array(M), tr = new Float64Array(M), ti = new Float64Array(M), k2 = (f1 - f0) / (ms / 1000);
+  for (let k = 0; k < M; k++) { const t = k / fs, w = 0.5 - 0.5 * Math.cos(TAU * k / (M - 1)), ph = TAU * (f0 * t + 0.5 * k2 * t * t); play[k] = w * Math.cos(ph); tr[k] = play[k]; ti[k] = w * Math.sin(ph); }
+  return { M, play, tr, ti, f0, f1, ms };
+}
+// Matched filter y[n] = Σ x[n+k]·conj(s[k]) (FFT overlap-save)
+function matchedFilter(x, ch) {
+  const M = ch.M; let N = 8192; while (N < 4 * M) N *= 2;
+  const F = getFFT(N), key = 'S' + N; if (!ch[key]) { const SR = new Float64Array(N), SI = new Float64Array(N); SR.set(ch.tr); SI.set(ch.ti); F.fwd(SR, SI); ch[key] = [SR, SI]; }
+  const [SR, SI] = ch[key], yr = new Float32Array(x.length), yi = new Float32Array(x.length), br = new Float64Array(N), bi = new Float64Array(N), V = N - M + 1;
+  for (let p = 0; p < x.length; p += V) {
+    for (let i = 0; i < N; i++) { br[i] = p + i < x.length ? x[p + i] : 0; bi[i] = 0; }
+    F.fwd(br, bi);
+    for (let i = 0; i < N; i++) { const a = br[i], b = bi[i], c = SR[i], d = SI[i]; br[i] = a * c + b * d; bi[i] = -(b * c - a * d); }
+    F.fwd(br, bi);
+    for (let n = 0; n < V && p + n < x.length; n++) { yr[p + n] = br[n] / N; yi[p + n] = -bi[n] / N; }
+  }
+  return { yr, yi };
+}
+
+
+// Beep interval in whole samples that is a multiple of every common audio block size (128…1024 and 10/20 ms bursts),
+// so every beep starts at the same position inside the phone's processing blocks and is treated identically.
+function gcdI(a, b) { while (b) [a, b] = [b, a % b]; return a; }
+function alignedInterval(fs, target) {
+  const burst = fs % 50 === 0 ? fs / 50 : 1, step0 = 1024 / gcdI(1024, burst) * burst;   // lcm(1024, 20 ms)
+  const step = step0 / fs <= 0.5 ? step0 : 1024;
+  return Math.max(step, Math.round(target * fs / step) * step);
+}
+// Beep-to-beep consistency: does any repeating difference between beeps (period 2–8) stand out from the noise?
+// For each period p, the spread of the per-class means (beep index mod p) of a complex echo series, divided by the spread expected from noise alone.
+function beepPattern(series) {   // series: array of [re, im] per beep
+  const n = series.length; if (n < 24) return null; let best = { p: 0, x: 0 };
+  let sc = 0; for (let i = 1; i < n; i++) sc += (series[i][0] - series[i - 1][0]) ** 2 + (series[i][1] - series[i - 1][1]) ** 2;
+  const sig = Math.sqrt(sc / (2 * (n - 1)));
+  for (let p = 2; p <= 8; p++) {
+    let mr = 0, mi = 0; for (const s of series) { mr += s[0]; mi += s[1]; } mr /= n; mi /= n;
+    const cr = new Float64Array(p), ci = new Float64Array(p), cc = new Float64Array(p);
+    series.forEach((s, i) => { cr[i % p] += s[0]; ci[i % p] += s[1]; cc[i % p]++; });
+    let sp = 0; for (let j = 0; j < p; j++) sp += (cr[j] / cc[j] - mr) ** 2 + (ci[j] / cc[j] - mi) ** 2; sp = Math.sqrt(sp / p);
+    const x = sp / (sig / Math.sqrt(n / p) + 1e-30); if (x > best.x) best = { p, x };
+  }
+  return best;   // x ≲ 2: nothing beyond noise; x ≥ 3: a real repeating difference
+}
+
+// ---------------- live engine: one echo profile per beep ----------------
+class Live {
+  constructor(o) {
+    this.fs = o.fs; this.f0 = o.f0; this.f1 = o.f1; this.every = o.every || 0.3; this.maxRange = o.maxRange || 3; this.gap = o.gapM || 0; this.windowS = o.windowS || 60; this.c = 343;
+    const fs = this.fs; this.ch = makeChirp(fs, this.f0, this.f1, 10); this.M = this.ch.M; this.E = Math.round(this.every * fs);
+    this.fc = (this.f0 + this.f1) / 2; this.wc = TAU * this.fc / fs; this.lambda = this.c / this.fc;
+    this.lagMax = Math.floor((2 * this.maxRange - this.gap) / this.c * fs); this.lagMin = Math.max(1, Math.ceil((2 * 0.15 - this.gap) / this.c * fs)); this.K = this.lagMax + 1;
+    this.pre = Math.round(0.015 * fs); this.w10 = Math.round(0.010 * fs); this.segLen = this.pre + this.E + this.lagMax + 2 * this.M + 4;
+    this.R = Math.max(4 * fs, 2 * this.segLen); this.ring = new Float32Array(this.R); this.now = null;
+    this.beeps = []; this.offs = []; this.off = null; this.hist = []; this.index = 0; this.lastAnaT = -1e9;
+    // mode: 'room' = whole room up to max range, up to 3 people; 'near' = only 15–80 cm, one person (the nearest breather),
+    // phone shakes are left out instead of restarting (for crowds and travel)
+    this.mode = o.mode || 'room'; this.slotMaxM = this.mode === 'near' ? NEAR_MAX_M : Infinity; this.maxPeople = this.mode === 'near' ? 1 : 3;
+    this.unit = 'mm'; this.stillMin = 0.06; this.stillMax = 0.15; this.minBreath = 0.12; this.joltRun = 0;
+    this.wasMoving = false; this.settle = 0; this.tracker = new Tracker(this); this.result = { status: 'collecting', slots: [] };
+    this.onCycle = null; this.onAnalysis = null; this.motionQuery = null;
+  }
+  dist(k) { return (this.c * k / this.fs + this.gap) / 2; }
+  lagOf(d) { return (2 * d - this.gap) / this.c * this.fs; }
+  addBeep(F) { this.beeps.push(F); }
+  feed(x, frame) {
+    if (this.now === null) this.now = frame !== undefined ? frame : 0;
+    if (frame !== undefined && frame !== this.now) {
+      if (frame > this.now) { const gap = Math.min(frame - this.now, this.fs); for (let i = 0; i < gap; i++) this.ring[(this.now + i) % this.R] = 0; this.now = frame; }
+      else { const skip = this.now - frame; if (skip >= x.length) return; x = x.subarray(skip); }
+    }
+    for (let i = 0; i < x.length; i++) this.ring[(this.now + i) % this.R] = x[i];
+    this.now += x.length;
+    while (this.beeps.length && this.now >= this.beeps[0] - this.pre + this.segLen) {
+      const F = this.beeps.shift(); if (F - this.pre < this.now - this.R) continue; this._cycle(F);
+    }
+  }
+  _zAt(yr, yi, t, out) {
+    const n = Math.floor(t), f = t - n, a = -((this.wc * n) % TAU), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(a - this.wc), sb = Math.sin(a - this.wc);
+    const r0 = yr[n] * ca - yi[n] * sa, i0 = yr[n] * sa + yi[n] * ca, r1 = yr[n + 1] * cb - yi[n + 1] * sb, i1 = yr[n + 1] * sb + yi[n + 1] * cb;
+    out[0] = r0 + f * (r1 - r0); out[1] = i0 + f * (i1 - i0); return out;
+  }
+  _cycle(F) {
+    const fs = this.fs, seg = new Float32Array(this.segLen), s0 = F - this.pre;
+    for (let i = 0; i < this.segLen; i++) { const fr = s0 + i; seg[i] = fr >= 0 ? this.ring[fr % this.R] : 0; }
+    const { yr, yi } = matchedFilter(seg, this.ch), P2 = n => yr[n] * yr[n] + yi[n] * yi[n];
+    const smp = []; for (let n = 0; n < this.segLen - this.M; n += 5) smp.push(P2(n)); const floor = Math.max(median(smp), 1e-20);
+    // direct path: the strongest matched-filter peak in this beep's interval (it is 50–75 dB above noise, nothing else comes close).
+    // The playback→mic delay may jump (Android audio buffers: steps of a few ms); echoes are measured relative to it, so that's harmless.
+    let a = 1, b = Math.min(this.segLen - this.lagMax - 4, this.pre + this.E - 1);
+    let idx = a; for (let n = a; n <= b; n++) if (P2(n) > P2(idx)) idx = n;
+    const em = Math.sqrt(P2(idx - 1)), e0 = Math.sqrt(P2(idx)), ep = Math.sqrt(P2(idx + 1)), den = em - 2 * e0 + ep;
+    const t0 = idx + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (em - ep) / den)) : 0);
+    const zd = this._zAt(yr, yi, t0, [0, 0]), A0 = Math.hypot(zd[0], zd[1]), inv = 1 / (A0 * A0), snr = 10 * Math.log10(A0 * A0 / floor), offset = t0 - this.pre;
+    this.snrs = this.snrs || []; this.snrs.push(snr); if (this.snrs.length > 30) this.snrs.shift();
+    const medSnr = median(this.snrs), jumped = this.off !== null && Math.abs(offset - this.off) > 0.0025 * fs;
+    const bad = snr < 20 || (jumped && snr < medSnr - 15);   // weak, or a much weaker peak somewhere unexpected = beep masked
+    if (snr >= 20) {
+      this.offs.push(offset); if (this.offs.length > 15) this.offs.shift();
+      if (this.offs.length >= 5) { // circular median-ish: mean angle of offsets modulo the beep interval
+        let sx = 0, sy = 0; for (const v of this.offs) { sx += Math.cos(TAU * v / this.E); sy += Math.sin(TAU * v / this.E); }
+        let m = Math.atan2(sy, sx) / TAU * this.E; if (m < 0) m += this.E; this.off = m;
+      }
+    }
+    const K = this.K, pr = new Float32Array(K), pi = new Float32Array(K), mag = new Float32Array(K), z = [0, 0];
+    for (let k = 0; k < K; k++) { this._zAt(yr, yi, t0 + k, z); pr[k] = (z[0] * zd[0] + z[1] * zd[1]) * inv; pi[k] = (z[1] * zd[0] - z[0] * zd[1]) * inv; mag[k] = Math.hypot(pr[k], pi[k]); }
+    const res = { index: this.index++, F, t: F / fs, A0, snr, nRel: Math.sqrt(floor) / A0, bad, latencyMs: (offset / fs) * 1000, pr, pi, mag, warn: [] };
+    if (bad) res.warn.push(snr < 20 ? 'weak beep' : 'beep masked by noise');
+    // phone movement (motion sensors only)
+    const mq = this.motionQuery ? this.motionQuery() : null; res.motion = mq;
+    if (this.mode === 'near') {
+      // near mode (crowds, travel): a shake marks this beep as movement for every echo and is left out of the rhythm;
+      // only a sustained move (≥ 3 s, the phone was repositioned) restarts history and people
+      if (mq && mq.avail && mq.jolt) { res.jolt = true; this.joltRun++; res.warn.push('phone shaking – those beeps are left out'); }
+      else { if (this.joltRun * this.every >= 3) { this.hist = []; this.tracker.phoneMoved(res.t); this.settle = 3; res.phoneMoved = true; res.warn.push('phone moved – restarting'); } this.joltRun = 0; }
+    } else if (mq && mq.avail && mq.moving) { res.phoneMoving = true; this.wasMoving = true; res.warn.push('phone moving – paused'); }
+    else if (this.wasMoving) { this.wasMoving = false; this.hist = []; this.tracker.phoneMoved(res.t); this.settle = 3; res.phoneMoved = true; res.warn.push('phone moved – restarting'); }
+    if (!res.phoneMoving) {
+      if (this.settle > 0) this.settle--; else this.hist.push(res);
+      while (this.hist.length && this.hist[0].t < res.t - this.windowS) this.hist.shift();
+    }
+    if (this.onCycle) this.onCycle(res);
+    if (res.t - this.lastAnaT >= 1) {
+      this.lastAnaT = res.t; this.result = analyzeBreathing(this.hist, this, this.tracker.people.map(p => p.k)); this.tracker.update(this.result, res.t);
+      if (this.onAnalysis) this.onAnalysis(this.result);
+    }
+  }
+}
+
+// ---------------- breathing analysis over the last ≤ 60 s ----------------
+// Band-pass: subtract a 10 s centred moving average (removes drift), then a ~0.9 s moving average (removes jitter).
+function movAvg(x, half) { const n = x.length, o = new Float64Array(n); let s = 0, a = 0, b = -1;
+  for (let i = 0; i < n; i++) { const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half); while (b < hi) s += x[++b]; while (a < lo) s -= x[a++]; o[i] = s / (hi - lo + 1); } return o; }
+function bandpass(d, dt) { const hp = Float64Array.from(d, (v, i) => v), ma = movAvg(d, Math.round(5 / dt)); for (let i = 0; i < d.length; i++) hp[i] -= ma[i]; return movAvg(hp, Math.max(1, Math.floor(0.45 / dt))); }
+// how much the band-pass shrinks a sinusoid at f Hz (moving averages of N samples: gain sin(πfNdt)/(N·sin(πfdt))); used to report unfiltered depth
+function bpGain(f, dt) { const ma = N => { const a = Math.PI * f * dt; return Math.abs(a) < 1e-9 ? 1 : Math.sin(N * a) / (N * Math.sin(a)); };
+  return Math.max(0.2, (1 - ma(2 * Math.round(5 / dt) + 1)) * ma(2 * Math.max(1, Math.floor(0.45 / dt)) + 1)); }
+// best sinusoid in 6–30 /min over a stretch: rate, peak-to-peak and share of variance explained
+function rhythm(y, dt) {
+  const n = y.length; let mu = 0; for (const v of y) mu += v; mu /= n; let vr = 0; for (const v of y) vr += (v - mu) ** 2; vr /= n;
+  let best = { p: 0, f: 0 }; const T = n * dt, F0 = 8 / 60, F1 = 30 / 60, P = [];
+  for (let f = F0; f <= F1 + 1e-9; f += 0.0025) { let sr = 0, si = 0; for (let i = 0; i < n; i++) { const a = TAU * f * i * dt; sr += (y[i] - mu) * Math.cos(a); si += (y[i] - mu) * Math.sin(a); } const p = sr * sr + si * si; P.push(p); if (p > best.p) best = { p, f }; }
+  const amp = 2 * Math.sqrt(best.p) / n;   // sinusoid amplitude
+  // sharpness: peak vs the median of the band outside its own main lobe (|f − best| > 1/T), so it means the same for 12 s and 20 s windows
+  const out = []; P.forEach((p, i) => { if (Math.abs(F0 + i * 0.0025 - best.f) > 1 / T) out.push(p); });
+  return { rate: 60 * best.f, ppMm: 2 * amp / bpGain(best.f, dt), R: vr > 0 ? Math.min(1, amp * amp / 2 / vr) : 0, sharp: best.p / Math.max(1e-30, median(out.length ? out : P)), edge: best.f < F0 + 0.006 || best.f > F1 - 0.006, T };
+}
+const rms = a => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / Math.max(1, a.length));
+function corr(a, b) { const n = Math.min(a.length, b.length); let ma = 0, mb = 0; for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; } ma /= n; mb /= n; let s = 0, sa = 0, sb = 0; for (let i = 0; i < n; i++) { s += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; } return s / Math.sqrt(sa * sb + 1e-30); }
+
+// Movement detection and rhythm window (explicit, measured on real recordings):
+//   breathing changes an echo by ≤ ~0.85 mm rms from beep to beep (deep breath ~0.6, normal 0.2–0.35);
+//   body movement, people walking, crowds: 1–3.5 mm rms with jumps > λ/8. So a beep is 'disturbed' if its step > λ/8
+//   or the rolling (±3 beeps) step rms > 1 mm (scaled up for longer wavelengths), padded by 1.5 s each side.
+//   Rhythm is judged only on the latest undisturbed stretch: its last ≤ 20 s, once it is ≥ 12 s long and holds ≥ 2.5 breaths
+//   (so slow rates need longer: 9/min needs 17 s).
+const MIN_CLEAN = 12, WIN = 20, PAD_S = 1.5, NEAR_MAX_M = 0.8;
+
+function analyzeBreathing(H, L, extraKs) {
+  const n = H.length; if (n < 2) return { status: 'collecting', slots: [], have: 0 };
+  const T = H[n - 1].t - H[0].t; if (T < MIN_CLEAN) return { status: 'collecting', slots: [], have: T };
+  const dt = T / (n - 1), K = L.K, lmm = L.lambda * 1000, thrStep = lmm / 8, thrRoll = Math.max(1, lmm / 18.5), pad = Math.round(PAD_S / dt), nWin = Math.round(WIN / dt) + 1;
+  // bad cycles: hold the last good profile (explicit approximation)
+  const src = []; let last = H.find(h => !h.bad) || H[0]; for (const h of H) { if (!h.bad) last = h; src.push(last); }
+  // echo slots: peaks of the mean echo strength ≥ 12 dB above noise
+  // median (not mean) strength per distance, so a few loud seconds (a hand near the phone) don't decide which echoes exist
+  const mm = new Float64Array(K), col = new Float32Array(n);
+  for (let k = 0; k < K; k++) { for (let i = 0; i < n; i++) col[i] = src[i].mag[k]; col.sort(); mm[k] = n % 2 ? col[n >> 1] : 0.5 * (col[n / 2 - 1] + col[n / 2]); }
+  const nRel = median(src.map(h => h.nRel)), slots = [];
+  const n4 = Math.min(n, Math.round(4 / dt) + 1), n3 = Math.round(3 / dt);
+  const jolts = []; H.forEach((h, i) => { if (h.jolt) jolts.push(i); });   // near mode: beeps while the phone shook = movement on every echo
+  const evalK = (k, peak) => {
+    const re = Float64Array.from(src, h => h.pr[k]), im = Float64Array.from(src, h => h.pi[k]);
+    const d = new Float64Array(n); let prev = null, off = 0; const k2mm = -L.lambda / (4 * Math.PI) * 1000;
+    for (let i = 0; i < n; i++) { const a = Math.atan2(im[i], re[i]); if (prev !== null) { const dd = a - prev; if (dd > Math.PI) off -= TAU; else if (dd < -Math.PI) off += TAU; } prev = a; d[i] = (a + off) * k2mm; }
+    // disturbed beeps (big step, or fast movement over ±3 beeps), padded by 1.5 s
+    const st = new Float64Array(n); for (let i = 1; i < n; i++) st[i] = Math.abs(d[i] - d[i - 1]);
+    const dis = new Uint8Array(n), roll = new Float64Array(n);
+    for (let i = 1; i < n; i++) { let s = 0, c = 0; for (let j = Math.max(1, i - 3); j <= Math.min(n - 1, i + 3); j++) { s += st[j] * st[j]; c++; } roll[i] = Math.sqrt(s / c); }
+    // a steady deep breather moves faster than 1 mm/beep all the time: the limit rises to 2.5× this echo's own usual pace (30th percentile)
+    const rs = Array.from(roll.subarray(1)).sort((a, b) => a - b), thrK = Math.max(thrRoll, 2.5 * (rs[Math.floor(0.3 * (rs.length - 1))] || 0));
+    for (let i = 1; i < n; i++) if (st[i] > thrStep || roll[i] > thrK) for (let j = Math.max(0, i - pad); j <= Math.min(n - 1, i + pad); j++) dis[j] = 1;
+    for (const i of jolts) for (let j = Math.max(0, i - pad); j <= Math.min(n - 1, i + pad); j++) dis[j] = 1;
+    // band-pass each stretch separately, so movement never leaks into the quiet stretches next to it
+    const y = new Float64Array(n); let runStart = 0;
+    for (let i = 0; i < n;) { let j = i; while (j + 1 < n && dis[j + 1] === dis[i]) j++; y.set(bandpass(d.subarray(i, j + 1), dt), i); runStart = i; i = j + 1; }
+    const disturbedNow = dis[n - 1] === 1, cleanS = disturbedNow ? 0 : (n - 1 - runStart) * dt;
+    const yw = y.subarray(disturbedNow ? n - Math.min(n, nWin) : Math.max(runStart, n - nWin)), rh = rhythm(yw, dt);
+    const r4 = y.subarray(disturbedNow ? n - n4 : Math.max(runStart, n - n4));
+    let moving4 = 0; for (let i = n - n4; i < n; i++) moving4 += dis[i]; moving4 /= n4;
+    return { k, peak, distCm: L.dist(k) * 100, db: 20 * Math.log10(mm[k]), snrDb: 20 * Math.log10(mm[k] / nRel), d, y, yw, dis, disturbedNow, cleanS,
+      runStartT: H[runStart].t, rms4: rms(r4), canBeStill: !disturbedNow && n - runStart >= n3, rms20: rms(yw), moving4, ...rh,
+      rhythmic: peak && !disturbedNow && cleanS >= MIN_CLEAN && Math.min(cleanS, WIN) * rh.rate / 60 >= 2.5 && rh.R >= 0.4 && rh.ppMm >= 0.25 && rh.sharp >= 6 && !rh.edge };
+  };
+  const byK = {};
+  const kTop = Math.min(K - 1, isFinite(L.slotMaxM) ? Math.floor(L.lagOf(L.slotMaxM)) + 1 : K - 1);   // near mode: nothing beyond 80 cm
+  for (let k = Math.max(L.lagMin, 1); k < kTop; k++) if (mm[k] > mm[k - 1] && mm[k] >= mm[k + 1] && mm[k] > 4 * nRel) { const sl = evalK(k, true); slots.push(sl); byK[k] = sl; }
+  for (const k of extraKs || []) if (!byK[k] && k >= 1 && k < K - 1) byK[k] = evalK(k, false);   // people's own echoes, even if not a peak now
+  // whole scene: share of solid echoes (≥ 20 dB above noise, so noise can't look like movement) moving now; the tracker turns this into 'too much movement around'
+  const solid = slots.filter(s => s.snrDb >= 20), nMov = solid.filter(s => s.disturbedNow).length, movShare = solid.length >= 3 ? nMov / solid.length : 0;
+  // diagnostic: is there any repeating beep-to-beep difference on the strongest echo? (should be none with aligned beeps)
+  const strongest = slots.reduce((b, x) => (!b || x.db > b.db ? x : b), null);
+  const pattern = strongest ? beepPattern(src.map(h => [h.pr[strongest.k], h.pi[strongest.k]])) : null;
+  return { status: 'ok', slots, byK, n, dt, T, t0: H[0].t, tEnd: H[n - 1].t, pattern, nRel, nMov, nSolid: solid.length, movShare };
+}
+const tailCorr = (a, b) => { const m = Math.min(a.length, b.length); return m < 8 ? 0 : corr(a.subarray(a.length - m), b.subarray(b.length - m)); };
+
+// ---------------- timeline: what one echo did over a recording, in plain segments (for review, in hindsight) ----------------
+// Unlike the live analysis, which must wait for 12 s of calm plus 6 s to confirm, this looks back over the whole recording:
+//  - movement: the stretches marked as movement (same rule as live), with how far the echo moved (mm or °);
+//  - no breathing movement: ≥ 5 s where the rolling 3 s rms stays below 30% of the usual (the person's usual if known),
+//    or that the live analysis reported as a pause;
+//  - the rest of each calm stretch is cut into windows of about 12 s (at least 6 s); in each, the best sinusoid at 8–30/min:
+//    breathing if it explains ≥ 35% of the movement and is ≥ 2 smallest breaths (0.24 mm / 0.06°) peak-to-peak and not at the
+//    band edge; otherwise slow waves if a 3–8/min sinusoid explains ≥ 40% and is ≥ 0.5 mm (0.1°) – slow deep breaths or swaying;
+//    otherwise calm, no clear rhythm. Neighbouring breathing windows within 2.5/min of each other are joined;
+//  - deep breaths: single peak→trough→peak swings ≥ 2× the usual breath depth, listed where they happen.
+function fitSin(y, dt, fLo, fHi) {   // best single sinusoid between fLo and fHi (Hz) after removing the mean and a linear trend
+  const n = y.length, tm = (n - 1) / 2; let my = 0, sxy = 0, sxx = 0; for (let i = 0; i < n; i++) my += y[i] / n;
+  for (let i = 0; i < n; i++) { sxy += (i - tm) * (y[i] - my); sxx += (i - tm) ** 2; } const sl = sxx ? sxy / sxx : 0;
+  const z = Float64Array.from(y, (v, i) => v - my - sl * (i - tm)); let tot = 0; for (const v of z) tot += v * v;
+  let best = { R: 0, f: fLo, pp: 0 };
+  for (let f = fLo; f <= fHi + 1e-9; f += 0.0025) { let c = 0, s = 0, cc = 0, ss = 0, cs = 0; for (let i = 0; i < n; i++) { const a = TAU * f * i * dt, co = Math.cos(a), si = Math.sin(a); c += z[i] * co; s += z[i] * si; cc += co * co; ss += si * si; cs += co * si; }
+    const det = cc * ss - cs * cs; if (det <= 0) continue; const A = (c * ss - s * cs) / det, Bc = (s * cc - c * cs) / det, fit = A * c + Bc * s;
+    if (tot > 0 && fit / tot > best.R) best = { R: fit / tot, f, pp: 2 * Math.hypot(A, Bc) }; }
+  return { rate: best.f * 60, R: best.R, pp: best.pp, edge: best.f < fLo + 0.006 || best.f > fHi - 0.006 };
+}
+function breathTimeline(s, r, L, opt = {}) {
+  const y = s.y, dis = s.dis, dt = r.dt, n = y.length, t = i => r.t0 + i * dt, minB = L.minBreath ?? 0.12, deg = L.unit === '°';
+  const runs = []; for (let i = 0; i < n;) { let j = i; while (j + 1 < n && dis[j + 1] === dis[i]) j++; runs.push([i, j, dis[i]]); i = j + 1; }
+  // rolling 3 s rms inside calm stretches → usual level and pauses
+  const hw = Math.round(1.5 / dt), roll = new Float64Array(n).fill(NaN);
+  for (const [a, b, m] of runs) { if (m) continue; for (let i = a; i <= b; i++) { let q = 0, c = 0; for (let j = Math.max(a, i - hw); j <= Math.min(b, i + hw); j++) { q += y[j] * y[j]; c++; } roll[i] = Math.sqrt(q / c); } }
+  const calm = Array.from(roll).filter(v => !isNaN(v)).sort((p, q) => p - q), typical = opt.typical || (calm.length ? calm[Math.floor(0.65 * (calm.length - 1))] : 0);
+  const thr = Math.min(L.stillMax ?? 0.15, Math.max(L.stillMin ?? 0.06, 0.3 * typical));
+  const segs = [];
+  for (const [a, b, m] of runs) {
+    if (m) { let lo = Infinity, hi = -Infinity; for (let i = a; i <= b; i++) { lo = Math.min(lo, s.d[i]); hi = Math.max(hi, s.d[i]); } segs.push({ type: 'movement', a: t(a), b: t(b), size: hi - lo }); continue; }
+    // pauses inside this calm stretch, then the pieces between them
+    const q = i => roll[i] < thr || (opt.holds || []).some(h => t(i) >= h.start && t(i) <= h.end);   // the live analysis's pauses count too
+    const cuts = []; for (let i = a; i <= b;) { if (!q(i)) { i++; continue; } let j = i; while (j + 1 <= b && q(j + 1)) j++; if ((j - i) * dt >= 5) cuts.push([i, j]); i = j + 1; }
+    let p0 = a;
+    const piece = (i0, i1) => {   // a calm piece without pauses → windows of ~12 s
+      const len = (i1 - i0) * dt; if (len < 6) { if (len > 0) segs.push({ type: 'calm', a: t(i0), b: t(i1) }); return; }
+      const nw = Math.max(1, Math.round(len / 12)), wl = (i1 - i0 + 1) / nw;
+      for (let w = 0; w < nw; w++) { const w0 = i0 + Math.round(w * wl), w1 = Math.min(i1, i0 + Math.round((w + 1) * wl) - 1), seg = y.subarray(w0, w1 + 1);
+        const rh = fitSin(seg, dt, 8 / 60, 30 / 60), sl = fitSin(seg, dt, 3 / 60, 8 / 60), pp = rh.pp / bpGain(rh.rate / 60, dt);
+        if (rh.R >= 0.35 && pp >= 2 * minB && !rh.edge) segs.push({ type: 'breathing', a: t(w0), b: t(w1), rate: rh.rate, depth: pp, R: rh.R });
+        else if (sl.R >= 0.4 && sl.pp >= (deg ? 0.1 : 0.5)) segs.push({ type: 'slow', a: t(w0), b: t(w1), rate: sl.rate, depth: sl.pp, R: sl.R });
+        else segs.push({ type: 'calm', a: t(w0), b: t(w1) }); }
+    };
+    for (const [c0, c1] of cuts) { if (c0 > p0) piece(p0, c0 - 1); segs.push({ type: 'pause', a: t(c0), b: t(c1) }); p0 = c1 + 1; }
+    if (p0 <= b) piece(p0, b);
+  }
+  // join neighbours: breathing within 2.5/min (weighted by length), slow with slow, calm with calm
+  const out = [];
+  for (const g of segs) { const p = out[out.length - 1];
+    if (p && p.type === g.type && g.a - p.b <= 1.5 * dt + 1e-9 && (g.type === 'calm' || g.type === 'slow' || g.type === 'pause' || (g.type === 'breathing' && Math.abs(p.rate - g.rate) <= 2.5))) {
+      if (g.rate !== undefined) { const wa = p.b - p.a, wb = g.b - g.a; p.rate = (p.rate * wa + g.rate * wb) / (wa + wb); p.depth = (p.depth * wa + g.depth * wb) / (wa + wb); p.R = (p.R * wa + g.R * wb) / (wa + wb); }
+      p.b = g.b; } else out.push({ ...g }); }
+  // deep breaths: single swings ≥ 2× the usual breath depth (peak→trough→peak, hysteresis = the smallest breath)
+  const deep = [], br = out.filter(g => g.type === 'breathing'), usual = br.length ? median(br.map(g => g.depth)) : 0;
+  if (usual > 0) for (const [a, b, m] of runs) { if (m) continue; const ex = []; let dir = 0, cand = a, mx = a, mn = a;
+    for (let i = a + 1; i <= b; i++) {
+      if (dir === 0) { if (y[i] > y[mx]) mx = i; if (y[i] < y[mn]) mn = i; if (y[mx] - y[mn] >= minB) { if (mx > mn) { ex.push({ i: mn, hi: 0 }); dir = 1; cand = mx; } else { ex.push({ i: mx, hi: 1 }); dir = -1; cand = mn; } } }
+      else if (dir === 1) { if (y[i] > y[cand]) cand = i; else if (y[cand] - y[i] >= minB) { ex.push({ i: cand, hi: 1 }); dir = -1; cand = i; } }
+      else { if (y[i] < y[cand]) cand = i; else if (y[i] - y[cand] >= minB) { ex.push({ i: cand, hi: 0 }); dir = 1; cand = i; } } }
+    for (let q = 0; q + 2 < ex.length; q++) if (ex[q].hi && !ex[q + 1].hi && ex[q + 2].hi) { const p1 = ex[q].i, tr = ex[q + 1].i, p2 = ex[q + 2].i, per = (p2 - p1) * dt, dpt = (y[p1] + y[p2]) / 2 - y[tr];
+      if (per >= 2 && per <= 20 && dpt >= 2 * usual && dpt >= 3 * minB) deep.push({ a: t(p1), b: t(p2), at: t(tr), depth: dpt }); } }
+  return { segs: out, deep, usual, typical, thr };
+}
+
+// ---------------- contact mode: phone resting on the chest or belly; breathing from how it tilts (no sound) ----------------
+// Each breath tilts a phone lying on the body by a fraction of a degree to a few degrees. The gyroscope measures that rotation
+// directly and is not fooled by a vehicle speeding up or braking, so it is used when present: its rate (minus its median = bias)
+// is integrated to an angle per axis. Without a gyroscope, the tilt of the gravity direction (accelerometer) is used instead.
+// Samples are averaged into 0.1 s bins. The breathing axis is the main direction of the calm angle changes (principal component),
+// so it works however the phone lies. Movement = rotating faster than 5 °/s (or 2.5× the usual pace, for very deep breathing)
+// over ±0.5 s, or the gravity direction turning > 5° within 1 s (posture change, a jolt); 1.5 s each side is added.
+// Everything after that (calm stretches, rhythm, states, pauses, breaths) is the same as for the sonar, in degrees instead of mm.
+const C_DT = 0.1, C_ROT_ABS = 5, C_GRAV_JUMP = 5, C_GAP = 2;
+class Contact {
+  constructor(o = {}) {
+    this.mode = 'contact'; this.dt = C_DT; this.windowS = o.windowS || 60; this.hist = []; this.cur = null; this.lastAnaT = -1e9;
+    this.unit = '°'; this.stillMin = 0.02; this.stillMax = 0.15; this.minBreath = 0.03; this.maxPeople = 1; this.slotMaxM = Infinity;
+    this.tracker = new Tracker(this); this.result = { status: 'collecting', slots: [] }; this.onAnalysis = null; this.nSamples = 0; this.hasGyro = false; this.firstT = null;
+  }
+  // t in s; ag = acceleration including gravity [x,y,z] m/s²; rr = rotation rate [alpha,beta,gamma] °/s or null
+  push(t, ag, rr) {
+    if (!ag || ag.some(v => v == null || !isFinite(v))) return;
+    if (rr && rr.some(v => v == null || !isFinite(v))) rr = null;
+    this.nSamples++; if (this.firstT === null) this.firstT = t; this.lastT = t;
+    const b = Math.floor(t / this.dt);
+    if (this.cur && b !== this.cur.b) this._close(b);
+    if (!this.cur) this.cur = { b, n: 0, g: [0, 0, 0], w: [0, 0, 0], nw: 0, wmax: 0 };
+    const c = this.cur; c.n++; for (let k = 0; k < 3; k++) c.g[k] += ag[k];
+    if (rr) { c.nw++; this.hasGyro = true; for (let k = 0; k < 3; k++) c.w[k] += rr[k]; c.wmax = Math.max(c.wmax, Math.hypot(rr[0], rr[1], rr[2])); }
+  }
+  _close(nextB) {
+    const c = this.cur; this.cur = null;
+    const bin = { t: (c.b + 0.5) * this.dt, g: c.g.map(v => v / c.n), w: c.nw ? c.w.map(v => v / c.nw) : null, wmax: c.wmax, n: c.n };
+    const last = this.hist[this.hist.length - 1];
+    if (last && bin.t - last.t > C_GAP) { this.hist = []; this.tracker.phoneMoved(bin.t, 'sensor data paused – restarting'); }   // sensors stopped (screen off?)
+    else if (last) for (let tt = last.t + this.dt; tt < bin.t - this.dt / 2; tt += this.dt) this.hist.push({ ...last, t: tt, fill: true });   // short gaps: hold, marked as movement
+    this.hist.push(bin); while (this.hist.length && this.hist[0].t < bin.t - this.windowS) this.hist.shift();
+    if (this.onBin) this.onBin(bin);
+    if (bin.t - this.lastAnaT >= 1) { this.lastAnaT = bin.t; this.result = analyzeContact(this.hist, this); this.tracker.update(this.result, bin.t); if (this.onAnalysis) this.onAnalysis(this.result); }
+  }
+}
+function principal(cols, idx) { // main direction of the given columns over the given rows (3×3 or 2×2 covariance, power iteration)
+  const m = cols.length, C = Array.from({ length: m }, () => new Float64Array(m));
+  for (const i of idx) for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) C[a][b] += cols[a][i] * cols[b][i];
+  let v = Array.from({ length: m }, (_, a) => 1 + 0.1 * a);
+  for (let it = 0; it < 50; it++) { const w = C.map(row => row.reduce((s, x, b) => s + x * v[b], 0)), nn = Math.hypot(...w) || 1; v = w.map(x => x / nn); }
+  let big = 0; for (let a = 1; a < m; a++) if (Math.abs(v[a]) > Math.abs(v[big])) big = a; if (v[big] < 0) v = v.map(x => -x);   // stable sign
+  return v;
+}
+function analyzeContact(H, L) {
+  const n = H.length; if (n < 2) return { status: 'collecting', slots: [], have: 0 };
+  const T = H[n - 1].t - H[0].t; if (T < MIN_CLEAN) return { status: 'collecting', slots: [], have: T };
+  const dt = L.dt, pad = Math.round(PAD_S / dt), nWin = Math.round(WIN / dt) + 1, n4 = Math.min(n, Math.round(4 / dt) + 1), n3 = Math.round(3 / dt), D = Math.round(1 / dt), hw = Math.round(0.5 / dt);
+  const useGyro = H.filter(h => h.w).length >= 0.9 * n, dis = new Uint8Array(n), mark = i => { for (let j = Math.max(0, i - pad); j <= Math.min(n - 1, i + pad); j++) dis[j] = 1; };
+  // gravity direction (unit vector) per bin; a fast turn of it = posture change or jolt. For that check the direction is first
+  // averaged over ±0.25 s, so vehicle vibration (≈1 m/s² rms on the accelerometer) doesn't look like a turn.
+  const unit = g => { const m = Math.hypot(g[0], g[1], g[2]) || 1; return [g[0] / m, g[1] / m, g[2] / m]; }, u = H.map(h => unit(h.g));
+  const gs = [0, 1, 2].map(k => movAvg(Float64Array.from(H, h => h.g[k]), Math.round(0.25 / dt))), us = H.map((_, i) => unit([gs[0][i], gs[1][i], gs[2][i]]));
+  for (let i = D; i < n; i++) { const c = Math.max(-1, Math.min(1, us[i][0] * us[i - D][0] + us[i][1] * us[i - D][1] + us[i][2] * us[i - D][2])); if (Math.acos(c) * 180 / Math.PI > C_GRAV_JUMP) { mark(i); mark(i - D); } }
+  for (let i = 0; i < n; i++) if (H[i].fill) mark(i);
+  let cols, rotThr = null;
+  if (useGyro) {
+    const bias = [0, 1, 2].map(k => median(H.map(h => h.w[k]))), sp = H.map(h => Math.hypot(h.w[0] - bias[0], h.w[1] - bias[1], h.w[2] - bias[2]));
+    const roll = sp.map((_, i) => { let s = 0, c = 0; for (let j = Math.max(0, i - hw); j <= Math.min(n - 1, i + hw); j++) { s += sp[j] * sp[j]; c++; } return Math.sqrt(s / c); });
+    const rs = roll.slice().sort((a, b) => a - b); rotThr = Math.max(C_ROT_ABS, 2.5 * rs[Math.floor(0.3 * (n - 1))]);
+    for (let i = 0; i < n; i++) if (roll[i] > rotThr) mark(i);
+    cols = [0, 1, 2].map(k => { const a = new Float64Array(n); for (let i = 1; i < n; i++) a[i] = a[i - 1] + (H[i].w[k] - bias[k]) * dt; return a; });   // rotation angle, °
+  } else {
+    const u0 = [0, 1, 2].map(k => u.reduce((s, x) => s + x[k], 0)), m0 = Math.hypot(...u0); for (let k = 0; k < 3; k++) u0[k] /= m0;
+    const ref = Math.abs(u0[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], d = ref[0] * u0[0] + ref[1] * u0[1] + ref[2] * u0[2];
+    let e1 = [ref[0] - d * u0[0], ref[1] - d * u0[1], ref[2] - d * u0[2]]; const m1 = Math.hypot(...e1); e1 = e1.map(x => x / m1);
+    const e2 = [u0[1] * e1[2] - u0[2] * e1[1], u0[2] * e1[0] - u0[0] * e1[2], u0[0] * e1[1] - u0[1] * e1[0]];
+    cols = [e1, e2].map(e => Float64Array.from(u, x => Math.asin(Math.max(-1, Math.min(1, x[0] * e[0] + x[1] * e[1] + x[2] * e[2]))) * 180 / Math.PI));   // tilt, °
+  }
+  // band-pass each calm / moving stretch on its own (as for the echoes), per axis
+  const bp = cols.map(() => new Float64Array(n)); let runStart = 0;
+  for (let i = 0; i < n;) { let j = i; while (j + 1 < n && dis[j + 1] === dis[i]) j++; cols.forEach((c, a) => bp[a].set(bandpass(c.subarray(i, j + 1), dt), i)); runStart = i; i = j + 1; }
+  // breathing axis from the calm bins of the last ≤ 20 s (all bins if none are calm)
+  let idx = []; for (let i = Math.max(0, n - nWin); i < n; i++) if (!dis[i]) idx.push(i); if (idx.length < 10) idx = Array.from({ length: n }, (_, i) => i);
+  const v = principal(bp, idx), y = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0; for (let a = 0; a < bp.length; a++) s += v[a] * bp[a][i]; y[i] = s; }
+  const disturbedNow = dis[n - 1] === 1, cleanS = disturbedNow ? 0 : (n - 1 - runStart) * dt;
+  const yw = y.subarray(disturbedNow ? n - Math.min(n, nWin) : Math.max(runStart, n - nWin)), rh = rhythm(yw, dt), r4 = y.subarray(disturbedNow ? n - n4 : Math.max(runStart, n - n4));
+  const slot = { k: 0, peak: true, distCm: 0, db: 0, snrDb: 99, y, yw, dis, disturbedNow, cleanS, runStartT: H[runStart].t, rms4: rms(r4), canBeStill: !disturbedNow && n - runStart >= n3, rms20: rms(yw), ...rh,
+    rhythmic: !disturbedNow && cleanS >= MIN_CLEAN && Math.min(cleanS, WIN) * rh.rate / 60 >= 2.5 && rh.R >= 0.4 && rh.ppMm >= 0.05 && rh.sharp >= 6 && !rh.edge };
+  return { status: 'ok', slots: [slot], byK: { 0: slot }, n, dt, T, t0: H[0].t, tEnd: H[n - 1].t, nMov: disturbedNow ? 1 : 0, nSolid: 1, movShare: 0, source: useGyro ? 'gyro' : 'tilt', axis: v, rotThr };
+}
+
+// ---------------- people: group echoes that share one rhythm, keep state over time ----------------
+class Tracker {
+  constructor(L) { this.L = L; this.reset(); }
+  reset() { this.people = []; this.events = []; this.nextId = 1; this.log = []; this.busy = false; this.busyN = 0; this.busyOn = false; }
+  who(p) { return this.L.mode === 'contact' ? 'you' : `person ${p.id}`; }
+  phoneMoved(t, text) { this.events.push({ t, text: text || 'phone moved – people reset' }); for (const p of this.people) p.lost = true; this.people = []; }
+  update(r, t) {
+    if (r.status !== 'ok') return;
+    const dt = r.dt, near = (a, b, cm) => Math.abs(a - b) <= cm;
+    // 0. too much movement around: ≥ 70% of echoes moving (measured: calm rooms ≤ 50%, a crowd 60–100%), until it falls below 50%.
+    //    Nobody new is found meanwhile; announced after 3 analyses in a row.
+    r.busy = r.movShare >= 0.7 || (this.busy && r.movShare >= 0.5); this.busy = r.busy;
+    this.busyN = r.busy ? (this.busyN || 0) + 1 : 0; this.calmN = r.busy ? 0 : (this.calmN || 0) + 1;
+    if (this.busyN === 3 && !this.busyOn) { this.busyOn = true; this.events.push({ t, text: `too much movement around the phone – ${r.nMov} of ${r.nSolid} echoes moving` }); }
+    if (this.calmN === 3 && this.busyOn) { this.busyOn = false; this.events.push({ t, text: 'movement around the phone settled' }); }
+    // 1. groups of rhythmic echoes (same rate ±1.5/min and correlated movement) = one breathing source
+    const rh = r.slots.filter(s => s.rhythmic).sort((a, b) => b.ppMm * b.R - a.ppMm * a.R), groups = [];
+    for (const s of rh) {
+      const g = groups.find(g => Math.abs(g.rate - s.rate) <= 1.5 && Math.abs(tailCorr(g.yw, s.yw)) >= 0.4);
+      if (g) g.slots.push(s); else if (groups.length < 4) groups.push({ main: s, rate: s.rate, yw: s.yw, slots: [s] });
+    }
+    // the group's main echo = the nearest of those with about the clearest rhythm (R ≥ 0.85× the best): the straight line to the
+    // body is the shortest path, bounces are longer. (Nearest alone is not reliable – near clutter, e.g. the mattress, can carry
+    // a weaker, inverted copy of a far person's breathing.)
+    // Within ±8 cm of that nearest one, the echo with the largest breathing movement (pp·R) is taken: a static object within the
+    // range resolution of the body picks up only a weak copy of the movement.
+    for (const g of groups) { const bR = Math.max(...g.slots.map(s => s.R)), n0 = g.slots.filter(s => s.R >= 0.85 * bR).reduce((a, b) => (b.distCm < a.distCm ? b : a));
+      g.main = g.slots.filter(s => Math.abs(s.distCm - n0.distCm) <= 8).reduce((a, b) => (b.ppMm * b.R > a.ppMm * a.R ? b : a)); }
+    // near mode: only the nearest breathing source can become the person; other rhythms are ignored
+    if (this.L.mode === 'near') groups.sort((a, b) => a.main.distCm - b.main.distCm);
+    // 2. match groups to known people: a group belongs to a person if it contains an echo within 4 cm of that person's echo.
+    //    New groups must be seen in 3 analyses in a row (within 4 cm) before they become a person.
+    const used = new Set(); this.cands = this.cands || [];
+    for (const g of groups) {
+      let p = null, ps = null;
+      // a known person keeps their echo unless another echo in the same group is clearly clearer (R ≥ 1.2×)
+      // a known person keeps their own echo (switching between copies made people jump between distances and lose holds)
+      for (const q of this.people) { if (used.has(q.id)) continue; const s2 = g.slots.find(s => near(s.distCm, q.distCm, 4)); if (s2) { p = q; ps = s2; break; } }
+      if (!p) { // same rhythm and correlated with a known person's own echo → another path to that person
+        for (const q of this.people) { if (used.has(q.id)) continue; const o = r.byK[q.k]; if (!o) continue;
+          if (Math.abs(o.rate - g.rate) <= 1.5 && Math.abs(tailCorr(g.yw, o.y)) >= 0.4) { p = q; ps = o; break; } }
+      }
+      if (!p) { // a rhythm at a distance where a known person was last seen via a bounce = that person (e.g. while their own echo settles)
+        for (const q of this.people) { if (used.has(q.id) || !r.byK[q.k]) continue;
+          if (g.slots.some(s => (q.seenAt || []).some(x => near(x.d, s.distCm, 6)))) { p = q; ps = r.byK[q.k]; break; } }
+      }
+      if (!p) {
+        if (r.busy) continue;   // no new people while the whole scene is moving
+        if (this.L.mode === 'near' && g !== groups[0]) continue;
+        let c = this.cands.find(c => t - c.lastT <= 1.6 && g.slots.some(s => near(c.distCm, s.distCm, 4)));
+        if (c) { c.count++; c.lastT = t; c.distCm = g.main.distCm; c.rMin = Math.min(c.rMin, g.rate); c.rMax = Math.max(c.rMax, g.rate); }
+        else { c = { distCm: g.main.distCm, count: 1, firstT: t, lastT: t, rMin: g.rate, rMax: g.rate }; this.cands.push(c); }
+        if (c.rMax - c.rMin > 2.5) { c.count = 1; c.firstT = t; c.rMin = c.rMax = g.rate; }   // rate wandered: a drifting echo, start over
+        if (c.count < 3 || t - c.firstT < 6 || this.people.length >= (this.L.maxPeople || 3)) continue;
+        this.cands = this.cands.filter(x => x !== c);
+        p = { id: this.nextId++, distCm: g.main.distCm, typical: g.main.rms20, state: 'breathing', since: t, breaths: [], holdStart: null, firstT: t }; ps = g.main;
+        this.people.push(p); this.events.push({ t, text: this.L.mode === 'contact' ? 'breathing found' : `person ${p.id} found at ${p.distCm.toFixed(0)} cm` });
+      }
+      used.add(p.id); p.distCm = ps.distCm; p.k = ps.k; p.rate = g.rate; p.ppMm = ps.ppMm; p.R = ps.R; p.copies = g.slots.map(s => s.distCm); p.lastRhythm = t;
+      p.seenAt = (p.seenAt || []).filter(x => t - x.t < 60).concat(g.slots.map(s => ({ d: s.distCm, t })));   // every distance this person's rhythm showed at in the last 60 s
+      if (p.seenAt.length > 400) p.seenAt.splice(0, p.seenAt.length - 400);
+    }
+    this.cands = this.cands.filter(c => t - c.lastT <= 1.6);
+    // 3. state of every person, from their own echo
+    for (const p of this.people) {
+      const s = r.byK[p.k] || null;
+      p.slot = s; const thr = Math.min(this.L.stillMax ?? 0.15, Math.max(this.L.stillMin ?? 0.06, 0.3 * p.typical));   // 'still' = movement below this (rms over 4 s, mm or °)
+      let st;
+      if (!s) st = 'lost';
+      else if (s.disturbedNow) st = 'moving';                    // body movement: left out of the rhythm
+      else if (s.canBeStill && s.rms4 < thr) st = 'still';       // needs ≥ 3 s of quiet echo
+      else if (s.cleanS < MIN_CLEAN) st = 'settling';            // after movement: waiting for 12 s of undisturbed echo (bounce copies may still hold the movement)
+      else if (used.has(p.id)) st = 'breathing';
+      else st = 'irregular';
+      p.rms4 = s ? s.rms4 : 0; p.cleanS = s ? s.cleanS : 0;
+      if (st === 'still' && p.state !== 'still') { // when did the stillness start? walk back while the trailing 1.5 s rms stays below 1.3× the threshold
+        // (the stillness itself is already confirmed over 4 s; the looser limit only places its start, which the band-pass blurs)
+        const y = s.y; let i = y.length - 1; const w = Math.round(1.5 / dt);
+        while (i - w > 0 && rms(y.subarray(i - w, i + 1)) < 1.3 * thr) i -= Math.max(1, Math.round(0.3 / dt));
+        p.holdStart = r.tEnd - (y.length - 1 - i) * dt; p.stillT = r.tEnd;
+      }
+      if (p.state === 'still' && st !== 'still' && p.holdStart !== null) {
+        // when did movement come back? first moment where the rolling 1.5 s rms exceeds the threshold, after the stillness was confirmed
+        // and within the last 4.5 s (the 4 s window that ended the stillness)
+        let endT = t; if (s) { const y = s.y, w = Math.round(0.75 / dt), from = Math.max(p.holdStart, p.stillT || p.holdStart, t - 4.5); for (let i = Math.max(w, Math.round((from - r.t0) / dt)); i < y.length - w; i++) if (rms(y.subarray(i - w, i + w + 1)) >= thr) { endT = r.t0 + i * dt; break; } }
+        p.lastHold = { start: p.holdStart, end: endT }; this.holds = this.holds || []; if (endT - p.holdStart >= 5) this.holds.push({ id: p.id, start: p.holdStart, end: endT });
+        const dur = endT - p.holdStart; if (dur >= 5) this.events.push({ t, text: `${this.who(p)}: breathing movement back after ${dur.toFixed(0)} s` });
+        p.holdStart = null;
+      }
+      if (st === 'still' && p.holdStart !== null && t - p.holdStart >= 5 && !p.holdAnnounced) { this.events.push({ t, text: `${this.who(p)}: no breathing movement since ${(t - p.holdStart).toFixed(0)} s` }); p.holdAnnounced = true; }
+      if (st !== 'still') p.holdAnnounced = false;
+      if (st !== p.state) { p.state = st; p.since = t; }
+      if (st === 'breathing' && s.cleanS >= MIN_CLEAN) p.typical = 0.8 * p.typical + 0.2 * s.rms20;   // usual breathing movement of their own echo, only from clean breathing
+      // moving / settling are interruptions, not evidence against a person; only 'irregular' counts against
+      if (st === 'breathing' || st === 'still') p.nGood = (p.nGood || 0) + 1; else if (st === 'irregular') p.nIrr = (p.nIrr || 0) + 1;
+      if (s && st === 'breathing') this._breaths(p, s, r);
+    }
+    // 4. forget people with no rhythm for 90 s
+    for (const p of this.people) { if (p.state === 'lost') p.lostSince = p.lostSince ?? t; else p.lostSince = null; }
+    // a breathing source shows a rhythm (or a pause) most of the time it can be judged; mostly irregular over 15+ judged analyses = not a person
+    const notBreather = p => { const g = p.nGood || 0, b = p.nIrr || 0; return g + b >= 15 && g < 0.3 * (g + b); };
+    const gone = p => t - p.lastRhythm > 90 || (p.lostSince !== null && p.lostSince !== undefined && t - p.lostSince > 10) || notBreather(p);
+    for (const p of this.people) if (gone(p)) this.events.push({ t, text: notBreather(p) ? `${this.who(p)}: dropped (no steady breathing rhythm)` : `${this.who(p)}: lost` });
+    this.people = this.people.filter(p => !gone(p));
+    for (const p of this.people) this.log.push({ t, id: p.id, distCm: p.distCm, state: p.state, rate: p.state === 'breathing' ? p.rate : null, ppMm: p.state === 'breathing' ? p.ppMm : null, rmsMm: p.rms4, holdS: p.holdStart !== null ? t - p.holdStart : 0 });
+    if (this.log.length > 20000) this.log.splice(0, 5000);
+    if (this.events.length > 500) this.events.splice(0, 100);
+  }
+  // breath-by-breath from the person's echo: one breath = peak → trough → peak of the band-passed movement
+  _breaths(p, s, r) {
+    const y = s.y, dt = r.dt, t0 = r.t0, minDepth = Math.max(this.L.minBreath ?? 0.12, 0.6 * p.typical), ex = [];
+    for (let i = 1; i < y.length - 1; i++) {
+      const isMax = y[i] >= y[i - 1] && y[i] > y[i + 1], isMin = y[i] <= y[i - 1] && y[i] < y[i + 1]; if (!isMax && !isMin) continue;
+      const e = { t: t0 + i * dt, y: y[i], max: isMax }, lastE = ex[ex.length - 1];
+      if (lastE && lastE.max === e.max) { if ((e.max && e.y > lastE.y) || (!e.max && e.y < lastE.y)) ex[ex.length - 1] = e; continue; }
+      if (lastE && Math.abs(e.y - lastE.y) < minDepth * 0.5) continue;
+      ex.push(e);
+    }
+    const peaks = ex.filter(e => e.max);
+    for (let i = 1; i < peaks.length; i++) {
+      const a = peaks[i - 1], b = peaks[i], tr = ex.find(e => !e.max && e.t > a.t && e.t < b.t);
+      if (!tr || b.t > r.tEnd - 1.5 || a.t < r.tEnd - 15 || a.t < p.firstT - 20 || a.t < s.runStartT) continue;
+      const len = b.t - a.t, depth = (a.y + b.y) / 2 - tr.y; if (len < 1.5 || len > 15 || depth < minDepth) continue;
+      if (p.breaths.some(x => Math.abs(x.t - a.t) < 0.6)) continue;
+      if (p.breaths.length && a.t < p.breaths[p.breaths.length - 1].t) continue;
+      p.breaths.push({ t: a.t, len, rate: 60 / len, depth: depth / bpGain(1 / len, dt) });
+    }
+    if (p.breaths.length > 1000) p.breaths.splice(0, 200);
+  }
+}
+
+return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, breathTimeline, makeChirp, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
+})();
+if (typeof module !== 'undefined') module.exports = Sonar;
+
+</script>
 <script id="core">
 const Core = (() => {
 'use strict';
@@ -396,7 +973,7 @@ function drawCursor(id, x) {
 
 // ---------- loading ----------
 function bandOf() { const [f0, f1] = $('band').value.split(',').map(Number); return { f0, f1 }; }
-function load(rec, label) {
+function load(rec, label, liveDone) {
   const keepCm = rec === REC && A && selK !== null ? A.dist(selK) * 100 : null;
   REC = rec; let f0, f1;
   if (rec.meta && rec.meta.band) { [f0, f1] = rec.meta.band; const opt = [...$('band').options].find(o => o.value === `${f0},${f1}`); if (opt) $('band').value = opt.value; }
@@ -422,6 +999,7 @@ function load(rec, label) {
     A.med = med; selK = best ?? A.minLag;
     if (keepCm !== null) { let k = Math.round(A.lagOf(keepCm / 100)), hw = Math.round(A.fs / (A.ch.f1 - A.ch.f0) / 2), kb = Math.max(A.minLag, Math.min(A.lagMax, k)); for (let j = Math.max(A.minLag, k - hw); j <= Math.min(A.lagMax, k + hw); j++) if (med[j] > med[kb]) kb = j; selK = kb; }
     drawAll();
+    if (liveDone) { BR.live = false; BR.res = null; brRender(true); } else brFromRecording(rec, A);
   }, 20);
 }
 $('file').onchange = async () => {
@@ -430,6 +1008,102 @@ $('file').onchange = async () => {
 };
 for (const id of ['maxRange', 'gap']) $(id).onchange = () => REC && load(REC, 'Re-analysed');
 $('band').onchange = () => REC && !(REC.meta && REC.meta.band) && load(REC, 'Re-analysed');
+
+// ---------- breathing: the main page's engine, live while recording and in hindsight afterwards ----------
+// Live: the same analysis the main sonar page runs (people, state, rate, depth, pauses, events) on the sound as it arrives.
+// Afterwards: a look back over the whole recording – the timeline of one echo (the breathing person's, or the echo with the
+// clearest breathing-like rhythm, or any echo tapped in section 7), cut into movement / breathing / pauses / slow waves.
+const BR = { L: null, t0: 0, res: null, focusK: null, auto: true, live: false, view: null };
+const BCOL = { breathing: '#cfe3fb', movement: '#fbe3cf', pause: '#e4e4e4', slow: '#ebe3f7' };
+const fmtS = v => { v = Math.max(0, v); const m = Math.floor(v / 60), sec = Math.round(v - 60 * m); return `${m}:${String(sec).padStart(2, '0')}`; };
+const stateWord = (p, tNow) => p.state === 'breathing' ? `breathing ${p.rate.toFixed(0)}/min, ${p.ppMm.toFixed(1)} mm per breath` : p.state === 'still' ? `no breathing movement for ${(tNow - p.holdStart).toFixed(0)} s`
+  : p.state === 'moving' ? 'moving' : p.state === 'settling' ? `settling after movement (${Math.floor(p.cleanS || 0)} of 12 s)` : p.state === 'lost' ? 'echo lost' : 'movement without a breathing rhythm';
+const segHTML = g => g.type === 'breathing' ? `<b>Breathing ${g.rate.toFixed(1)}/min</b> · ${g.depth.toFixed(1)} mm per breath · rhythm clarity ${(100 * g.R).toFixed(0)}%`
+  : g.type === 'movement' ? `<b>Movement</b> – the echo moved ${g.size.toFixed(1)} mm` : g.type === 'pause' ? `<b>No breathing movement</b> for ${(g.b - g.a).toFixed(0)} s`
+  : g.type === 'slow' ? `<b>Slow waves</b> ~${g.rate.toFixed(1)}/min, ${g.depth.toFixed(1)} mm – slow deep breaths or swaying` : g.type === 'deep' ? `<b>Deep breath</b>, ${g.depth.toFixed(1)} mm` : 'Calm, no clear rhythm';
+function brNewLive(fs, f0, f1, every, gapM) { return new Sonar.Live({ fs, f0, f1, every, maxRange: +$('maxRange').value, gapM, windowS: 900 }); }
+function brPickFocus(res) {
+  const L = BR.L;
+  if (!BR.auto && BR.focusK !== null && res.byK[BR.focusK]) { const p = L.tracker.people.find(q => Math.abs(q.distCm - res.byK[BR.focusK].distCm) < 1); return { s: res.byK[BR.focusK], p, why: 'picked' }; }
+  const p = L.tracker.people.find(q => res.byK[q.k]); if (p) return { s: res.byK[p.k], p, why: 'person' };
+  let best = null;
+  for (const s of res.slots.filter(x => x.snrDb >= 15).sort((a, b) => b.snrDb - a.snrDb).slice(0, 40)) {
+    const tl = Sonar.breathTimeline(s, res, L), sc = tl.segs.filter(g => g.type === 'breathing' && g.R >= 0.5).reduce((a, g) => a + (g.b - g.a) * g.R, 0);
+    if (!best || sc > best.sc) best = { s, tl, sc };
+  }
+  return best ? { s: best.s, tl: best.tl, why: best.sc > 0 ? 'best' : 'none' } : null;
+}
+function brRender(final) {
+  const L = BR.L; if (!L) return; $('brBox').classList.remove('empty');
+  if (final && !BR.res) BR.res = Sonar.analyzeBreathing(L.hist, L, [...L.tracker.people.map(p => p.k), ...(BR.focusK !== null ? [BR.focusK] : [])]);
+  const res = final ? BR.res : L.result, T = L.tracker, tEnd = L.hist.length ? L.hist[L.hist.length - 1].t : BR.t0, tNow = tEnd - BR.t0;
+  const ev = T.events.map(e => `${fmtS(e.t - BR.t0)} ${e.text}`).join(' · ');
+  if (!res || res.status !== 'ok') {
+    $('brHead').textContent = final ? 'Too short to judge breathing – it needs at least 12 s.' : `Recording ${fmtS(tNow)} · listening… (breathing needs 12 s of calm, then 6 s to confirm)`;
+    $('brSub').textContent = ''; $('brTl').innerHTML = ''; $('brFocus').textContent = ''; prep('cb'); return;
+  }
+  const F = brPickFocus(res), P = T.people;
+  const holds = F && F.p ? (T.holds || []).filter(h => h.id === F.p.id) : [];
+  const tl = F ? (F.tl || Sonar.breathTimeline(F.s, res, L, F.p ? { typical: F.p.typical, holds } : {})) : null;
+  BR.view = { F, tl, res };
+  // headline + what the main page shows
+  const brs = tl ? tl.segs.filter(g => g.type === 'breathing') : [], dur = brs.reduce((a, g) => a + g.b - g.a, 0);
+  const main = brs.reduce((b, g) => (!b || (g.b - g.a) * g.R > (b.b - b.a) * b.R ? g : b), null);   // the longest, clearest breathing stretch
+  const others = brs.filter(g => g !== main && Math.abs(g.rate - main.rate) > 2.5).map(g => g.rate.toFixed(0) + '/min');
+  const mainTxt = () => `${main.rate.toFixed(1)}/min, ${main.depth.toFixed(1)} mm per breath (${fmtS(main.a - BR.t0)}–${fmtS(main.b - BR.t0)})${others.length ? '; other stretches ' + [...new Set(others)].join(', ') : ''}`;
+  let head, sub = [];
+  if (!final) {
+    head = `Recording ${fmtS(tNow)} · ` + (P.length ? P.map(p => `${p.distCm.toFixed(0)} cm: ${stateWord(p, tEnd)}`).join(' · ') : res.busy ? 'too much movement around the phone' : 'no steady breathing yet');
+    if (!P.length) sub.push('Breathing is confirmed after about 12 s of calm breathing plus 6 s.');
+  } else if (P.length && brs.length) {
+    head = `Breathing found at ${F.s.distCm.toFixed(0)} cm: ${mainTxt()}`;
+    const ps = tl.segs.filter(g => g.type === 'pause'); if (ps.length) sub.push(`No breathing movement: ${ps.map(g => `${fmtS(g.a - BR.t0)}–${fmtS(g.b - BR.t0)}`).join(', ')}.`);
+  } else if (P.length) head = `Breathing found at ${P[0].distCm.toFixed(0)} cm (${stateWord(P[0], tEnd)} at the end)`;
+  else if (brs.length && F.why === 'best') head = `No one confirmed. Faint breathing-like rhythm at ${F.s.distCm.toFixed(0)} cm: ${mainTxt()}`;
+  else head = 'No breathing found.';
+  if (final && !P.length) { const calmMax = (() => { if (!F) return 0; let m = 0, c = 0; for (const v of F.s.dis) { c = v ? 0 : c + 1; m = Math.max(m, c); } return m * res.dt; })();
+    sub.push(res.busy ? 'Too much was moving around the phone.' : calmMax >= 18 ? 'Its rhythm wasn’t steady or clear enough for the main page to confirm someone (it needs a steady rhythm over 12 s of calm, then 6 s more).'
+      : `The main page needs 12 s of calm breathing plus 6 s to confirm; the longest calm stretch here was ${calmMax.toFixed(0)} s.`); }
+  if (ev) sub.push(`What the main page shows: ${ev}.`);
+  $('brHead').textContent = head; $('brSub').textContent = sub.join(' ');
+  // timeline list (deep breaths slotted in by time)
+  if (tl) {
+    const rows = tl.segs.filter(g => g.type !== 'calm' || g.b - g.a >= 2).map(g => ({ ...g })).concat(tl.deep.map(d => ({ type: 'deep', a: d.a, b: d.b, depth: d.depth }))).sort((p, q) => p.a - q.a);
+    $('brTl').innerHTML = rows.map(g => `<div><span class="sw" style="background:${g.type === 'deep' ? '#2370cd' : BCOL[g.type] || '#fff'};${g.type === 'deep' ? 'height:10px;border-radius:5px' : ''}"></span><span class="tm">${fmtS(g.a - BR.t0)}–${fmtS(g.b - BR.t0)}</span><span>${segHTML(g)}</span></div>`).join('');
+    const why = F.why === 'person' ? `the breathing person's echo${F.p && F.p.copies && F.p.copies.length > 1 ? ' (also seen at ' + F.p.copies.filter(d => Math.abs(d - F.s.distCm) > 3).map(d => d.toFixed(0)).join(', ') + ' cm)' : ''}`
+      : F.why === 'picked' ? 'the echo you picked in section 7' : F.why === 'best' ? 'the echo with the clearest breathing-like rhythm' : 'no echo shows a breathing rhythm';
+    $('brFocus').textContent = `Timeline of the echo at ${F.s.distCm.toFixed(0)} cm – ${why}.${final ? ' Tap an echo in section 7 to see its timeline.' : ''}`;
+    $('brBack').style.display = final && F.why === 'picked' ? '' : 'none';
+  } else { $('brTl').innerHTML = ''; $('brFocus').textContent = ''; }
+  brChart(res, F, tl);
+}
+function brChart(res, F, tl) {
+  let { g, w, h } = prep('cb'); if (!F) return;
+  const y = F.s.y, dis = F.s.dis, n = y.length, dt = res.dt, ts = Array.from({ length: n }, (_, i) => res.t0 + i * dt - BR.t0), T1 = Math.max(12, ts[n - 1] || 0);
+  let ym = 0.3; for (let i = 0; i < n; i++) if (!dis[i]) ym = Math.max(ym, Math.abs(y[i])); ym *= 1.1;
+  const ax = axes(g, w, h, [0, T1], [-ym, ym], { xl: 's', yl: 'mm', nx: 6 });
+  for (const sg of tl ? tl.segs : []) { const c = BCOL[sg.type]; if (!c) continue; g.fillStyle = c; g.globalAlpha = 0.75; g.fillRect(ax.X(sg.a - BR.t0), ax.box.t, Math.max(1, ax.X(sg.b - BR.t0) - ax.X(sg.a - BR.t0)), ax.box.b - ax.box.t); g.globalAlpha = 1; }
+  const yc = v => Math.max(-ym, Math.min(ym, v));
+  g.strokeStyle = CSS('--blue'); g.lineWidth = 1.6; g.beginPath(); ts.forEach((t, i) => i ? g.lineTo(ax.X(t), ax.Y(yc(y[i]))) : g.moveTo(ax.X(t), ax.Y(yc(y[i])))); g.stroke();
+  g.fillStyle = '#2370cd'; g.font = '10px system-ui, sans-serif'; g.textAlign = 'center';
+  for (const d of tl ? tl.deep : []) { const x = ax.X(d.at - BR.t0); g.beginPath(); g.moveTo(x - 4, ax.box.t + 1); g.lineTo(x + 4, ax.box.t + 1); g.lineTo(x, ax.box.t + 7); g.fill(); g.fillText('deep', x, ax.box.t + 17); }
+  RO.cb = { box: ax.box, readId: 'rb', read: px => { const t = (px - ax.box.l) / (ax.box.r - ax.box.l) * T1; let i = Math.max(0, Math.min(n - 1, Math.round((t + BR.t0 - res.t0) / dt)));
+    const sg = (tl ? tl.segs : []).find(q => t + BR.t0 >= q.a && t + BR.t0 <= q.b); return `${fmtS(t)} · ${y[i].toFixed(2)} mm${dis[i] ? ' · movement' : ''}${sg ? ' · ' + segHTML(sg).replace(/<[^>]+>/g, '') : ''}`; } };
+}
+overlay('cb');
+$('brBack').onclick = () => { BR.auto = true; BR.focusK = null; BR.res = null; brRender(true); };
+function brPickCm(cm) { if (!BR.L || BR.live) return; BR.focusK = Math.max(1, Math.round(BR.L.lagOf(cm / 100))); BR.auto = false; BR.res = null; brRender(true); }
+function brFromRecording(rec, A) {   // look back over a loaded recording: replay it through the engine, in slices so the page stays responsive
+  const m = rec.meta || {}, beeps = m.beepsAtSample && m.beepsAtSample.length ? m.beepsAtSample : A.marks;
+  const gaps = beeps.slice(1).map((v, i) => v - beeps[i]), E = m.intervalSamples || Math.round(Core.median(gaps)) || Math.round(0.3 * rec.fs);
+  const L = brNewLive(rec.fs, A.ch.f0, A.ch.f1, E / rec.fs, +$('gap').value / 100); for (const F of beeps) L.addBeep(F);
+  Object.assign(BR, { L, t0: 0, res: null, auto: true, focusK: null, live: false });
+  $('brHead').textContent = 'Looking for breathing over the whole recording…'; $('brSub').textContent = '';
+  const x = rec.x, step = Math.round(2 * rec.fs); let p = 0;
+  const work = () => { if (BR.L !== L) return; const end = Math.min(x.length, p + step); while (p < end) { const c = Math.min(4096, end - p); L.feed(x.subarray(p, p + c), p); p += c; }
+    if (p < x.length) { $('brHead').textContent = `Looking for breathing… ${(p / rec.fs).toFixed(0)} of ${(x.length / rec.fs).toFixed(0)} s`; setTimeout(work, 0); } else brRender(true); };
+  setTimeout(work, 0);
+}
 
 // ---------- recording ----------
 const WORKLET = `class R extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage({f:currentFrame,d:c.slice(0)});return true}}registerProcessor('insp-rec',R);`;
@@ -444,19 +1118,23 @@ $('recBtn').onclick = async () => {
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
     const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'insp-rec'), mute = ctx.createGain(); mute.gain.value = 0;
     src.connect(node); node.connect(mute); mute.connect(ctx.destination);
-    const chunks = []; node.port.onmessage = e => chunks.push(e.data);
+    const chunks = [];
     const out = ctx.createGain(); out.gain.value = Math.pow($('vol').value / 100, 2); out.connect(ctx.destination);
     const ch = Core.makeChirp(fs, f0, f1, 10), buf = ctx.createBuffer(1, ch.M, fs); buf.copyToChannel(ch.play, 0);
     // beep times in whole samples; 'aligned' = an interval that is a multiple of all common audio block sizes
     const E = ev[0] === 'a' ? Core.alignedInterval(fs, +ev.slice(1)) : Math.round(+ev * fs), beeps = [];
     for (let F = Math.round((ctx.currentTime + 0.6) * fs); F < (ctx.currentTime + 0.6 + dur) * fs; F += E) { const s = ctx.createBufferSource(); s.buffer = buf; s.connect(out); s.start(F / fs); beeps.push(F); }
+    // the main page's engine on the sound as it arrives → the breathing box at the top updates about once a second
+    const Lr = brNewLive(fs, f0, f1, E / fs, +$('gap').value / 100); for (const F of beeps) Lr.addBeep(F);
+    Object.assign(BR, { L: Lr, t0: null, res: null, auto: true, focusK: null, live: true }); Lr.onAnalysis = () => brRender(false); brRender(false);
+    node.port.onmessage = e => { chunks.push(e.data); if (BR.L !== Lr) return; if (BR.t0 === null) BR.t0 = e.data.f / fs; Lr.feed(e.data.d, e.data.f); };
     $('recBtn').disabled = true;
     for (let s = 0; s < dur + 1.2; s += 0.5) { status(`Recording… ${Math.min(dur, s).toFixed(1)} / ${dur} s – keep still and quiet`); await new Promise(r => setTimeout(r, 500)); }
     stream.getTracks().forEach(t => t.stop()); await ctx.close();
     const first = chunks[0].f, last = chunks[chunks.length - 1].f + chunks[chunks.length - 1].d.length, x = new Float32Array(last - first);
     for (const c of chunks) x.set(c.d, c.f - first);
     const ts = stream.getAudioTracks()[0].getSettings ? stream.getAudioTracks()[0].getSettings() : {};
-    load({ fs, x, meta: { fs, wavStartFrame: first, beepsAtSample: beeps.map(F => F - first).filter(v => v >= 0), band: [f0, f1], chirpMs: 10, window: 'hann', volume: $('vol').value + '%', source: 'inspector', intervalSamples: E, aligned: ev[0] === 'a', trackSettings: ts } }, `Recorded ${new Date().toLocaleTimeString()}`);
+    load({ fs, x, meta: { fs, wavStartFrame: first, beepsAtSample: beeps.map(F => F - first).filter(v => v >= 0), band: [f0, f1], chirpMs: 10, window: 'hann', volume: $('vol').value + '%', source: 'inspector', intervalSamples: E, aligned: ev[0] === 'a', trackSettings: ts } }, `Recorded ${new Date().toLocaleTimeString()}`, BR.L === Lr);
   } catch (e) { status('Recording failed: ' + e.message); if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close(); }
   $('recBtn').disabled = false;
 };
@@ -622,7 +1300,7 @@ overlay('c7', (px, py) => {
   const b = RO.c7.box, d = (px - b.l) / (b.r - b.l) * A.maxRange * 100; let k = Math.max(A.minLag, Math.min(A.lagMax, Math.round(A.lagOf(d / 100))));
   const hw = Math.round(A.fs / (A.ch.f1 - A.ch.f0) / 2); let kb = k;   // snap to the nearest echo peak (within half a resolution cell)
   for (let j = Math.max(A.minLag, k - hw); j <= Math.min(A.lagMax, k + hw); j++) if (A.med[j] > A.med[kb]) kb = j;
-  selK = kb; draw7sel(); setCycle(RO.c7.rowOf(py)); drawCursor('c7', b.l + A.dist(kb) * 100 / (A.maxRange * 100) * (b.r - b.l));
+  selK = kb; draw7sel(); setCycle(RO.c7.rowOf(py)); drawCursor('c7', b.l + A.dist(kb) * 100 / (A.maxRange * 100) * (b.r - b.l)); brPickCm(A.dist(kb) * 100);
 });
 function draw7sel() {
   const k = selK, S = Core.fineSeries(A, k), t0 = S.t[0], ts = S.t.map(t => t - t0), T = Math.max(1e-3, ts[ts.length - 1]);
@@ -664,7 +1342,7 @@ function drawCycle() {
   if (RO.c2a) { const b = RO.c2a.box; drawCursor('c2a', b.l + cy.t / (A.x.length / A.fs) * (b.r - b.l)); }
 }
 function drawAll() { draw1(); draw2(); drawCycle(); draw7(); }
-window.addEventListener('resize', () => { if (A) drawAll(); });
+window.addEventListener('resize', () => { if (A) drawAll(); if (BR.view) brRender(!BR.live); });
 </script>
 </body>
 </html>
