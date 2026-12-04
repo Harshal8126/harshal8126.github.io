@@ -29,6 +29,20 @@
   #stopHold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(180,35,24,0.35); }
   #stopHold span { position: relative; }
   #dbg { position: absolute; left: 8px; top: 8px; right: 8px; font-family: ui-monospace, monospace; font-size: 11px; color: #4b5d6e; white-space: pre-wrap; display: none; }
+  /* live breathing panel on the session screen (rate every second + the breath wave), like the inspector's Breathing box */
+  #liveBox { display: none; margin: 8px 10px 0; font-size: 12px; color: #6f8599; }
+  #session.withLive { overflow-y: auto; }
+  #session.withLive #liveBox { display: block; }
+  #session.withLive #dbg { position: static; margin: 6px 10px 0; }
+  #session.withLive #orb { top: 64%; width: 34vmin; height: 34vmin; margin: -17vmin 0 0 -17vmin; }
+  #session.withLive #phase { top: 79%; } #session.withLive #detail { top: calc(79% + 26px); }
+  #liveHead { font-size: 19px; font-weight: 600; color: #d4e3f2; font-variant-numeric: tabular-nums; }
+  #liveSub { color: #8aa0b4; margin: 2px 0 4px; min-height: 1.3em; }
+  #liveBox canvas { display: block; width: 100%; }
+  #liveBox .lk { display: flex; flex-wrap: wrap; gap: 1px 10px; font-size: 11px; color: #5d7184; margin: 2px 0 1px; }
+  #liveBox .lk i { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 3px; }
+  #liveBox .lt { font-size: 11px; color: #7b90a3; margin-top: 4px; }
+  #liveEv { font-size: 11px; color: #5d7184; white-space: pre-line; margin-top: 3px; }
   #summary .big { font-size: 22px; font-weight: 600; } #summary td { padding: 4px 8px 4px 0; vertical-align: top; } #summary td:first-child { color: var(--text2); }
 </style>
 </head>
@@ -57,6 +71,7 @@
       <label>Sound volume <input id="vol" type="range" min="10" max="100" value="70" style="width:100px;vertical-align:middle"></label>
       <label>Voice prompts <select id="voice"><option value="en" selected>English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option><option value="off">Chime only</option></select></label>
     </div>
+    <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="showLive" checked> show live breathing on the session screen – rate every second and the breath wave (for testing)</label>
     <details><summary>Sonar settings</summary>
       <div class="row">
         <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option></select></label>
@@ -96,6 +111,9 @@
 
 <div id="summary" style="display:none">
   <div class="box" id="sumBox"></div>
+  <div class="box" id="sumRateBox" style="display:none"><b>Breathing rate through the session</b>
+    <canvas id="sumRate" style="height:170px;margin-top:6px"></canvas>
+    <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> rate each second (darker = clearer rhythm) · <span style="color:#8a8a8a">●</span> whole breaths · <span style="color:#00b894">╍</span> guide pace</div></div>
   <div class="row"><button id="csvBtn">Save CSV</button><button id="wavBtn">Save recording (last 2 min)</button><button id="againBtn">New session</button></div>
   <div class="muted" id="saveMsg"></div>
   <div class="muted">The recording (WAV) opens in the <a href="inspector.html">Sonar inspector</a>: every beep, the echo profile, and each echo’s strength, fine distance and phase.</div>
@@ -104,6 +122,17 @@
 </div>
 
 <div id="session">
+  <div id="liveBox">
+    <div id="liveHead">Looking for your breathing…</div>
+    <div id="liveSub"></div>
+    <div class="lt">Breath wave · last 45 s · up = breathing in<span id="liveScale"></span></div>
+    <canvas id="liveWave" style="height:100px"></canvas>
+    <div class="lk"><span><i style="background:rgba(51,140,237,.45)"></i>breathing</span><span><i style="background:rgba(231,102,36,.5)"></i>movement (not measured)</span><span><i style="background:rgba(231,102,36,.9);height:3px"></i>moving a little (measured through)</span><span><i style="background:rgba(150,160,170,.4)"></i>no breathing movement</span><span><i style="background:#00a888;height:2px"></i>guide</span></div>
+    <div class="lt">Breathing rate · whole session</div>
+    <canvas id="liveRate" style="height:78px"></canvas>
+    <div class="lk"><span><i style="background:#338ced;height:3px"></i>rate each second (brighter = clearer rhythm)</span><span><i style="background:#8aa0b4;width:5px;height:5px;border-radius:50%"></i>whole breaths</span><span><i style="background:#00a888;height:2px"></i>guide pace</span></div>
+    <div id="liveEv"></div>
+  </div>
   <div id="dbg"></div>
   <div id="orb"></div>
   <div id="phase">Opening</div>
@@ -1084,6 +1113,8 @@ holdButton($('stopHold'), 1000, () => endSession(true));
 async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { } }
 document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') wake(); });
 
+try { const v = localStorage.getItem('breathe.showLive'); if (v !== null) $('showLive').checked = v === '1'; } catch (e) { }
+$('showLive').addEventListener('change', () => { try { localStorage.setItem('breathe.showLive', $('showLive').checked ? '1' : '0'); } catch (e) { } });
 function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; }
 const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (performance.now() < duckUntil ? 0.35 : 1);   // quieter while a prompt is spoken   // with the beep (0.62) the speaker stays below full scale
 
@@ -1161,6 +1192,7 @@ async function start() {
   volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
+  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1;
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   paramTimer = setInterval(step, 100);
 }
@@ -1261,6 +1293,7 @@ function step() {
   if (deafSince !== null) d += '\nthe phone can’t hear its own sonar';
   else if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
   $('detail').textContent = d;
+  if ($('showLive').checked) liveBox(st);
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
     if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
     const head = CONTACT ? `contact mode · ${live.nSamples} sensor samples · ${live.hasGyro ? 'gyroscope' : 'no gyroscope (tilt)'}${live.result && live.result.rotThr ? ' · movement limit ' + live.result.rotThr.toFixed(1) + ' °/s' : ''}\n`
@@ -1269,6 +1302,87 @@ function step() {
     const now = `BREATH NOW ${st.rateNow ? st.rateNow.toFixed(1) + '/min (clear ' + Math.round(100 * st.rateConf) + '%)' : '– (' + (st.rateWhy || '…') + ')'} · last full breath ${st.sinceBreath === null ? '–' : st.sinceBreath.toFixed(0) + ' s ago, ' + lbb.rate.toFixed(1) + '/min'} · guide ${st.pacerRate ? st.pacerRate.toFixed(1) + '/min' : '–'}\n`;
     $('dbg').textContent = now + head + `mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? (CONTACT ? 'on the phone' : st.dist.toFixed(0) + ' cm') + ', ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}${st.bracing ? ' · TENSE' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\nstill ${st.stillFor === null ? '–' : st.stillFor.toFixed(0) + ' s'} · moves ${coach.moveEvents.length} · calm ${cond.calm.toFixed(2)} · temp ${cond.tauS.toFixed(2)} · rock ${cond.rock.A.toFixed(2)} · rain ${lv.rain.toFixed(2)} · warmth ${cond.growth.toFixed(2)}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
   if (st.phase === 'done') setTimeout(() => endSession(false), 3000);
+}
+// ---- live breathing panel: the breathing rate every second, the breath wave and what the measurement is doing ----
+const LIVE_DARK = { line: '#d4e3f2', rate: [51, 140, 237], guide: '#00a888', dots: '#8aa0b4', grid: '#141f2b', text: '#5d7184', br: 'rgba(51,140,237,0.22)', mv: 'rgba(231,102,36,0.30)', bz: 'rgba(231,102,36,0.9)', q: 'rgba(150,160,170,0.16)' };
+const LIVE_LIGHT = { line: '#257de0', rate: [37, 125, 224], guide: '#00b894', dots: '#8a8a8a', grid: '#ececec', text: '#666', br: 'rgba(37,125,224,0.12)', mv: 'rgba(244,114,48,0.20)', bz: 'rgba(244,114,48,0.8)', q: 'rgba(120,120,120,0.12)' };
+const STATE_WORD = { breathing: 'breathing', still: 'no breathing movement', moving: 'moving – measuring paused', settling: 'settling after movement', lost: 'echo lost', busy: 'moving a little – measuring through it', 'followed directly': 'followed directly', unclear: 'rhythm unclear', none: 'not found yet' };
+let liveRateAt = -1;
+function cvPrep(cv) {
+  if (!cv) return null; const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return null;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); g.font = '10px system-ui, sans-serif'; return { g, w, h };
+}
+function liveBox(st) {
+  const c = coach, unit = c.unit === '°' ? '°' : 'mm', lb = c.breaths[c.breaths.length - 1];
+  $('liveHead').textContent = st.rateNow ? `Breathing ${st.rateNow.toFixed(1)} /min` : st.locked ? `Breathing – ${st.rateWhy || 'reading the rhythm…'}` : CONTACT ? 'Looking for breathing in the phone’s tilt…' : 'Looking for your breathing…';
+  const sub = [];
+  if (st.rateNow) sub.push(`rhythm ${Math.round(100 * st.rateConf)}% clear`);
+  if (st.locked) { if (!CONTACT && st.dist) sub.push(`${st.dist.toFixed(0)} cm`); sub.push(STATE_WORD[st.state] || st.state); }
+  if (lb && st.sinceBreath !== null && st.sinceBreath < 30) sub.push(`last whole breath ${lb.rate.toFixed(1)}/min, ${lb.depth.toFixed(2)} ${unit}`);
+  if (st.pacerRate && (st.phase === 'guiding' || st.phase === 'releasing')) sub.push(`guide ${st.pacerRate.toFixed(1)}/min`);
+  $('liveSub').textContent = sub.join(' · ');
+  drawWave($('liveWave'), c, LIVE_DARK);
+  if (Math.floor(st.e) !== liveRateAt) { liveRateAt = Math.floor(st.e); drawRates($('liveRate'), c, LIVE_DARK);
+    $('liveEv').textContent = c.events.slice(-3).reverse().map(v => `${fmt(v.e)} ${v.text}`).join('\n'); }
+}
+// the last 45 s of the breath signal of the person being followed; background = what each moment counted as
+function drawWave(cv, c, T) {
+  const P = cvPrep(cv); if (!P) return; const { g, w, h } = P, S = c.sig, GL = 30, GR = 4, top = 3, bot = h - 13;
+  g.fillStyle = T.text;
+  if (c.t0 === null || S.length < 3) { g.fillText('waiting for a breathing echo…', GL, h / 2); return; }
+  const tEnd = S[S.length - 1].t, t0 = tEnd - 45, X = t => GL + (t - t0) / 45 * (w - GL - GR), pol = c.pol || 1;
+  // scale to the last 20 s of calm signal (what is happening now); older bits that were bigger are clipped
+  const recent = S.filter(q => !q.m && q.t >= tEnd - 20).map(q => pol * q.v), calm = S.filter(q => !q.m).map(q => pol * q.v), base = recent.length >= 15 ? recent : calm.length >= 5 ? calm : S.map(q => pol * q.v);
+  let lo = Coach.pct(base, 0.02), hi = Coach.pct(base, 0.98); const span = Math.max(hi - lo, 2 * c.U.minSpan), mid = (hi + lo) / 2; lo = mid - 0.6 * span; hi = mid + 0.6 * span;
+  const Y = v => bot - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (bot - top);
+  // what each moment counted as: movement (masked), breathing (a rate was shown that second), no breathing movement (quiet), or nothing clear
+  const shown = new Map(); for (let i = c.log.length - 1; i >= 0 && c.log[i].e >= t0 - c.t0 - 1; i--) shown.set(c.log[i].e, c.log[i].rn !== null);
+  const n = S.length, rms = new Float64Array(n).fill(NaN); { let a = 0, b = 0, q = 0, k = 0;
+    for (let i = 0; i < n; i++) { while (b < n && S[b].t <= S[i].t + 1.5) { if (!S[b].m) { q += S[b].v * S[b].v; k++; } b++; } while (S[a].t < S[i].t - 1.5) { if (!S[a].m) { q -= S[a].v * S[a].v; k--; } a++; } if (!S[i].m && k > 2) rms[i] = Math.sqrt(Math.max(0, q / k)); } }
+  const rr = Array.from(rms).filter(Number.isFinite), quietThr = rr.length ? Math.max(0.3 * Coach.pct(rr, 0.65), c.U.minSpan / 4) : 0;
+  for (let i = 0; i < n - 1; i++) { const q = S[i], x0 = X(q.t), x1 = X(S[i + 1].t); if (x1 < GL) continue;
+    const kind = q.m ? T.mv : shown.get(Math.floor(q.t - c.t0)) ? T.br : rms[i] < quietThr ? T.q : null;
+    if (kind) { g.fillStyle = kind; g.fillRect(Math.max(GL, x0), top, x1 - Math.max(GL, x0) + 0.5, bot - top); }
+    if (q.b && !q.m) { g.fillStyle = T.bz; g.fillRect(Math.max(GL, x0), bot - 3, x1 - Math.max(GL, x0) + 0.5, 3); } }
+  // guide (0 = out … 1 = in), drawn over the middle of the wave's range
+  const G = c.pacHist.filter(q => q.t >= t0); if (G.length > 1) { const glo = Coach.pct(base, 0.1), ghi = Coach.pct(base, 0.9); g.strokeStyle = T.guide; g.lineWidth = 1.4; g.setLineDash([4, 3]); g.beginPath();
+    G.forEach((q, i) => { const x = X(q.t), y = Y(glo + q.pos * (ghi - glo)); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.setLineDash([]); }
+  // the wave (fainter while it is moving)
+  g.lineWidth = 1.6; g.lineJoin = 'round'; let on = null;
+  for (let i = 0; i < n; i++) { const q = S[i]; if (q.t < t0) continue; const m = !!q.m;
+    if (on !== m) { if (on !== null) g.stroke(); g.strokeStyle = T.line; g.globalAlpha = m ? 0.35 : 1; g.beginPath(); if (i > 0 && S[i - 1].t >= t0) g.moveTo(X(S[i - 1].t), Y(pol * S[i - 1].v)); else g.moveTo(X(q.t), Y(pol * q.v)); on = m; }
+    g.lineTo(X(q.t), Y(pol * q.v)); }
+  if (on !== null) g.stroke(); g.globalAlpha = 1;
+  // whole breaths: a tick where each ended
+  g.fillStyle = T.dots; for (const b of c.breaths) { const te = b.t + b.T; if (te >= t0 && te <= tEnd) g.fillRect(X(te) - 0.5, top, 1, 5); }
+  g.fillStyle = T.text; g.textAlign = 'left'; g.textBaseline = 'top'; g.fillText('in', 4, top); g.textBaseline = 'bottom'; g.fillText('out', 4, bot);
+  const sc = document.getElementById('liveScale'); if (sc && cv.id === 'liveWave') sc.textContent = ` · ${(hi - lo) < 1 ? (hi - lo).toFixed(2) : (hi - lo).toFixed(1)} ${c.unit === '°' ? '°' : 'mm'} top to bottom`;
+  g.textBaseline = 'top'; g.textAlign = 'center'; for (const s of [45, 30, 15, 0]) g.fillText(s ? `−${s} s` : 'now', Math.min(w - GR - 10, Math.max(GL + 10, X(tEnd - s))), bot + 2);
+}
+// the breathing rate each second over the whole session (plus whole breaths and the guide pace)
+function drawRates(cv, c, T) {
+  const P = cvPrep(cv); if (!P) return; const { g, w, h } = P, L = c.log, GL = 30, GR = 4, top = 4, bot = h - 13;
+  g.fillStyle = T.text; if (!L.length || c.t0 === null) { g.fillText('the rate shows here once breathing is found', GL, h / 2); return; }
+  const E = Math.max(60, L[L.length - 1].e + 1), X = e => GL + e / E * (w - GL - GR);
+  const vals = [...L.filter(r => r.rn !== null).map(r => r.rn), ...c.breaths.map(b => b.rate), ...L.filter(r => r.pacerRate && (r.phase === 'guiding' || r.phase === 'releasing')).map(r => r.pacerRate)].filter(Number.isFinite);
+  const lo = vals.length ? Math.max(0, Math.min(4, Math.floor(Math.min(...vals)) - 1)) : 4, hi = vals.length ? Math.max(20, Math.ceil(Math.max(...vals)) + 1) : 20, Y = v => bot - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (bot - top);
+  const step = hi - lo > 24 ? 10 : 5; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) { const y = Math.round(Y(v)) + 0.5; g.strokeStyle = T.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(GL, y); g.lineTo(w - GR, y); g.stroke(); g.fillStyle = T.text; g.fillText(v, GL - 4, y); }
+  // guide pace
+  g.strokeStyle = T.guide; g.lineWidth = 1.5; g.setLineDash([4, 3]); g.beginPath(); let on = false;
+  for (const r of L) { const ok = r.pacerRate && (r.phase === 'guiding' || r.phase === 'releasing'); if (!ok) { on = false; continue; } const x = X(r.e + 0.5), y = Y(r.pacerRate); on ? g.lineTo(x, y) : g.moveTo(x, y); on = true; }
+  g.stroke(); g.setLineDash([]);
+  // rate each second: brighter = clearer rhythm
+  g.lineWidth = 2; g.lineCap = 'round';
+  for (let i = 1; i < L.length; i++) { const a = L[i - 1], b = L[i]; if (a.rn === null || b.rn === null || b.e - a.e > 2) continue; const cf = Math.max(0.25, Math.min(1, (a.rc + b.rc) / 2));
+    g.strokeStyle = `rgba(${T.rate.join(',')},${cf})`; g.beginPath(); g.moveTo(X(a.e + 0.5), Y(a.rn)); g.lineTo(X(b.e + 0.5), Y(b.rn)); g.stroke(); }
+  for (const r of L) if (r.rn !== null && !L.some(q => Math.abs(q.e - r.e) === 1 && q.rn !== null)) { g.fillStyle = `rgba(${T.rate.join(',')},${Math.max(0.3, r.rc)})`; g.beginPath(); g.arc(X(r.e + 0.5), Y(r.rn), 1.8, 0, 7); g.fill(); }
+  // whole breaths
+  g.fillStyle = T.dots; for (const b of c.breaths) { const e = b.t + b.T - c.t0; if (e < 0) continue; g.beginPath(); g.arc(X(e), Y(b.rate), 2, 0, 7); g.fill(); }
+  // time axis in minutes
+  g.fillStyle = T.text; g.textAlign = 'center'; g.textBaseline = 'top'; const st = E > 900 ? 300 : E > 360 ? 120 : E > 150 ? 60 : 30;
+  for (let e = 0; e <= E; e += st) g.fillText(fmt(e).replace(/^0/, ''), Math.min(w - GR - 12, Math.max(GL + 8, X(e))), bot + 2);
 }
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -1305,6 +1419,8 @@ function showSummary(s, early) {
   if (cs) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
   const head = s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
   $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${s.nBreaths} breaths measured</div><div class="big">${head}</div><table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
+  $('sumRateBox').style.display = coach && coach.log.some(r => r.rn !== null) ? '' : 'none';
+  requestAnimationFrame(() => { if (coach && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, LIVE_LIGHT); });
   $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n') || '–';
 }
 $('againBtn').onclick = showSetup;
