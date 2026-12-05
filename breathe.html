@@ -38,6 +38,7 @@
   #session.withLive #phase { top: 79%; } #session.withLive #detail { top: calc(79% + 26px); }
   #liveHead { font-size: 19px; font-weight: 600; color: #d4e3f2; font-variant-numeric: tabular-nums; }
   #liveSub { color: #8aa0b4; margin: 2px 0 4px; min-height: 1.3em; }
+  #liveSonar { font-size: 11px; color: #9a8f6a; margin: -2px 0 4px; min-height: 1.2em; }
   #liveBox canvas { display: block; width: 100%; }
   #liveBox .lk { display: flex; flex-wrap: wrap; gap: 1px 10px; font-size: 11px; color: #5d7184; margin: 2px 0 1px; }
   #liveBox .lk i { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 3px; }
@@ -125,6 +126,7 @@
   <div id="liveBox">
     <div id="liveHead">Looking for your breathing…</div>
     <div id="liveSub"></div>
+    <div id="liveSonar"></div>
     <div class="lt">Breath wave · last 45 s · up = breathing in<span id="liveScale"></span></div>
     <canvas id="liveWave" style="height:100px"></canvas>
     <div class="lk"><span><i style="background:rgba(51,140,237,.45)"></i>breathing</span><span><i style="background:rgba(231,102,36,.5)"></i>movement (not measured)</span><span><i style="background:rgba(231,102,36,.9);height:3px"></i>moving a little (measured through)</span><span><i style="background:rgba(150,160,170,.4)"></i>no breathing movement</span><span><i style="background:#00a888;height:2px"></i>guide</span></div>
@@ -1192,7 +1194,7 @@ async function start() {
   volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
-  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1;
+  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; searchLog = []; searchAt = -1; sonarView = '';
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   paramTimer = setInterval(step, 100);
 }
@@ -1293,6 +1295,8 @@ function step() {
   if (deafSince !== null) d += '\nthe phone can’t hear its own sonar';
   else if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
   $('detail').textContent = d;
+  // what the sonar sees, once a second: on the panel and in the CSV (so a slow search can be explained afterwards)
+  if (Math.floor(st.e) !== searchAt) { searchAt = Math.floor(st.e); sonarView = sonarSees(st); if (sonarView && !st.locked) searchLog.push({ e: searchAt, text: sonarView }); }
   if ($('showLive').checked) liveBox(st);
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
     if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
@@ -1313,15 +1317,48 @@ function cvPrep(cv) {
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); g.font = '10px system-ui, sans-serif'; return { g, w, h };
 }
+const plainWhy = w => { if (!w) return 'reading the rhythm…'; let m;
+  if (w === 'starting') return 'starting';
+  if (w === 'moving' || w.startsWith('moving now')) return 'paused while you move';
+  if ((m = w.match(/^still (\d+) s of 12 s/))) return `gathering calm seconds (${m[1]} of 12)`;
+  if (w === 'no rhythm' || w === 'rhythm unclear') return 'rhythm not clear yet';
+  if ((m = w.match(/^(\d+)% of the window left out/))) return `too much movement lately (${m[1]}% left out)`;
+  if (w.startsWith('echo much weaker')) return 'echo much weaker – moved away?';
+  if (w === 'no person' || w === 'no signal') return 'no signal';
+  return w; };
+// what the sonar sees right now – most useful while it is still looking (why it hasn't locked on)
+function sonarSees(st) {
+  if (CONTACT || !live || !live.tracker) return '';
+  const h = live.hist.length ? live.hist[live.hist.length - 1] : null, t = h ? h.t : 0, r = live.result || {}, parts = [];
+  parts.push(`own signal ${h && Number.isFinite(h.snr) && h.snr < 150 ? h.snr.toFixed(0) + ' dB' : '–'}`);
+  if (r.status === 'collecting') { parts.push('collecting echoes…'); return parts.join(' · '); }
+  if (r.busy) parts.push('whole scene moving');
+  const ppl = live.tracker.people || [];
+  if (ppl.length) parts.push('rhythms seen: ' + ppl.slice(0, 3).map(q => `${q.distCm.toFixed(0)} cm ${STATE_WORD[q.state] || q.state}`).join(', '));
+  if (st.locked) return parts.join(' · ');
+  const near = (r.slots || []).filter(q => q.distCm >= 15 && q.distCm <= 80), strong = near.filter(q => q.snrDb >= 20);
+  if (!near.length) parts.push('no echo at 15–80 cm');
+  else if (!strong.length) { const b = near.reduce((a, q) => q.snrDb > a.snrDb ? q : a); parts.push(`echoes at 15–80 cm too weak (best ${b.distCm.toFixed(0)} cm ${b.snrDb.toFixed(0)} dB, needs 20)`); }
+  else parts.push(`${strong.length} strong echo${strong.length > 1 ? 'es' : ''} at 15–80 cm`);
+  const cs = [...coach.cands.values()].sort((a, b) => ((b.r && b.r.conf) || 0) - ((a.r && a.r.conf) || 0)).slice(0, 3);
+  if (cs.length) parts.push('checking for breathing: ' + cs.map(q => t - q.since < 20 ? `${q.distCm.toFixed(0)} cm watching ${Math.floor(t - q.since)}/20 s`
+    : q.r && q.r.rate !== null ? `${q.distCm.toFixed(0)} cm ${q.r.rate.toFixed(0)}/min ${Math.round(100 * q.r.conf)}% clear${q.r.conf < 0.5 ? ' (needs 50)' : ''}${q.r.sd < 0.15 ? ' too small' : ''} ${coach.candGood[q.k] || 0}/3`
+    : `${q.distCm.toFixed(0)} cm no rhythm`).join(', '));
+  else if (strong.length && coach.noLockSince !== null && t - coach.noLockSince < 8) parts.push('starting the search');
+  const skip = Object.entries(coach.tried).filter(([, at]) => t - at < 120).length; if (skip) parts.push(`${skip} echo${skip > 1 ? 'es' : ''} skipped (no rhythm before)`);
+  return parts.join(' · ');
+}
+let searchLog = [], searchAt = -1, sonarView = '';
 function liveBox(st) {
   const c = coach, unit = c.unit === '°' ? '°' : 'mm', lb = c.breaths[c.breaths.length - 1];
-  $('liveHead').textContent = st.rateNow ? `Breathing ${st.rateNow.toFixed(1)} /min` : st.locked ? `Breathing – ${st.rateWhy || 'reading the rhythm…'}` : CONTACT ? 'Looking for breathing in the phone’s tilt…' : 'Looking for your breathing…';
+  $('liveHead').textContent = st.rateNow ? `Breathing ${st.rateNow.toFixed(1)} /min` : st.locked ? `Breathing – ${plainWhy(st.rateWhy)}` : CONTACT ? 'Looking for breathing in the phone’s tilt…' : 'Looking for your breathing…';
   const sub = [];
   if (st.rateNow) sub.push(`rhythm ${Math.round(100 * st.rateConf)}% clear`);
   if (st.locked) { if (!CONTACT && st.dist) sub.push(`${st.dist.toFixed(0)} cm`); sub.push(STATE_WORD[st.state] || st.state); }
   if (lb && st.sinceBreath !== null && st.sinceBreath < 30) sub.push(`last whole breath ${lb.rate.toFixed(1)}/min, ${lb.depth.toFixed(2)} ${unit}`);
   if (st.pacerRate && (st.phase === 'guiding' || st.phase === 'releasing')) sub.push(`guide ${st.pacerRate.toFixed(1)}/min`);
   $('liveSub').textContent = sub.join(' · ');
+  $('liveSonar').textContent = sonarView;
   drawWave($('liveWave'), c, LIVE_DARK);
   if (Math.floor(st.e) !== liveRateAt) { liveRateAt = Math.floor(st.e); drawRates($('liveRate'), c, LIVE_DARK);
     $('liveEv').textContent = c.events.slice(-3).reverse().map(v => `${fmt(v.e)} ${v.text}`).join('\n'); }
@@ -1451,6 +1488,7 @@ $('csvBtn').onclick = () => {
   for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
   L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text.replace(/"/g, "'")}"`);
+  if (searchLog.length) { L.push('', '# while looking for breathing: what the sonar saw each second', 'time_s,seen'); for (const x of searchLog) L.push(`${x.e},"${x.text.replace(/"/g, "'")}"`); }
   if (promptLog.length) { L.push('', '# prompts (what the app asked the person)', 'time_s,prompt,how'); for (const p of promptLog) L.push(`${p.e.toFixed(1)},${p.key},"${p.how}"`); }
   if (cond) { L.push('', '# sound events', 'time_s,type,detail'); for (const x of cond.sndLog) L.push(`${x.e.toFixed(1)},${x.type},"${x.detail}"`); }
   if (coach.beepLog && coach.beepLog.length) {
