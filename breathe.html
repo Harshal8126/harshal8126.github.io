@@ -1247,7 +1247,9 @@ function checkAndAsk(st, e) {
       return;
     } else if (deafSince !== null) { deafSince = null; if ((promptN.deaf || 0) + (promptN.deafVol || 0)) { chime(true); $('prompt').textContent = ''; coach.ev(coach.lastTickT, 'the sonar hears itself again'); } }
   }
-  const searching = st.phase === 'listening' ? !coach.base : (st.phase === 'mirroring' || st.phase === 'guiding') && !st.locked;
+  // listening: no steady pace yet – but not in the first minute after an echo was found (it is then reading the rhythm, not lost)
+  const justFound = st.locked && coach.lockT !== null && coach.lockT !== undefined && coach.lastTickT - coach.lockT < 60;
+  const searching = st.phase === 'listening' ? !coach.base && !justFound : (st.phase === 'mirroring' || st.phase === 'guiding') && !st.locked;
   if (searching && e > coach.openS) {
     if (noBreathSince === null) noBreathSince = e;
     const key = st.phase === 'listening' ? (CONTACT ? 'nearContact' : 'near') : 'lost', wait = st.phase === 'listening' ? 45 : 60, gap = key === 'lost' ? 120 : 80, max = key === 'lost' ? 2 : 3;
