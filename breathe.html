@@ -170,6 +170,7 @@ const CFG = {
   followN: 3,        // breaths followed in a row before slowing further…
   tightTol: 0.10,    // …or only 2 in a row when both are within ±10%
   sighX: 1.7,        // a breath this many times the recent median depth = a sigh
+  minQuality: 2.5,   // breath depth ÷ beep-to-beep jitter needed before sighs and tension are read (sonar)
   braceRate: 0.85, braceDepth: 0.75,   // tense: breaths ≥15% shorter AND ≥25% shallower than the minute before, without body movement
   jitX: 1.8,         // contact mode: fine shaking of the phone (tremor/heartbeat band) this many times your own usual level = tense
   missN: 4,          // breaths missed in a row before easing back
@@ -433,7 +434,7 @@ class Coach {
     const n = this.ext.length; if (n >= 2 && !this._isStart(this.ext[n - 1]) && !this.ext[n - 2].dist && this.breaths.length >= 4) {
       const amp = Math.abs(this.ext[n - 1].v - this.ext[n - 2].v), md = med(this.breaths.slice(-6).map(b => b.depth));
       const lastS = this.sighs.length ? this.sighs[this.sighs.length - 1].t : -1e9;
-      if (md > 0 && amp >= CFG.sighX * md && this.lastT - this.ext[n - 1].t < 3 && this.ext[n - 1].t - lastS > 20) { this.sighs.push({ t: this.ext[n - 1].t, x: amp / md }); this.ev(this.ext[n - 1].t, `a sigh (${(amp / md).toFixed(1)}× a usual breath)`); }
+      if (md > 0 && amp >= CFG.sighX * md && this.lastT - this.ext[n - 1].t < 3 && this.ext[n - 1].t - lastS > 20 && this._quality() >= CFG.minQuality) { this.sighs.push({ t: this.ext[n - 1].t, x: amp / md }); this.ev(this.ext[n - 1].t, `a sigh (${(amp / md).toFixed(1)}× a usual breath)`); }
     }
     const b = this._breathEndingAt(this.ext.length - 1);
     if (b) { this.breaths.push(b); this.allBreaths.push(b); this._onBreath(b); }
@@ -507,6 +508,13 @@ class Coach {
     if (!this.bracing) { this.braceN++; this.ev(t, `you seem tense (${why}) – the sound softens${this.braceHold && this.phase === P.LEAD ? ', pace held' : ''}`); }
     this.bracing = true; this.braceUntil = Math.max(this.braceUntil, t + 15);
   }
+  // how clearly breaths stand out from the beep-to-beep jitter (sonar): breath depth ÷ the typical calm step. Clean breathing gives ~5–7;
+  // below ~2.5 the 'breaths' are mostly noise (far away, seen from the side, small movements) – then sighs and tension are not read from them
+  _quality() {
+    if (this.unit === '°') return Infinity;
+    const B = this.beepLog.slice(-90).filter(q => !q.jumped && !q.busy && !q.big && !q.shift).map(q => Math.abs(q.step)); if (B.length < 30 || this.breaths.length < 3) return Infinity;
+    const nz = med(B), d = med(this.breaths.slice(-6).map(q => q.depth)); return nz > 0 ? d / nz : Infinity;
+  }
   _onBreath(b) {
     const t = b.t + b.T;
     if (this.base) this.bright = clamp(b.depth / this.base.depth, 0.6, 1.5);
@@ -514,7 +522,7 @@ class Coach {
     if (this.base && this.breaths.length >= 8 && (this.phase === P.MIRROR || this.phase === P.LEAD)) {   // not after the guide stops: breathing a bit quicker on your own is normal
       const R = this.breaths.slice(-3), ref = this.breaths.filter(x => x.t >= t - 90 && x.t + x.T <= R[0].t);
       const still = this.lastMoveT === null || t - this.lastMoveT > 20;
-      if (ref.length >= 3 && still && med(R.map(x => x.T)) <= CFG.braceRate * med(ref.map(x => x.T)) && med(R.map(x => x.depth)) <= CFG.braceDepth * med(ref.map(x => x.depth))) this._brace(t, 'quicker, shallower breaths');
+      if (ref.length >= 3 && still && this._quality() >= CFG.minQuality && med(R.map(x => x.T)) <= CFG.braceRate * med(ref.map(x => x.T)) && med(R.map(x => x.depth)) <= CFG.braceDepth * med(ref.map(x => x.depth))) this._brace(t, 'quicker, shallower breaths');
     }
     if (this.phase !== P.LEAD || !this.pacer || this.openLoop || !this.base || this.state === 'moving' || this.state === 'none' || this.state === 'lost') return;
     const p = this.pacer, last2 = this.breaths.slice(-2), ratio = mean(last2.map(x => x.T)) / p.T, ok = Math.abs(ratio - 1) <= CFG.followTol, tight = Math.abs(ratio - 1) <= CFG.tightTol;
@@ -1194,7 +1202,7 @@ async function start() {
   volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
-  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; searchLog = []; searchAt = -1; sonarView = '';
+  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   paramTimer = setInterval(step, 100);
 }
@@ -1298,7 +1306,8 @@ function step() {
   else if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
   $('detail').textContent = d;
   // what the sonar sees, once a second: on the panel and in the CSV (so a slow search can be explained afterwards)
-  if (Math.floor(st.e) !== searchAt) { searchAt = Math.floor(st.e); sonarView = sonarSees(st); if (sonarView && !st.locked) searchLog.push({ e: searchAt, text: sonarView }); }
+  if (Math.floor(st.e) !== searchAt) { searchAt = Math.floor(st.e); sonarView = sonarSees(st); if (sonarView && !st.locked) searchLog.push({ e: searchAt, text: sonarView });
+    if (st.locked) { const q = coach._quality(); if (Number.isFinite(q)) qualLog.push(q); } }
   if ($('showLive').checked) liveBox(st);
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
     if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
@@ -1350,7 +1359,8 @@ function sonarSees(st) {
   const skip = Object.entries(coach.tried).filter(([, at]) => t - at < 120).length; if (skip) parts.push(`${skip} echo${skip > 1 ? 'es' : ''} skipped (no rhythm before)`);
   return parts.join(' · ');
 }
-let searchLog = [], searchAt = -1, sonarView = '';
+let searchLog = [], searchAt = -1, sonarView = '', qualLog = [];
+const CFG_Q = Coach.CFG.minQuality;
 function liveBox(st) {
   const c = coach, unit = c.unit === '°' ? '°' : 'mm', lb = c.breaths[c.breaths.length - 1];
   $('liveHead').textContent = st.rateNow ? `Breathing ${st.rateNow.toFixed(1)} /min` : st.locked ? `Breathing – ${plainWhy(st.rateWhy)}` : CONTACT ? 'Looking for breathing in the phone’s tilt…' : 'Looking for your breathing…';
@@ -1358,6 +1368,7 @@ function liveBox(st) {
   if (st.rateNow) sub.push(`rhythm ${Math.round(100 * st.rateConf)}% clear`);
   if (st.locked) { if (!CONTACT && st.dist) sub.push(`${st.dist.toFixed(0)} cm`); sub.push(STATE_WORD[st.state] || st.state); }
   if (lb && st.sinceBreath !== null && st.sinceBreath < 30) sub.push(`last whole breath ${lb.rate.toFixed(1)}/min, ${lb.depth.toFixed(2)} ${unit}`);
+  const q = st.locked ? c._quality() : Infinity; if (Number.isFinite(q)) sub.push(q < CFG_Q ? `breaths only ${q.toFixed(1)}× the noise – weak: phone closer to your chest helps` : `breaths ${q.toFixed(1)}× the noise`);
   if (st.pacerRate && (st.phase === 'guiding' || st.phase === 'releasing')) sub.push(`guide ${st.pacerRate.toFixed(1)}/min`);
   $('liveSub').textContent = sub.join(' · ');
   $('liveSonar').textContent = sonarView;
@@ -1469,6 +1480,7 @@ $('csvBtn').onclick = () => {
   if (!coach) return; const L = [], s = coach.summary || {};
   L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ' (sonar; depths in mm)'}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
   L.push('', '# summary', 'what,value');
+  if (qualLog.length) L.push(`breath_vs_noise_median,${Coach.med(qualLog).toFixed(2)}`, `breath_vs_noise_needed,${CFG_Q}`);
   if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv.toFixed(3)}`, `start_depth_mm,${s.base.depth.toFixed(3)}`);
   if (s.guided) L.push(`guided_rate,${s.guided.rate.toFixed(2)}`, `guided_exhale_share,${(1 - s.guided.fi).toFixed(3)}`, `guided_variation,${s.guided.cv.toFixed(3)}`);
   if (s.own) L.push(`own_rate_after,${s.own.rate.toFixed(2)}`, `own_exhale_share,${(1 - s.own.fi).toFixed(3)}`, `own_variation,${s.own.cv.toFixed(3)}`);
