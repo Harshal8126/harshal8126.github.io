@@ -6,11 +6,18 @@ const CoachM = grab('breathe.html', 'coach'), { mlFeatures } = CoachM;   // the 
 function load(f) {
   if (f.endsWith('.json')) { const j = JSON.parse(fs.readFileSync(f, 'utf8')); return { beeps: j.t.map((t, i) => ({ t, raw: j.raw[i], db: j.db[i], k: 80 })), truth: j.truth, meta: j.meta }; }
   const L = fs.readFileSync(f, 'utf8').split('\n'), i = L.findIndex(l => l.startsWith('# breathing echo, each beep')); const beeps = [];
-  for (const l of L.slice(i + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','); beeps.push({ t: +p[0], raw: +p[1], db: +p[9], k: +p[10] }); }
+  if (i >= 0) for (const l of L.slice(i + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','); beeps.push({ t: +p[0], raw: +p[1], db: +p[9], k: +p[10] }); }
   // the app's own live rate at the time (from the per-second log), for reference
   const j = L.findIndex(l => l.startsWith('# each second')), hdr = L[j + 1].split(','), app = {};
   for (const l of L.slice(j + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','), r = Object.fromEntries(hdr.map((h, k) => [h, p[k]])); app[+r.time_s] = r.rate_now ? +r.rate_now : null; }
-  return { beeps, truth: null, app };
+  // calibration sessions: the guide pace is the label – while guiding, the whole 32 s window inside one step, at least 10 s after the step began
+  let truth = null; const gi = hdr.indexOf('guide_rate'), ci = hdr.indexOf('calib_step'), pi = hdr.indexOf('phase');
+  if (L.some(l => l.startsWith('# calibration plan')) && gi >= 0 && ci >= 0) {
+    const rows = []; for (const l of L.slice(j + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','); rows[+p[0]] = { ph: p[pi], g: +p[gi], c: p[ci] }; }
+    const first = {}; rows.forEach((r, e) => { if (r && r.ph === 'guiding' && first[r.c] === undefined) first[r.c] = e; });
+    truth = rows.map((r, e) => { if (!r || r.ph !== 'guiding' || e - first[r.c] < 42) return null; for (let q = e - 31; q <= e; q++) if (!rows[q] || rows[q].ph !== 'guiding' || rows[q].c !== r.c) return null; return r.g; });
+  }
+  return { beeps, truth, app };
 }
 function run(f, every = 2) {
   const { beeps, truth, app, meta } = load(f), lambda = 0.0185, k2mm = -lambda / (4 * Math.PI) * 1000;
@@ -30,4 +37,4 @@ function run(f, every = 2) {
 if (require.main === module) { const [, , out, ...files] = process.argv; const o = fs.createWriteStream(out);
   for (const f of files) { const { rows, meta } = run(f); for (const r of rows) o.write(JSON.stringify({ f: f.split('/').pop(), ...r }) + '\n'); }
   o.end(); }
-module.exports = { run };
+module.exports = { run, load };

@@ -23,5 +23,7 @@ calibrated to the two real sessions of 5 Dec. Real recordings so far are too few
 Caveat: in stretches where I could not read the rate by eye, the model still answered 85% of the time – it is more confident
 on real data than it should be. That is why it stays in test mode until real recordings with a reference confirm it.
 
+**Calibration sessions** (Calibration button in the app): the CSV says `# calibration plan`; `dump.js` then labels each window with the guide pace (whole window inside one pace, ≥10 s after it began) – real labels for testing and fine-tuning.
+
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
 → copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on real windows. Fine-tuning: add new labelled sessions to the dump and retrain.

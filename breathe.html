@@ -18,6 +18,8 @@
   #hold { position: relative; overflow: hidden; width: 100%; padding: 18px; font-size: 18px; font-weight: 600; background: var(--green); color: #fff; border: none; border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
   #hold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255,255,255,0.28); }
   #hold span { position: relative; }
+  #calHold { position: relative; overflow: hidden; width: 100%; margin-top: 10px; padding: 12px; font-size: 15px; font-weight: 600; background: #fff; color: var(--green); border: 2px solid var(--green); border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #calHold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(0,0,0,0.08); } #calHold span { position: relative; }
   #err { color: var(--red); font-weight: 600; min-height: 1.2em; margin-top: 6px; }
   /* session screen: dark and quiet */
   #session { display: none; position: fixed; inset: 0; background: #05080d; color: #8aa0b4; z-index: 10; }
@@ -91,6 +93,8 @@
     </details>
   </div>
   <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
+  <button id="calHold" class="calib"><div class="fill"></div><span>Calibration session · about 8 min</span></button>
+  <div class="muted" style="font-size:13px;margin:4px 2px 0">Calibration teaches the breathing model: the guide holds fixed paces – 18, 14, 10, then 6 breaths a minute – and you simply follow it. A soft high note means breathe in, a low note means breathe out. Sit still, phone 20–40 cm from your chest. At the end press <b>Save CSV</b> (it holds the whole session's echo) and send it to me.</div>
   <div id="err"></div>
   <details>
     <summary>How a session works</summary>
@@ -308,6 +312,8 @@ class Coach {
     this.unit = o.unit || 'mm';   // 'mm' = sonar (distance), '°' = contact mode (tilt of the phone on the body)
     this.U = this.unit === '°' ? { hystMin: 0.008, minDepth: 0.03, minSpan: 0.01 } : { hystMin: CFG.hystMin, minDepth: 0.08, minSpan: 0.05 };
     this.openS = o.openS ?? 45; this.listenMaxS = o.listenMaxS ?? 150; this.mirrorS = o.mirrorS ?? 60; this.closeS = o.closeS ?? 45;
+    // calibration: a fixed plan of guide paces [{rate, s}] the person follows – the guide pace is the known breathing rate (labels for the model)
+    this.calib = o.calib || null; this.calibIdx = -1; this.calibNext = null; if (this.calib) { this.openS = o.openS ?? 25; this.closeS = o.closeS ?? 15; }
     this.silenceS = o.silenceS ?? (this.L >= 700 ? 120 : 75);   // the silent ending: no guide, almost no sound – how you breathe here is the honest result
     this.releaseS = o.releaseS ?? (this.silenceS > 0 ? (this.L >= 700 ? 70 : 60) : 100);
     this.braceHold = o.braceHold ?? true;   // hold the pace while you seem tense
@@ -666,7 +672,14 @@ class Coach {
     if (this.rnAt === undefined || t - this.rnAt >= 1) { this.rnAt = t; this.rn = this.liveRate(t);
       this.ml = null; if (this.mlModel && this.unit !== '°' && this.lockId !== null && this.sig.length >= 20) { try { const o = mlPredict(this.mlModel, mlFeatures(this.sig, this.ampSig, this.sig[this.sig.length - 1].t)); this.ml = { ...o, shown: o.conf >= 0.6 && o.none < 0.5 }; } catch (e) { this.ml = null; } } }
     const go = (ph, msg) => { this.phase = ph; this.phaseStart = t; this.phaseTimes[ph] = t; this.ev(t, msg); };
-    switch (this.phase) {
+    if (this.calib) {   // calibration: opening → fixed guide paces in turn → closing; the guide never adapts
+      const plan = this.calib;
+      if (this.phase === P.OPEN && e >= this.openS) { this.calibIdx = 0; this.calibNext = t + plan[0].s; this.pacer = { T: 60 / plan[0].rate, fi: 0.4, start: t, pendingT: null, pendingFi: null, cycles: 0 }; this.minPacerRate = plan[0].rate; go(P.LEAD, `calibration: follow the guide – ${plan[0].rate}/min`); }
+      else if (this.phase === P.LEAD && t >= this.calibNext) { this.calibIdx++;
+        if (this.calibIdx < plan.length) { const r = plan[this.calibIdx].rate; this.pacer.pendingT = 60 / r; this.calibNext += plan[this.calibIdx].s; this.ev(t, `calibration: next pace ${r}/min`); }
+        else go(P.CLOSE, 'calibration done'); }
+      else if (this.phase === P.CLOSE && e >= this.L) { go(P.DONE, 'session complete'); this.summary = this._summary(t); }
+    } else switch (this.phase) {
       case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
       case P.LISTEN:
         if (this.lockId !== null && this._steady() && this._agrees()) { this.base = this._makeBase(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min – the sound now follows your breath`); }
@@ -700,7 +713,7 @@ class Coach {
     const lb = this.breaths[this.breaths.length - 1], lastRate = lb && t - (lb.t + lb.T) < 25 ? lb.rate : null;
     if (Math.floor(e) > this.lastLogE) { this.lastLogE = Math.floor(e);
       this.log.push({ e: Math.floor(e), phase: this.phase, src, pos, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, rate: lastRate, depth: lb ? lb.depth : null, state: this.state, dist: this.lockDist, pol: this.pol, polSrc: this.polSrc, fc: this.fc, nf: this.nf, guard: this.guard, bracing: this.bracing, moves: this.moveEvents.length, jit: this.jit,
-        rn: this.rn ? this.rn.rate : null, rc: this.rn ? this.rn.conf : 0, rwhy: this.rn ? this.rn.why : '', sb: lb ? t - (lb.t + lb.T) : null, ml: this.ml ? this.ml.rate : null, mlc: this.ml ? this.ml.conf : null, mln: this.ml ? this.ml.none : null, mls: this.ml ? this.ml.shown : false });
+        rn: this.rn ? this.rn.rate : null, rc: this.rn ? this.rn.conf : 0, rwhy: this.rn ? this.rn.why : '', sb: lb ? t - (lb.t + lb.T) : null, ml: this.ml ? this.ml.rate : null, mlc: this.ml ? this.ml.conf : null, mln: this.ml ? this.ml.none : null, mls: this.ml ? this.ml.shown : false, cal: this.calib ? this.calibIdx : null });
       if (this.log.length > 4000) this.log.shift(); }
     const known = this.lockId !== null && t - this.lastSampleT < 2, stillFor = !known ? null : this.movingNow ? 0 : t - Math.max(this.lastMoveT ?? this.lockT ?? t, this.lockT ?? -1e9);
     return { phase: this.phase, e, pos, swell, bright, src, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, lastRate, state: this.state, guard: this.guard, openLoop: this.openLoop, locked: this.lockId !== null, dist: this.lockDist,
@@ -1200,6 +1213,7 @@ function holdButton(el, ms, onDone) {
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
 holdButton($('hold'), 1500, () => start().catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
+holdButton($('calHold'), 1200, () => start(true).catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
 holdButton($('stopHold'), 1000, () => endSession(true));
 async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { } }
 document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') wake(); });
@@ -1209,13 +1223,18 @@ $('showLive').addEventListener('change', () => { try { localStorage.setItem('bre
 function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; }
 const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (performance.now() < duckUntil ? 0.35 : 1);   // quieter while a prompt is spoken   // with the beep (0.62) the speaker stays below full scale
 
-async function start() {
+// calibration plan: paces the person follows (breaths/min, seconds each)
+let CAL_PLAN = [{ rate: 18, s: 90 }, { rate: 14, s: 120 }, { rate: 10, s: 120 }, { rate: 6, s: 120 }];
+{ const q = new URLSearchParams(location.search).get('calplan'); if (q) { const pl = q.split(',').map(x => x.split(':').map(Number)).filter(([r, d]) => r > 2 && r < 40 && d >= 10).map(([rate, s]) => ({ rate, s })); if (pl.length) CAL_PLAN = pl; } }   // for testing: ?calplan=18:20,10:20
+let CALIB = false, calCue = { ph: null, idx: -1, said: -2 };
+async function start(calib = false) {
+  CALIB = calib; calCue = { ph: null, idx: -1, said: -2 };
   $('err').textContent = ''; await loadEngine();
   const [f0, f1] = $('band').value.split(',').map(Number);
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
-  const mode = $('sonarMode').value, len = +$('len').value; CONTACT = mode === 'contact'; lastClock = 0;
-  cond = new Conductor.Conductor({ bed: $('bed').value, only: $('only').value, seed: (Date.now() & 0xffff) + 1 });
-  const coachOpts = { silenceS: cond.on.silence ? undefined : 0, braceHold: cond.on.brace };
+  const mode = $('sonarMode').value, len = CALIB ? 25 + CAL_PLAN.reduce((a, q) => a + q.s, 0) + 15 : +$('len').value; CONTACT = mode === 'contact'; lastClock = 0;
+  cond = new Conductor.Conductor({ bed: $('bed').value, only: CALIB ? 'classic' : $('only').value, seed: (Date.now() & 0xffff) + 1 });   // calibration: just the bed and the guide
+  const coachOpts = { silenceS: cond.on.silence ? undefined : 0, braceHold: cond.on.brace, ...(CALIB ? { calib: CAL_PLAN } : {}) };
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: NATIVE || CONTACT ? 'playback' : 'interactive' });
   if (!NATIVE && !CONTACT) stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
   await ctx.resume();
@@ -1290,6 +1309,11 @@ async function start() {
 
 // ---- voice prompts: when the app needs the person (it can't hear its own sonar, or can't find their breathing) it says so – no silent blind guiding ----
 const PROMPTS = {
+  calStart: { en: 'Calibration. Breathe in with the high note as the sound rises, and out with the low note as it falls. Just follow the guide.',
+    hi: 'कैलिब्रेशन। ऊँचे स्वर पर, जब आवाज़ ऊपर जाए, साँस अंदर लें; नीचे स्वर पर, जब आवाज़ उतरे, साँस बाहर छोड़ें। बस गाइड के साथ चलें।',
+    gu: 'કેલિબ્રેશન. ઊંચા સૂરે, જ્યારે અવાજ ઉપર જાય, શ્વાસ અંદર લો; નીચા સૂરે, જ્યારે અવાજ ઊતરે, શ્વાસ બહાર છોડો. બસ ગાઇડ સાથે ચાલો.' },
+  calSlower: { en: 'A little slower now.', hi: 'अब थोड़ा धीरे।', gu: 'હવે થોડું ધીમે.' },
+  calDone: { en: 'Calibration done. Thank you. Please save the CSV and the recording.', hi: 'कैलिब्रेशन पूरा हुआ। धन्यवाद। कृपया CSV और रिकॉर्डिंग सेव करें।', gu: 'કેલિબ્રેશન પૂરું થયું. આભાર. કૃપા કરીને CSV અને રેકોર્ડિંગ સેવ કરો.' },
   deaf: { en: "I can't hear the phone's own sonar. Please turn the media volume up, and keep the phone's speaker and microphone uncovered.",
     hi: 'फ़ोन अपनी सोनार आवाज़ नहीं सुन पा रहा। कृपया मीडिया वॉल्यूम बढ़ाएँ, और फ़ोन का स्पीकर और माइक खुला रखें।',
     gu: 'ફોન પોતાનો સોનાર અવાજ સાંભળી શકતો નથી. કૃપા કરીને મીડિયા વોલ્યુમ વધારો, અને ફોનનું સ્પીકર અને માઇક ખુલ્લું રાખો.' },
@@ -1389,6 +1413,7 @@ function step() {
   // what the sonar sees, once a second: on the panel and in the CSV (so a slow search can be explained afterwards)
   if (Math.floor(st.e) !== searchAt) { searchAt = Math.floor(st.e); sonarView = sonarSees(st); if (sonarView && !st.locked) searchLog.push({ e: searchAt, text: sonarView });
     if (st.locked) { const q = coach._quality(); if (Number.isFinite(q)) qualLog.push(q); } }
+  if (CALIB) calibCues(st);
   if ($('showLive').checked) liveBox(st);
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
     if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
@@ -1441,6 +1466,18 @@ function sonarSees(st) {
   return parts.join(' · ');
 }
 let searchLog = [], searchAt = -1, sonarView = '', qualLog = [];
+// calibration: a soft high note where the guide's breath in begins and a low one where breathing out begins; a voice line at each new pace
+function calibCues(st) {
+  const p = coach.pacer;
+  if (coach.calibIdx !== calCue.idx) { calCue.idx = coach.calibIdx; if (coach.calibIdx === 0) say('calStart'); else if (coach.calibIdx > 0 && coach.calibIdx < CAL_PLAN.length) say('calSlower'); }
+  if (st.phase === 'closing' && calCue.said !== 99) { calCue.said = 99; say('calDone'); }
+  if (!p || st.phase !== 'guiding' || !ctx || !omGain) { calCue.ph = null; return; }
+  const ph = ((coach.lastTickT - p.start) / p.T + 1) % 1, prev = calCue.ph; calCue.ph = ph;
+  if (prev === null || performance.now() < duckUntil - 6000) return;   // quiet while a voice line is being spoken
+  const t = ctx.currentTime + 0.02;
+  if (prev > ph) Sound.tone(ctx, omGain, t, 587.3, 0.05, 1.0);                 // a new breath in begins
+  else if (prev < p.fi && ph >= p.fi) Sound.tone(ctx, omGain, t, 392.0, 0.05, 1.3);   // breathing out begins
+}
 // the breathing-rate model (test): loaded from breath-model.json next to this page; without it everything works as before
 let ML_MODEL = null; fetch('breath-model.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j) ML_MODEL = Coach.mlLoad(j); }).catch(() => { });
 const CFG_Q = Coach.CFG.minQuality;
@@ -1535,6 +1572,12 @@ function endSession(early) {
 function showSummary(s, early) {
   $('setup').style.display = 'none'; $('session').style.display = 'none'; $('summary').style.display = '';
   const pctTxt = v => (100 * v).toFixed(0) + '%', rows = [];
+  if (coach && coach.calib) {   // calibration: for each guide pace, what the script and the model read (after 15 s to settle into it)
+    const lines = coach.calib.map((q, i) => { const L = coach.log.filter(r => r.cal === i && r.phase === 'guiding'), Lk = L.slice(15), sc = Lk.filter(r => r.rn !== null).map(r => r.rn), ml = Lk.filter(r => r.mls).map(r => r.ml);
+      if (!L.length) return null; const pct = (v) => Lk.length ? Math.round(100 * v / Lk.length) + '%' : '–';
+      return `guide ${q.rate}/min → script ${sc.length ? Coach.med(sc).toFixed(1) : '–'} (shown ${pct(sc.length)}) · model ${ml.length ? Coach.med(ml).toFixed(1) : '–'} (shown ${pct(ml.length)})`; }).filter(Boolean);
+    rows.push(['Calibration', lines.length ? lines.join('<br>') : 'the guide never started']);
+  }
   const sigMed = !CONTACT && beepLog.length ? Coach.med(beepLog.map(b => b[1] ?? 0)) : null;
   if (sigMed !== null && sigMed < 20) rows.push(['Sonar', `the phone could hardly hear its own beeps (${sigMed.toFixed(0)} dB above noise; normally 40–60). Usually: media volume low, sound going to earphones/Bluetooth, or the speaker/mic covered.`]);
   if (promptLog.length) rows.push(['Asked you', promptLog.map(p => `${fmt(p.e)} ${p.key === 'deaf' || p.key === 'deafVol' ? 'sonar can’t hear itself' : p.key === 'lost' ? 'breathing lost' : 'breathing not found'}`).join(' · ')]);
@@ -1565,6 +1608,7 @@ $('recNow').onclick = () => { if (coach) coach.ev(clockNow(), saveRecording(120)
 $('csvBtn').onclick = () => {
   if (!coach) return; const L = [], s = coach.summary || {};
   L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ' (sonar; depths in mm)'}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
+  if (coach.calib) L.push(`# calibration plan: ${coach.calib.map(q => `${q.rate}/min for ${q.s} s`).join(', ')} – guide_rate is the pace followed (labels for the breathing model)`);
   L.push('', '# summary', 'what,value');
   if (qualLog.length) L.push(`breath_vs_noise_median,${Coach.med(qualLog).toFixed(2)}`, `breath_vs_noise_needed,${CFG_Q}`);
   if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv.toFixed(3)}`, `start_depth_mm,${s.base.depth.toFixed(3)}`);
@@ -1579,11 +1623,11 @@ $('csvBtn').onclick = () => {
   const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`);
   const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);
   L.push('', '# each second (calm 0–1: how far breath/stillness/time have come; temperature: how busy the soundscape is; rock: pendulum swing; rain, warmth, drone, bed: layer levels 0–1; still_s: seconds since the body last moved; your_rate: the last whole breath; rate_now: the rhythm of the last 15–40 s of waveform, every second, with how clear it is 0–1)',
-    'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake,rate_now,rate_now_clear,rate_now_note,since_full_breath_s,model_rate,model_sure,model_none,model_shown');
+    'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake,rate_now,rate_now_clear,rate_now_note,since_full_breath_s,model_rate,model_sure,model_none,model_shown,calib_step');
   for (const r of coach.log) { const c = cl[r.e] || {};
     L.push([r.e, r.phase, r.src, r.pos.toFixed(3), r.live === null ? '' : r.live.toFixed(3), r.pacerRate ? r.pacerRate.toFixed(2) : '', r.rate ? r.rate.toFixed(2) : '', r.depth ? r.depth.toFixed(3) : '', r.state, r.dist ? r.dist.toFixed(1) : '', r.pol, r.fc, r.nf, r.guard ? 1 : 0,
       r.bracing ? 1 : 0, r.moves ?? '', c.stillFor === null || c.stillFor === undefined ? '' : c.stillFor.toFixed(0), f3(c.calm), f3(c.tau), f3(c.rock), f3(c.rain), f3(c.growth), f3(c.drone), f3(c.bed), CONTACT ? f3(r.jit) : '',
-      r.rn ? r.rn.toFixed(2) : '', r.rc ? r.rc.toFixed(2) : '', r.rwhy ? `"${r.rwhy}"` : '', r.sb === null || r.sb === undefined ? '' : r.sb.toFixed(1), r.ml ? r.ml.toFixed(2) : '', r.mlc === null || r.mlc === undefined ? '' : r.mlc.toFixed(2), r.mln === null || r.mln === undefined ? '' : r.mln.toFixed(2), r.mls ? 1 : 0].join(',')); }
+      r.rn ? r.rn.toFixed(2) : '', r.rc ? r.rc.toFixed(2) : '', r.rwhy ? `"${r.rwhy}"` : '', r.sb === null || r.sb === undefined ? '' : r.sb.toFixed(1), r.ml ? r.ml.toFixed(2) : '', r.mlc === null || r.mlc === undefined ? '' : r.mlc.toFixed(2), r.mln === null || r.mln === undefined ? '' : r.mln.toFixed(2), r.mls ? 1 : 0, r.cal ?? ''].join(',')); }
   L.push('', '# breaths', 'start_s,length_s,in_s,out_s,rate_per_min,depth_mm');
   for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
