@@ -1344,7 +1344,7 @@ function sonarSees(st) {
   else parts.push(`${strong.length} strong echo${strong.length > 1 ? 'es' : ''} at 15–80 cm`);
   const cs = [...coach.cands.values()].sort((a, b) => ((b.r && b.r.conf) || 0) - ((a.r && a.r.conf) || 0)).slice(0, 3);
   if (cs.length) parts.push('checking for breathing: ' + cs.map(q => t - q.since < 20 ? `${q.distCm.toFixed(0)} cm watching ${Math.floor(t - q.since)}/20 s`
-    : q.r && q.r.rate !== null ? `${q.distCm.toFixed(0)} cm ${q.r.rate.toFixed(0)}/min ${Math.round(100 * q.r.conf)}% clear${q.r.conf < 0.5 ? ' (needs 50)' : ''}${q.r.sd < 0.15 ? ' too small' : ''} ${coach.candGood[q.k] || 0}/3`
+    : q.r && Number.isFinite(q.r.rate) && Number.isFinite(q.r.conf) ? `${q.distCm.toFixed(0)} cm ${q.r.rate.toFixed(0)}/min ${Math.round(100 * q.r.conf)}% clear${q.r.conf < 0.5 ? ' (needs 50)' : ''}${q.r.sd < 0.15 ? ' too small' : ''} ${coach.candGood[q.k] || 0}/3`
     : `${q.distCm.toFixed(0)} cm no rhythm`).join(', '));
   else if (strong.length && coach.noLockSince !== null && t - coach.noLockSince < 8) parts.push('starting the search');
   const skip = Object.entries(coach.tried).filter(([, at]) => t - at < 120).length; if (skip) parts.push(`${skip} echo${skip > 1 ? 'es' : ''} skipped (no rhythm before)`);
