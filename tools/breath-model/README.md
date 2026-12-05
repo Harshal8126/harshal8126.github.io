@@ -1,0 +1,27 @@
+# Breathing-rate model (test)
+
+A small neural network that reads the breathing rate from the sonar echo the app is already following.
+It runs in `breathe.html` once a second **in test mode**: shown on the live panel ("model (test)") and saved in the CSV
+(`model_rate, model_sure, model_none, model_shown`), but it does **not** steer the guide yet.
+
+**Input:** the coach's own buffers for the last 32 s – the breath signal (phase, mm) and the echo strength (dB), with
+moving parts left out. Features: autocorrelation of each over 1–16 s (the shape of the rhythm, scale-free) plus 8 numbers
+(how much is usable, breath vs jitter, spreads, crossings). The feature code lives in `breathe.html` (`mlFeatures`) and
+training uses that same code through `dump.js`.
+
+**Model:** MLP 130 → 64 → 32 → 45 classes (44 rate bins 3–42/min + "nothing to read"), int8 weights, `breath-model.json` (22 KB).
+
+**Training (v1, 5 Dec 2026):** 900 synthetic sessions from `gen.py` (breathing with varied rate, depth, rhythm, sighs, holds,
+talking; sway, movement, busy hands, leaving; a still echo in the same distance step, which doubles the phase or the strength),
+calibrated to the two real sessions of 5 Dec. Real recordings so far are too few to train on; they are used to test.
+
+| test | current script | model |
+|---|---|---|
+| 100 held-out synthetic sessions, at the same share of time shown (54%) | 74% within 20% · 8.5% double/half | 98% within 20% · 0.2% double/half |
+| real session 5 Dec 08:25, 57 windows hand-labelled from the waveforms (my estimates, not measured truth) | 77% shown · 73% within 10% | 100% shown · 89% within 10% · 100% within 20% |
+
+Caveat: in stretches where I could not read the rate by eye, the model still answered 85% of the time – it is more confident
+on real data than it should be. That is why it stays in test mode until real recordings with a reference confirm it.
+
+**Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
+→ copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on real windows. Fine-tuning: add new labelled sessions to the dump and retrain.

@@ -1,0 +1,33 @@
+// Run the coach over a session (synthetic .json or a real CSV's per-beep echo) and dump, every 2 s:
+// model features (from the coach's own buffers), the script's live rate, and the truth/label if known.
+const fs = require('fs'), path = require('path'), REPO = process.env.REPO || path.join(__dirname, '../../');
+const grab = (file, id) => { const h = fs.readFileSync(REPO + file, 'utf8'), m = h.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`)); const mod = { exports: {} }; new Function('module', m[1])(mod); return mod.exports; };
+const CoachM = grab('breathe.html', 'coach'), { mlFeatures } = CoachM;   // the app's own feature code
+function load(f) {
+  if (f.endsWith('.json')) { const j = JSON.parse(fs.readFileSync(f, 'utf8')); return { beeps: j.t.map((t, i) => ({ t, raw: j.raw[i], db: j.db[i], k: 80 })), truth: j.truth, meta: j.meta }; }
+  const L = fs.readFileSync(f, 'utf8').split('\n'), i = L.findIndex(l => l.startsWith('# breathing echo, each beep')); const beeps = [];
+  for (const l of L.slice(i + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','); beeps.push({ t: +p[0], raw: +p[1], db: +p[9], k: +p[10] }); }
+  // the app's own live rate at the time (from the per-second log), for reference
+  const j = L.findIndex(l => l.startsWith('# each second')), hdr = L[j + 1].split(','), app = {};
+  for (const l of L.slice(j + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','), r = Object.fromEntries(hdr.map((h, k) => [h, p[k]])); app[+r.time_s] = r.rate_now ? +r.rate_now : null; }
+  return { beeps, truth: null, app };
+}
+function run(f, every = 2) {
+  const { beeps, truth, app, meta } = load(f), lambda = 0.0185, k2mm = -lambda / (4 * Math.PI) * 1000;
+  const coach = new CoachM.Coach({ lengthS: 720, targetRate: 6 }), live = { lambda, every: 0.32, mode: 'near', tracker: { people: [] }, result: { slots: [] } };
+  let lastS = -1, nextDump = 30; const rows = [];
+  for (const b of beeps) {
+    if (lastS < 0) coach.tick(0);
+    coach.lockId = 'own'; coach.lockK = b.k; coach.lockDist = b.k * 0.36;
+    const a = b.raw / k2mm, m = Math.pow(10, b.db / 20), pr = {}, pi = {}; pr[b.k] = m * Math.cos(a); pi[b.k] = m * Math.sin(a);
+    coach.onCycle({ t: b.t, pr, pi }, live);
+    if (Math.floor(b.t) !== lastS) { lastS = Math.floor(b.t); const st = coach.tick(b.t);
+      if (lastS >= nextDump) { nextDump = lastS + every;
+        rows.push({ e: lastS, x: mlFeatures(coach.sig, coach.ampSig, b.t).map(v => +v.toFixed(4)), rn: st.rateNow, rc: st.rateConf || 0, why: st.rateWhy || '', y: truth ? truth[lastS] : undefined, app: app ? app[lastS] : undefined }); } }
+  }
+  return { rows, meta };
+}
+if (require.main === module) { const [, , out, ...files] = process.argv; const o = fs.createWriteStream(out);
+  for (const f of files) { const { rows, meta } = run(f); for (const r of rows) o.write(JSON.stringify({ f: f.split('/').pop(), ...r }) + '\n'); }
+  o.end(); }
+module.exports = { run };

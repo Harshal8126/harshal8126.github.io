@@ -114,7 +114,7 @@
   <div class="box" id="sumBox"></div>
   <div class="box" id="sumRateBox" style="display:none"><b>Breathing rate through the session</b>
     <canvas id="sumRate" style="height:170px;margin-top:6px"></canvas>
-    <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> rate each second (darker = clearer rhythm) · <span style="color:#8a8a8a">●</span> whole breaths · <span style="color:#00b894">╍</span> guide pace</div></div>
+    <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> rate each second (darker = clearer rhythm) · <span style="color:#8a8a8a">●</span> whole breaths · <span style="color:#00b894">╍</span> guide pace · <span style="color:#f47230">■</span> model (test)</div></div>
   <div class="row"><button id="csvBtn">Save CSV</button><button id="wavBtn">Save recording (last 2 min)</button><button id="againBtn">New session</button></div>
   <div class="muted" id="saveMsg"></div>
   <div class="muted">The recording (WAV) opens in the <a href="inspector.html">Sonar inspector</a>: every beep, the echo profile, and each echo’s strength, fine distance and phase.</div>
@@ -132,7 +132,7 @@
     <div class="lk"><span><i style="background:rgba(51,140,237,.45)"></i>breathing</span><span><i style="background:rgba(231,102,36,.5)"></i>movement (not measured)</span><span><i style="background:rgba(231,102,36,.9);height:3px"></i>moving a little (measured through)</span><span><i style="background:rgba(150,160,170,.4)"></i>no breathing movement</span><span><i style="background:#00a888;height:2px"></i>guide</span></div>
     <div class="lt">Breathing rate · whole session</div>
     <canvas id="liveRate" style="height:78px"></canvas>
-    <div class="lk"><span><i style="background:#338ced;height:3px"></i>rate each second (brighter = clearer rhythm)</span><span><i style="background:#8aa0b4;width:5px;height:5px;border-radius:50%"></i>whole breaths</span><span><i style="background:#00a888;height:2px"></i>guide pace</span></div>
+    <div class="lk"><span><i style="background:#338ced;height:3px"></i>rate each second (brighter = clearer rhythm)</span><span><i style="background:#8aa0b4;width:5px;height:5px;border-radius:50%"></i>whole breaths</span><span><i style="background:#00a888;height:2px"></i>guide pace</span><span><i style="background:#e76624;width:4px;height:4px"></i>model (test)</span></div>
     <div id="liveEv"></div>
   </div>
   <div id="dbg"></div>
@@ -227,6 +227,52 @@ function rhythmOf(S0, Tguess = 5, wide = false, hintT = null) {
 
 // One echo's breath waveform, beep by beep: phase → distance (mm), jumps held through, 8 s drift removed, 0.45 s smoothing.
 // big = a fast, large movement (a gesture, reaching, a lean) – those samples are left out of the rhythm; small fast jitter (typing) is kept.
+// ---- breathing-rate model: features (the same code runs in the app and in training) ----
+// Input: the coach's own buffers – breath signal sig [{t, v (mm), m (left out), b (busy)}] and echo strength ampSig [{t, v (dB), m}].
+// Output: a fixed-length vector: autocorrelation of each over lags 1–16 s on a 4 Hz grid (shape of the rhythm, scale-free), plus a few scalars.
+const ML_WIN = 32, ML_DT = 0.25, ML_LAGS = Array.from({ length: 61 }, (_, i) => 4 + i);   // 1.0 … 16.0 s
+function mlGrid(S, tEnd) {
+  const n = Math.round(ML_WIN / ML_DT), t0 = tEnd - ML_WIN, g = new Float64Array(n), ok = new Uint8Array(n); let j = 0;
+  if (!S || S.length < 2) return { g, ok, n };
+  for (let i = 0; i < n; i++) { const tt = t0 + i * ML_DT; while (j < S.length - 2 && S[j + 1].t < tt) j++; const a = S[j], b = S[j + 1];
+    if (!a || !b || tt < a.t || tt > b.t || a.m || b.m || b.t - a.t > 1.5) continue; g[i] = a.v + (tt - a.t) / Math.max(1e-6, b.t - a.t) * (b.v - a.v); ok[i] = 1; }
+  // remove the slow trend (±4 s moving average of valid points), then scale to unit spread
+  const W = 16, hp = new Float64Array(n); let ss = 0, c = 0;
+  for (let i = 0; i < n; i++) { if (!ok[i]) continue; let s = 0, k = 0; for (let q = Math.max(0, i - W); q <= Math.min(n - 1, i + W); q++) if (ok[q]) { s += g[q]; k++; } hp[i] = g[i] - s / k; ss += hp[i] * hp[i]; c++; }
+  const sd = c > 1 ? Math.sqrt(ss / c) : 0; return { g: hp, ok, n, sd, valid: c / n };
+}
+function mlAcf(G) {
+  const out = new Array(ML_LAGS.length).fill(0); if (!G.sd) return out;
+  ML_LAGS.forEach((L, li) => { let sxy = 0, sxx = 0, syy = 0, k = 0; for (let i = 0; i + L < G.n; i++) if (G.ok[i] && G.ok[i + L]) { sxy += G.g[i] * G.g[i + L]; sxx += G.g[i] * G.g[i]; syy += G.g[i + L] * G.g[i + L]; k++; }
+    out[li] = k >= 12 && sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0; });
+  return out;
+}
+function mlCross(G) { let s = 0, k = 0, prev = null; for (let i = 0; i < G.n; i++) { if (!G.ok[i]) { prev = null; continue; } const v = G.g[i] >= 0 ? 1 : -1; if (prev !== null && v !== prev) s++; prev = v; k++; } return k > 8 ? s / (k * ML_DT / 60) / 2 : 0; }   // half the sign changes per minute ≈ cycles/min
+function mlFeatures(sig, ampSig, tEnd) {
+  const P = mlGrid(sig, tEnd), A = mlGrid(ampSig, tEnd);
+  // beep-to-beep jitter of the breath signal over the window (noise floor) vs its spread
+  const W = (sig || []).filter(q => q.t > tEnd - ML_WIN && q.t <= tEnd); const st = []; for (let i = 1; i < W.length; i++) if (!W[i].m && !W[i - 1].m) st.push(Math.abs(W[i].v - W[i - 1].v)); st.sort((a, b) => a - b);
+  const jit = st.length ? st[Math.floor(st.length / 2)] : 0, busy = W.length ? W.filter(q => q.b).length / W.length : 0;
+  const sc = [P.valid || 0, A.valid || 0, busy, Math.log10((P.sd || 1e-3) / Math.max(jit, 1e-3)), Math.log10(Math.max(P.sd || 0, 1e-3)), Math.log10(Math.max(A.sd || 0, 1e-2)), mlCross(P) / 30, mlCross(A) / 30];
+  return [...mlAcf(P), ...mlAcf(A), ...sc];
+}
+// ---- breathing-rate model: forward pass (tiny MLP, int8 weights) and reading the answer ----
+function mlLoad(J) {
+  const dec = s => { const b = typeof atob === 'function' ? atob(s) : Buffer.from(s, 'base64').toString('binary'); const a = new Int8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = (b.charCodeAt(i) << 24) >> 24; return a; };
+  return { ...J, L: J.layers.map(l => ({ ...l, q: dec(l.w) })) };
+}
+function mlProbs(M, x) {
+  let h = x.map((v, i) => (v - M.mean[i]) / (M.scale[i] || 1));
+  M.L.forEach((l, li) => { const o = new Float64Array(l.n_out); for (let j = 0; j < l.n_out; j++) { let s = 0; const off = j * l.n_in; for (let i = 0; i < l.n_in; i++) s += l.q[off + i] * h[i]; o[j] = s * l.s[j] + l.b[j]; }
+    if (li < M.L.length - 1) for (let j = 0; j < o.length; j++) o[j] = Math.max(0, o[j]); h = Array.from(o); });
+  const mx = Math.max(...h), e = h.map(v => Math.exp(v - mx)), z = e.reduce((a, b) => a + b, 0), P = new Array(M.none + 1).fill(0); M.classes.forEach((c, k) => { P[c] = e[k] / z; }); return P;
+}
+// rate = probability-weighted (log) rate around the most likely bin; conf = probability there; none = probability of 'no breathing to read'
+function mlPredict(M, x) {
+  const P = mlProbs(M, x); let k = 0; for (let i = 1; i < M.none; i++) if (P[i] > P[k]) k = i;
+  let w = 0, s = 0; for (let i = Math.max(0, k - 2); i <= Math.min(M.none - 1, k + 2); i++) { w += P[i]; s += P[i] * Math.log(M.bins[i]); }
+  return { rate: w > 0 ? Math.exp(s / w) : null, conf: w, none: P[M.none] };
+}
 // autocorrelation of a breath-like series [{t, v, m}] at one lag (s): 4 Hz grid, left-out samples skipped, slow trend (±4 s) removed
 function acAt(S, lag) {
   if (!S.length || !(lag > 0)) return 0; const t1 = S[S.length - 1].t, t0 = Math.max(S[0].t, t1 - 40), dt = 0.25, n = Math.floor((t1 - t0) / dt); if (n < 40) return 0;
@@ -617,7 +663,8 @@ class Coach {
     this.lastTickT = t;
     const e = t - this.t0, closeAt = this.L - this.closeS, silAt = closeAt - this.silenceS, relS = silAt - this.releaseS;
     if (this.bracing && t > this.braceUntil) { this.bracing = false; this.ev(t, 'tension eased'); }
-    if (this.rnAt === undefined || t - this.rnAt >= 1) { this.rnAt = t; this.rn = this.liveRate(t); }
+    if (this.rnAt === undefined || t - this.rnAt >= 1) { this.rnAt = t; this.rn = this.liveRate(t);
+      this.ml = null; if (this.mlModel && this.unit !== '°' && this.lockId !== null && this.sig.length >= 20) { try { const o = mlPredict(this.mlModel, mlFeatures(this.sig, this.ampSig, this.sig[this.sig.length - 1].t)); this.ml = { ...o, shown: o.conf >= 0.6 && o.none < 0.5 }; } catch (e) { this.ml = null; } } }
     const go = (ph, msg) => { this.phase = ph; this.phaseStart = t; this.phaseTimes[ph] = t; this.ev(t, msg); };
     switch (this.phase) {
       case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
@@ -653,12 +700,12 @@ class Coach {
     const lb = this.breaths[this.breaths.length - 1], lastRate = lb && t - (lb.t + lb.T) < 25 ? lb.rate : null;
     if (Math.floor(e) > this.lastLogE) { this.lastLogE = Math.floor(e);
       this.log.push({ e: Math.floor(e), phase: this.phase, src, pos, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, rate: lastRate, depth: lb ? lb.depth : null, state: this.state, dist: this.lockDist, pol: this.pol, polSrc: this.polSrc, fc: this.fc, nf: this.nf, guard: this.guard, bracing: this.bracing, moves: this.moveEvents.length, jit: this.jit,
-        rn: this.rn ? this.rn.rate : null, rc: this.rn ? this.rn.conf : 0, rwhy: this.rn ? this.rn.why : '', sb: lb ? t - (lb.t + lb.T) : null });
+        rn: this.rn ? this.rn.rate : null, rc: this.rn ? this.rn.conf : 0, rwhy: this.rn ? this.rn.why : '', sb: lb ? t - (lb.t + lb.T) : null, ml: this.ml ? this.ml.rate : null, mlc: this.ml ? this.ml.conf : null, mln: this.ml ? this.ml.none : null, mls: this.ml ? this.ml.shown : false });
       if (this.log.length > 4000) this.log.shift(); }
     const known = this.lockId !== null && t - this.lastSampleT < 2, stillFor = !known ? null : this.movingNow ? 0 : t - Math.max(this.lastMoveT ?? this.lockT ?? t, this.lockT ?? -1e9);
     return { phase: this.phase, e, pos, swell, bright, src, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, lastRate, state: this.state, guard: this.guard, openLoop: this.openLoop, locked: this.lockId !== null, dist: this.lockDist,
       known, moving: known && this.movingNow, stillFor, bracing: this.bracing,
-      rateNow: this.rn ? this.rn.rate : null, rateConf: this.rn ? this.rn.conf : 0, rateWhy: this.rn ? this.rn.why : '', sinceBreath: lb ? t - (lb.t + lb.T) : null };
+      rateNow: this.rn ? this.rn.rate : null, rateConf: this.rn ? this.rn.conf : 0, rateWhy: this.rn ? this.rn.why : '', sinceBreath: lb ? t - (lb.t + lb.T) : null, ml: this.ml };
   }
   finish(t) { if (this.phase !== P.DONE) { this.phase = P.DONE; this.phaseTimes[P.DONE] = t; this.ev(t, 'stopped'); this.summary = this._summary(t); } return this.summary; }
 
@@ -684,7 +731,7 @@ class Coach {
       polSrc: this.polSrc, ceilRate: this.ceilT ? 60 / this.ceilT : null, minutes: (tEnd - this.t0) / 60 };
   }
 }
-return { Coach, P, CFG, pct, med };
+return { Coach, P, CFG, pct, med, mlFeatures, mlLoad, mlPredict };
 })();
 if (typeof module !== 'undefined') module.exports = Coach;
 </script>
@@ -1185,7 +1232,7 @@ async function start() {
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode });
   sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs);
   live.motionQuery = motionQuery;
-  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, ...coachOpts });
+  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, ...coachOpts }); coach.mlModel = ML_MODEL;   // breathing-rate model, test mode: shown and logged only
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
     if (beepLog.length > 6000) beepLog.shift();
@@ -1353,8 +1400,8 @@ function step() {
   if (st.phase === 'done') setTimeout(() => endSession(false), 3000);
 }
 // ---- live breathing panel: the breathing rate every second, the breath wave and what the measurement is doing ----
-const LIVE_DARK = { line: '#d4e3f2', rate: [51, 140, 237], guide: '#00a888', dots: '#8aa0b4', grid: '#141f2b', text: '#5d7184', br: 'rgba(51,140,237,0.22)', mv: 'rgba(231,102,36,0.30)', bz: 'rgba(231,102,36,0.9)', q: 'rgba(150,160,170,0.16)' };
-const LIVE_LIGHT = { line: '#257de0', rate: [37, 125, 224], guide: '#00b894', dots: '#8a8a8a', grid: '#ececec', text: '#666', br: 'rgba(37,125,224,0.12)', mv: 'rgba(244,114,48,0.20)', bz: 'rgba(244,114,48,0.8)', q: 'rgba(120,120,120,0.12)' };
+const LIVE_DARK = { ml: '#e76624', line: '#d4e3f2', rate: [51, 140, 237], guide: '#00a888', dots: '#8aa0b4', grid: '#141f2b', text: '#5d7184', br: 'rgba(51,140,237,0.22)', mv: 'rgba(231,102,36,0.30)', bz: 'rgba(231,102,36,0.9)', q: 'rgba(150,160,170,0.16)' };
+const LIVE_LIGHT = { ml: '#f47230', line: '#257de0', rate: [37, 125, 224], guide: '#00b894', dots: '#8a8a8a', grid: '#ececec', text: '#666', br: 'rgba(37,125,224,0.12)', mv: 'rgba(244,114,48,0.20)', bz: 'rgba(244,114,48,0.8)', q: 'rgba(120,120,120,0.12)' };
 const STATE_WORD = { breathing: 'breathing', still: 'no breathing movement', moving: 'moving – measuring paused', settling: 'settling after movement', lost: 'echo lost', busy: 'moving a little – measuring through it', 'followed directly': 'followed directly', unclear: 'rhythm unclear', none: 'not found yet' };
 let liveRateAt = -1;
 function cvPrep(cv) {
@@ -1394,6 +1441,8 @@ function sonarSees(st) {
   return parts.join(' · ');
 }
 let searchLog = [], searchAt = -1, sonarView = '', qualLog = [];
+// the breathing-rate model (test): loaded from breath-model.json next to this page; without it everything works as before
+let ML_MODEL = null; fetch('breath-model.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j) ML_MODEL = Coach.mlLoad(j); }).catch(() => { });
 const CFG_Q = Coach.CFG.minQuality;
 function liveBox(st) {
   const c = coach, unit = c.unit === '°' ? '°' : 'mm', lb = c.breaths[c.breaths.length - 1];
@@ -1404,6 +1453,7 @@ function liveBox(st) {
   if (lb && st.sinceBreath !== null && st.sinceBreath < 30) sub.push(`last whole breath ${lb.rate.toFixed(1)}/min, ${lb.depth.toFixed(2)} ${unit}`);
   const q = st.locked ? c._quality() : Infinity; if (Number.isFinite(q)) sub.push(q < CFG_Q ? `breaths only ${q.toFixed(1)}× the noise – weak: phone closer to your chest helps` : `breaths ${q.toFixed(1)}× the noise`);
   if (st.pacerRate && (st.phase === 'guiding' || st.phase === 'releasing')) sub.push(`guide ${st.pacerRate.toFixed(1)}/min`);
+  if (st.ml) sub.push(st.ml.shown ? `model (test) ${st.ml.rate.toFixed(1)}/min, ${Math.round(100 * st.ml.conf)}% sure` : `model (test): not sure`);
   $('liveSub').textContent = sub.join(' · ');
   $('liveSonar').textContent = sonarView;
   drawWave($('liveWave'), c, LIVE_DARK);
@@ -1449,7 +1499,7 @@ function drawRates(cv, c, T) {
   const P = cvPrep(cv); if (!P) return; const { g, w, h } = P, L = c.log, GL = 30, GR = 4, top = 4, bot = h - 13;
   g.fillStyle = T.text; if (!L.length || c.t0 === null) { g.fillText('the rate shows here once breathing is found', GL, h / 2); return; }
   const E = Math.max(60, L[L.length - 1].e + 1), X = e => GL + e / E * (w - GL - GR);
-  const vals = [...L.filter(r => r.rn !== null).map(r => r.rn), ...c.breaths.map(b => b.rate), ...L.filter(r => r.pacerRate && (r.phase === 'guiding' || r.phase === 'releasing')).map(r => r.pacerRate)].filter(Number.isFinite);
+  const vals = [...L.filter(r => r.rn !== null).map(r => r.rn), ...L.filter(r => r.mls).map(r => r.ml), ...c.breaths.map(b => b.rate), ...L.filter(r => r.pacerRate && (r.phase === 'guiding' || r.phase === 'releasing')).map(r => r.pacerRate)].filter(Number.isFinite);
   const lo = vals.length ? Math.max(0, Math.min(4, Math.floor(Math.min(...vals)) - 1)) : 4, hi = vals.length ? Math.max(20, Math.ceil(Math.max(...vals)) + 1) : 20, Y = v => bot - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (bot - top);
   const step = hi - lo > 24 ? 10 : 5; g.textAlign = 'right'; g.textBaseline = 'middle';
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) { const y = Math.round(Y(v)) + 0.5; g.strokeStyle = T.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(GL, y); g.lineTo(w - GR, y); g.stroke(); g.fillStyle = T.text; g.fillText(v, GL - 4, y); }
@@ -1462,6 +1512,8 @@ function drawRates(cv, c, T) {
   for (let i = 1; i < L.length; i++) { const a = L[i - 1], b = L[i]; if (a.rn === null || b.rn === null || b.e - a.e > 2) continue; const cf = Math.max(0.25, Math.min(1, (a.rc + b.rc) / 2));
     g.strokeStyle = `rgba(${T.rate.join(',')},${cf})`; g.beginPath(); g.moveTo(X(a.e + 0.5), Y(a.rn)); g.lineTo(X(b.e + 0.5), Y(b.rn)); g.stroke(); }
   for (const r of L) if (r.rn !== null && !L.some(q => Math.abs(q.e - r.e) === 1 && q.rn !== null)) { g.fillStyle = `rgba(${T.rate.join(',')},${Math.max(0.3, r.rc)})`; g.beginPath(); g.arc(X(r.e + 0.5), Y(r.rn), 1.8, 0, 7); g.fill(); }
+  // the model's reading (test), where it was sure enough
+  g.fillStyle = T.ml; for (const r of L) if (r.mls && r.ml) { g.fillRect(X(r.e + 0.5) - 1, Y(r.ml) - 1, 2.2, 2.2); }
   // whole breaths
   g.fillStyle = T.dots; for (const b of c.breaths) { const e = b.t + b.T - c.t0; if (e < 0) continue; g.beginPath(); g.arc(X(e), Y(b.rate), 2, 0, 7); g.fill(); }
   // time axis in minutes
@@ -1527,11 +1579,11 @@ $('csvBtn').onclick = () => {
   const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`);
   const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);
   L.push('', '# each second (calm 0–1: how far breath/stillness/time have come; temperature: how busy the soundscape is; rock: pendulum swing; rain, warmth, drone, bed: layer levels 0–1; still_s: seconds since the body last moved; your_rate: the last whole breath; rate_now: the rhythm of the last 15–40 s of waveform, every second, with how clear it is 0–1)',
-    'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake,rate_now,rate_now_clear,rate_now_note,since_full_breath_s');
+    'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake,rate_now,rate_now_clear,rate_now_note,since_full_breath_s,model_rate,model_sure,model_none,model_shown');
   for (const r of coach.log) { const c = cl[r.e] || {};
     L.push([r.e, r.phase, r.src, r.pos.toFixed(3), r.live === null ? '' : r.live.toFixed(3), r.pacerRate ? r.pacerRate.toFixed(2) : '', r.rate ? r.rate.toFixed(2) : '', r.depth ? r.depth.toFixed(3) : '', r.state, r.dist ? r.dist.toFixed(1) : '', r.pol, r.fc, r.nf, r.guard ? 1 : 0,
       r.bracing ? 1 : 0, r.moves ?? '', c.stillFor === null || c.stillFor === undefined ? '' : c.stillFor.toFixed(0), f3(c.calm), f3(c.tau), f3(c.rock), f3(c.rain), f3(c.growth), f3(c.drone), f3(c.bed), CONTACT ? f3(r.jit) : '',
-      r.rn ? r.rn.toFixed(2) : '', r.rc ? r.rc.toFixed(2) : '', r.rwhy ? `"${r.rwhy}"` : '', r.sb === null || r.sb === undefined ? '' : r.sb.toFixed(1)].join(',')); }
+      r.rn ? r.rn.toFixed(2) : '', r.rc ? r.rc.toFixed(2) : '', r.rwhy ? `"${r.rwhy}"` : '', r.sb === null || r.sb === undefined ? '' : r.sb.toFixed(1), r.ml ? r.ml.toFixed(2) : '', r.mlc === null || r.mlc === undefined ? '' : r.mlc.toFixed(2), r.mln === null || r.mln === undefined ? '' : r.mln.toFixed(2), r.mls ? 1 : 0].join(',')); }
   L.push('', '# breaths', 'start_s,length_s,in_s,out_s,rate_per_min,depth_mm');
   for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
