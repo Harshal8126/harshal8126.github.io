@@ -320,7 +320,7 @@ class Coach {
     this.blind = o.blind ?? false;           // false: never guide without hearing the breath – keep listening and ask the person instead
     this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
     this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
-    this.busyS = 0; this.shiftN = 0; this.beepLog = []; this.noLockSince = null; this.cands = new Map(); this.candGood = {}; this.tried = {}; this.lastGood = null; this.probation = null; this.magRef = null; this.goodMags = [];
+    this.busyS = 0; this.shiftN = 0; this.beepLog = []; this.candLog = []; this.noLockSince = null; this.cands = new Map(); this.candGood = {}; this.tried = {}; this.lastGood = null; this.probation = null; this.magRef = null; this.goodMags = [];
     this.pol = -1; this.polSrc = 'assumed'; this.polVotes = 0; this.polScore = 0;   // pol −1: breathing in moves the chest towards the phone (phone in front)
     this.base = null; this.pacer = null; this.minPacerRate = null; this.fc = 0; this.nf = 0; this.backs = {}; this.ceilT = null; this.guard = false; this.bright = 1;
     this.pacHist = []; this.follow = []; this.log = []; this.events = []; this.lastLogE = -1; this.allBreaths = []; this.summary = null;
@@ -394,7 +394,10 @@ class Coach {
   onCycle(res, live) {
     if (res.phoneMoving || res.phoneMoved) { if (this.d !== null) this.ev(res.t, 'phone moved – re-finding your breathing'); this._resetSignal(); return; }
     if (res.bad) return;
-    if (this.cands.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.cands.values()) if (res.pr[c.k] !== undefined) c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km); }
+    if (this.cands.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.cands.values()) if (res.pr[c.k] !== undefined) {
+      const o = c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km);   // logged too, so a session that never finds the breathing can still be replayed from its CSV
+      this.candLog.push({ t: res.t, k: c.k, d: c.distCm, raw: o.raw, step: o.step, j: o.jumped, db: 20 * Math.log10(Math.hypot(res.pr[c.k], res.pi[c.k]) + 1e-12) }); }
+      if (this.candLog.length > 20000) this.candLog.splice(0, this.candLog.length - 20000); }
     if (this.lockK === null) return;
     if (res.jolt) { this.moveUntil = res.t + 1.5; this.movingNow = true; this.distSince = true; this.cand = null; return; }   // near mode: the phone shook during this beep – left out, no restart
     const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000, mag = Math.hypot(res.pi[k], res.pr[k]);
@@ -1639,6 +1642,11 @@ $('csvBtn').onclick = () => {
     L.push('', '# breathing echo, each beep (raw_mm: distance change as measured; repaired_mm: after holding through jumps; step_mm: change since the last beep; jump: bigger than any breath makes in one beep – held; busy: fast small movement, measured through; shift: echo ±6 dB or moved – measuring paused; echo_db: strength; bin: distance step)',
       'time_s,raw_mm,repaired_mm,step_mm,roll_mm,limit_mm,jump,busy,shift,echo_db,bin');
     for (const b of coach.beepLog) L.push([(b.t - coach.t0).toFixed(2), b.raw.toFixed(3), b.rep.toFixed(3), b.step.toFixed(3), b.roll.toFixed(3), b.thr.toFixed(3), b.jumped ? 1 : 0, b.busy ? 1 : 0, b.shift ? 1 : 0, b.db.toFixed(1), b.k].join(','));
+  }
+  if (coach.candLog && coach.candLog.length) {
+    L.push('', '# while looking for breathing: each echo being checked, each beep (raw_mm: distance change as measured; step_mm: change since the last beep; jump: bigger than any breath makes in one beep; echo_db: strength; bin: distance step)',
+      'time_s,bin,dist_cm,raw_mm,step_mm,jump,echo_db');
+    for (const x of coach.candLog) L.push([(x.t - coach.t0).toFixed(2), x.k, x.d.toFixed(1), x.raw.toFixed(3), x.step.toFixed(3), x.j ? 1 : 0, x.db.toFixed(1)].join(','));
   }
   if (CONTACT) { L.push('', `# motion-sensor bins of 0.1 s (${live.hasGyro ? 'with gyroscope' : 'no gyroscope'}): gravity+acceleration m/s², rotation °/s`, 'time_s,gx,gy,gz,wx,wy,wz,w_max');
     for (const b of binLog) L.push([(b.t - coach.t0).toFixed(2), b.g[0].toFixed(4), b.g[1].toFixed(4), b.g[2].toFixed(4), b.w ? b.w[0].toFixed(3) : '', b.w ? b.w[1].toFixed(3) : '', b.w ? b.w[2].toFixed(3) : '', b.wmax.toFixed(2)].join(',')); }
