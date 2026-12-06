@@ -94,7 +94,7 @@
   </div>
   <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
   <button id="calHold" class="calib"><div class="fill"></div><span>Calibration session · about 8 min</span></button>
-  <div class="muted" style="font-size:13px;margin:4px 2px 0">Calibration teaches the breathing model: the guide holds fixed paces – 18, 14, 10, then 6 breaths a minute – and you simply follow it. A soft high note means breathe in, a low note means breathe out. Sit still, phone 20–40 cm from your chest. At the end press <b>Save CSV</b> (it holds the whole session's echo) and send it to me.</div>
+  <div class="muted" style="font-size:13px;margin:4px 2px 0">Calibration teaches the breathing model: the guide holds fixed paces – 18, 14, 10, then 6 breaths a minute – and you simply follow it. A soft wooden tap means breathe in; a bell means stop breathing in and breathe out – for as long as it rings. Sit still, phone 20–40 cm from your chest. At the end press <b>Save CSV</b> (it holds the whole session's echo) and send it to me.</div>
   <div id="err"></div>
   <details>
     <summary>How a session works</summary>
@@ -1081,6 +1081,22 @@ const Sound = (() => {
       o.connect(g); g.connect(dest); o.start(t); o.stop(t + len * dd + 0.05);
     }
   }
+  // a soft wooden tap (woodblock): two or three damped modes, over in a quarter second – dry and short, nothing like the ringing bell
+  function wood(ac, dest, t, gain) {
+    for (const [f, a, d] of [[820, 1, 0.07], [1290, 0.45, 0.045], [2150, 0.15, 0.03]]) {
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(f * 1.03, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.02);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * a, t + 0.003); g.gain.exponentialRampToValueAtTime(1e-5, t + 4 * d);
+      o.connect(g); g.connect(dest); o.start(t); o.stop(t + 4 * d + 0.05);
+    }
+  }
+  // the turn to breathing out: a small bell with a smooth ring (no beating) that fades over the out-breath – 30 dB down after len/2, so len ≈ 2 × the out-breath
+  function outBell(ac, dest, t, gain, len) {
+    for (const [r, a, d] of [[1, 1, 1], [2.76, 0.35, 0.5], [5.4, 0.12, 0.25]]) {
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 392 * r;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * a, t + 0.006); g.gain.exponentialRampToValueAtTime(gain * a * 0.001, t + len * d);
+      o.connect(g); g.connect(dest); o.start(t); o.stop(t + len * d + 0.05);
+    }
+  }
   function chord(ac, dest, t, sa, gain) { for (const r of [1, 1.5, 2]) tone(ac, dest, t, sa * r, gain * 0.55, 7); }
   // sigh bloom: a high, slow shimmer (Sa–Pa–Sa two octaves up), rising over 1.5 s and fading over 6 s
   function bloom(ac, dest, t) {
@@ -1102,7 +1118,7 @@ const Sound = (() => {
       const o = ac.createOscillator(), og = ac.createGain(); o.type = ty; o.frequency.value = f; og.gain.value = a * 0.5; o.connect(og); og.connect(lp); o.start(); os.push(o); }
     return { g, lp, stop: () => os.forEach(o => { try { o.stop(); } catch (e) { } }) };
   }
-  return { pink, tanpura, om, bell, water, rain, noise, bird, phrase, tone, chord, bloom, soften, pad, norm };
+  return { pink, tanpura, om, bell, water, rain, noise, bird, phrase, tone, wood, outBell, chord, bloom, soften, pad, norm };
 })();
 </script>
 
@@ -1312,9 +1328,9 @@ async function start(calib = false) {
 
 // ---- voice prompts: when the app needs the person (it can't hear its own sonar, or can't find their breathing) it says so – no silent blind guiding ----
 const PROMPTS = {
-  calStart: { en: 'Calibration. Breathe in with the high note as the sound rises, and out with the low note as it falls. Just follow the guide.',
-    hi: 'कैलिब्रेशन। ऊँचे स्वर पर, जब आवाज़ ऊपर जाए, साँस अंदर लें; नीचे स्वर पर, जब आवाज़ उतरे, साँस बाहर छोड़ें। बस गाइड के साथ चलें।',
-    gu: 'કેલિબ્રેશન. ઊંચા સૂરે, જ્યારે અવાજ ઉપર જાય, શ્વાસ અંદર લો; નીચા સૂરે, જ્યારે અવાજ ઊતરે, શ્વાસ બહાર છોડો. બસ ગાઇડ સાથે ચાલો.' },
+  calStart: { en: 'Calibration. At the soft tap, breathe in. When the bell rings, breathe out, slowly, for as long as it rings. Just follow the guide.',
+    hi: 'कैलिब्रेशन। हल्की ठक की आवाज़ पर साँस अंदर लें। घंटी बजे तो साँस बाहर छोड़ें, धीरे-धीरे, जब तक घंटी गूँजे। बस गाइड के साथ चलें।',
+    gu: 'કેલિબ્રેશન. હળવા ટકોરા પર શ્વાસ અંદર લો. ઘંટડી વાગે ત્યારે શ્વાસ બહાર છોડો, ધીમે ધીમે, ઘંટડી ગુંજે ત્યાં સુધી. બસ ગાઇડ સાથે ચાલો.' },
   calSlower: { en: 'A little slower now.', hi: 'अब थोड़ा धीरे।', gu: 'હવે થોડું ધીમે.' },
   calDone: { en: 'Calibration done. Thank you. Please save the CSV and the recording.', hi: 'कैलिब्रेशन पूरा हुआ। धन्यवाद। कृपया CSV और रिकॉर्डिंग सेव करें।', gu: 'કેલિબ્રેશન પૂરું થયું. આભાર. કૃપા કરીને CSV અને રેકોર્ડિંગ સેવ કરો.' },
   deaf: { en: "I can't hear the phone's own sonar. Please turn the media volume up, and keep the phone's speaker and microphone uncovered.",
@@ -1469,7 +1485,7 @@ function sonarSees(st) {
   return parts.join(' · ');
 }
 let searchLog = [], searchAt = -1, sonarView = '', qualLog = [];
-// calibration: a soft high note where the guide's breath in begins and a low one where breathing out begins; a voice line at each new pace
+// calibration: a soft wooden tap where the guide's breath in begins and a bell where breathing out begins (two different kinds of sound, not two pitches – a lone note can't be told high or low); a voice line at each new pace
 function calibCues(st) {
   const p = coach.pacer;
   if (coach.calibIdx !== calCue.idx) { calCue.idx = coach.calibIdx; if (coach.calibIdx === 0) say('calStart'); else if (coach.calibIdx > 0 && coach.calibIdx < CAL_PLAN.length) say('calSlower'); }
@@ -1478,8 +1494,8 @@ function calibCues(st) {
   const ph = ((coach.lastTickT - p.start) / p.T + 1) % 1, prev = calCue.ph; calCue.ph = ph;
   if (prev === null || performance.now() < duckUntil - 6000) return;   // quiet while a voice line is being spoken
   const t = ctx.currentTime + 0.02;
-  if (prev > ph) Sound.tone(ctx, omGain, t, 587.3, 0.05, 1.0);                 // a new breath in begins
-  else if (prev < p.fi && ph >= p.fi) Sound.tone(ctx, omGain, t, 392.0, 0.05, 1.3);   // breathing out begins
+  if (prev > ph) Sound.wood(ctx, omGain, t, 0.12);                                              // tap: breathe in
+  else if (prev < p.fi && ph >= p.fi) Sound.outBell(ctx, omGain, t, 0.1, 2 * (1 - p.fi) * p.T);   // bell: stop breathing in, breathe out while it rings
 }
 // the breathing-rate model (test): loaded from breath-model.json next to this page; without it everything works as before
 let ML_MODEL = null; fetch('breath-model.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j) ML_MODEL = Coach.mlLoad(j); }).catch(() => { });
