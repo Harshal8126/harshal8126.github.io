@@ -1333,7 +1333,7 @@ async function start(calib = false) {
   const t0 = ctx.currentTime + 1; startT = t0;
   for (let i = 0; i < 3; i++) Sound.om(ctx, omGain, t0 + 11.5 * i, 9.5);
   Sound.bell(ctx, omGain, t0 + 34.5);
-  volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
+  volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; quietSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
   $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
@@ -1351,6 +1351,12 @@ const PROMPTS = {
   deaf: { en: "I can't hear the phone's own sonar. Please turn the media volume up, and keep the phone's speaker and microphone uncovered.",
     hi: 'फ़ोन अपनी सोनार आवाज़ नहीं सुन पा रहा। कृपया मीडिया वॉल्यूम बढ़ाएँ, और फ़ोन का स्पीकर और माइक खुला रखें।',
     gu: 'ફોન પોતાનો સોનાર અવાજ સાંભળી શકતો નથી. કૃપા કરીને મીડિયા વોલ્યુમ વધારો, અને ફોનનું સ્પીકર અને માઇક ખુલ્લું રાખો.' },
+  quiet: { en: "The phone's speaker is too quiet for the sonar. Please turn the media volume up, and keep the speaker uncovered.",
+    hi: 'सोनार के लिए फ़ोन का स्पीकर बहुत धीमा है। कृपया मीडिया वॉल्यूम बढ़ाएँ, और स्पीकर खुला रखें।',
+    gu: 'સોનાર માટે ફોનનું સ્પીકર બહુ ધીમું છે. કૃપા કરીને મીડિયા વોલ્યુમ વધારો, અને સ્પીકર ખુલ્લું રાખો.' },
+  quietHp: { en: "The phone's speaker is too quiet for the sonar. With headphones connected, the volume buttons only change the headphones. Please disconnect them for a moment, turn the volume up, then connect them again.",
+    hi: 'सोनार के लिए फ़ोन का स्पीकर बहुत धीमा है। हेडफ़ोन जुड़े हों तो वॉल्यूम बटन सिर्फ़ हेडफ़ोन की आवाज़ बदलते हैं। कृपया हेडफ़ोन थोड़ी देर के लिए डिस्कनेक्ट करें, वॉल्यूम बढ़ाएँ, फिर दोबारा जोड़ें।',
+    gu: 'સોનાર માટે ફોનનું સ્પીકર બહુ ધીમું છે. હેડફોન જોડાયેલા હોય ત્યારે વોલ્યુમ બટન ફક્ત હેડફોનનો અવાજ બદલે છે. કૃપા કરીને હેડફોન થોડી વાર માટે ડિસ્કનેક્ટ કરો, વોલ્યુમ વધારો, પછી ફરી જોડો.' },
   deafVol: { en: 'The media volume is very low, so the phone cannot hear its sonar. Please turn the media volume up.',
     hi: 'मीडिया वॉल्यूम बहुत कम है, इसलिए फ़ोन अपनी सोनार नहीं सुन पा रहा। कृपया मीडिया वॉल्यूम बढ़ाएँ।',
     gu: 'મીડિયા વોલ્યુમ બહુ ઓછું છે, તેથી ફોન પોતાનો સોનાર સાંભળી શકતો નથી. કૃપા કરીને મીડિયા વોલ્યુમ વધારો.' },
@@ -1363,7 +1369,7 @@ const PROMPTS = {
   lost: { en: "I've lost your breathing. Is the phone still near you, pointing towards your chest?",
     hi: 'आपकी साँस पकड़ से छूट गई है। क्या फ़ोन अभी भी आपके पास, आपकी छाती की ओर है?',
     gu: 'તમારો શ્વાસ પકડમાંથી છૂટી ગયો છે. શું ફોન હજી તમારી પાસે, તમારી છાતી તરફ છે?' } };
-let promptLog = [], promptLast = {}, promptN = {}, duckUntil = 0, deafSince = null, noBreathSince = null, audioInfo0 = null;
+let promptLog = [], promptLast = {}, promptN = {}, duckUntil = 0, deafSince = null, quietSince = null, noBreathSince = null, audioInfo0 = null;
 function chime(found = false) {   // a soft two-note call (or one rising note when things are fine again)
   if (!ctx || !omGain) return; const t = ctx.currentTime + 0.05;
   for (const [f, dt] of found ? [[523.3, 0]] : [[659.3, 0], [523.3, 0.45]]) Sound.tone(ctx, omGain, t + dt, f, 0.16, 2.2);
@@ -1384,7 +1390,7 @@ function say(key, loud = false) {
 function checkAndAsk(st, e) {
   const t = performance.now();
   if (!CONTACT && beepLog.length >= 15 && e > 5) {
-    const sig = Coach.med(beepLog.slice(-15).map(b => b[1] ?? 0)), deaf = sig < 20;   // normally 40–60 dB above noise
+    const sig = Coach.med(beepLog.slice(-15).map(b => b[1] ?? 0)), deaf = sig < 20;   // sessions that worked: 57–70 dB above noise
     if (deaf) {
       if (deafSince === null) deafSince = e;
       if (e - deafSince >= 4 && e - (promptLast.deaf ?? promptLast.deafVol ?? -1e9) > 45 && (promptN.deaf || 0) + (promptN.deafVol || 0) < 4) {
@@ -1393,6 +1399,14 @@ function checkAndAsk(st, e) {
       }
       return;
     } else if (deafSince !== null) { deafSince = null; if ((promptN.deaf || 0) + (promptN.deafVol || 0)) { chime(true); $('prompt').textContent = ''; coach.ev(coach.lastTickT, 'the sonar hears itself again'); } }
+    // heard, but quietly: at about 40 dB few echoes rise above the noise and the chest is often missed (6 Dec: 40–42 dB, found late or never) – usually the speaker's own volume
+    if (sig < 50 && e > 8) {
+      if (quietSince === null) quietSince = e;
+      if (e - quietSince >= 6 && e - (promptLast.quiet ?? promptLast.quietHp ?? -1e9) > 90 && (promptN.quiet || 0) + (promptN.quietHp || 0) < 2) {
+        const ai = nativeAudioInfo(), hp = !!(ai && ai.connected && ai.connected.length); say(hp ? 'quietHp' : 'quiet');
+        coach.ev(coach.lastTickT, `beeps quiet: the phone hears them at ${sig.toFixed(0)} dB (sessions that worked: 57–70)${hp ? ' – headphones connected, so the volume buttons only reach the headphones' : ''}`);
+      }
+    } else if (quietSince !== null) { quietSince = null; if ((promptN.quiet || 0) + (promptN.quietHp || 0)) coach.ev(coach.lastTickT, `beeps loud enough again (${sig.toFixed(0)} dB)`); }
   }
   // listening: no steady pace yet – but not in the first minute after an echo was found (it is then reading the rhythm, not lost)
   const justFound = st.locked && coach.lockT !== null && coach.lockT !== undefined && coach.lastTickT - coach.lockT < 60;
