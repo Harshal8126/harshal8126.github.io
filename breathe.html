@@ -342,7 +342,10 @@ class Coach {
     const ppl = live.tracker.people, t = live.hist.length ? live.hist[live.hist.length - 1].t : (this.lastTickT ?? 0);
     let p = this.lockId !== null && this.lockId !== 'own' ? ppl.find(q => q.id === this.lockId) : null;
     if (this.lockId !== null && this.lockId !== 'own' && !p) {   // the sonar dropped them: keep following the same echo ourselves
-      if (this._steady(0.5, 7, 4)) { this.lockId = 'own'; this.ev(t, this.unit === '°' ? 'your breath is now slower than the sonar page reads – following it directly' : 'your breath is now slower than the sonar page reads – following your echo directly'); }
+      // …also when the guide is below 9/min and this echo clearly moves in step with it: someone who starts straight at a slow pace (calibration at 6/min) has no steady breaths yet to show.
+      // (Moving with the guide is the evidence – without it a slow guide alone would keep a wrong echo, e.g. the hands.)
+      const gm = !this.movingNow && this.pacer && (this.phase === P.LEAD || this.phase === P.RELEASE) && 60 / this.pacer.T < 9 ? this._guideMatch(t) : null, withGuide = gm && gm.inside && Math.abs(gm.r) >= 0.6;
+      if (this._steady(0.5, 7, 4) || withGuide) { this.lockId = 'own'; this.ev(t, this.unit === '°' ? 'your breath is now slower than the sonar page reads – following it directly' : 'your breath is now slower than the sonar page reads – following your echo directly'); }
       else { this.ev(t, 'lost the breathing echo'); this.lockId = null; this.lockK = null; this.state = 'none'; this._resetSignal(); }
     }
     const lastEnd = this.breaths.length ? this.breaths[this.breaths.length - 1].t + this.breaths[this.breaths.length - 1].T : this.lockT ?? t;
@@ -543,6 +546,15 @@ class Coach {
   }
   // …and confirmed by the guide: someone following it breathes in step with it, from ~1 s ahead to ~1.6 s behind (incl. the 0.45 s smoothing).
   // The match must peak inside that window – an inverted breath also matches, but only half a breath away, i.e. at the window's edge.
+  // how well the followed echo matches the guide right now: correlation at the best lag from 1 s ahead to 1.6 s behind (inside = the best lag is not at the window's edge); null if too little guide history
+  _guideMatch(t) {
+    if (!this.pacer || this.pacHist.length < 20) return null;
+    const span = clamp(2.2 * this.pacer.T, 12, 30), S = this.sig.filter(s => s.t > t - span && !s.m); if (S.length < 15 || this.pacHist[0].t > t - span) return null;
+    const H = this.pacHist, at = tt => { let lo = 0, hi = H.length - 1; if (tt <= H[0].t) return H[0].pos; if (tt >= H[hi].t) return H[hi].pos; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (H[m].t <= tt) lo = m; else hi = m; } const f = (tt - H[lo].t) / (H[hi].t - H[lo].t); return H[lo].pos + f * (H[hi].pos - H[lo].pos); };
+    const b = S.map(s => s.v), lags = []; for (let lag = -1.0; lag <= 1.6 + 1e-9; lag += 0.2) lags.push(lag);
+    const rs = lags.map(lag => corr(S.map(s => at(s.t - lag)), b)); let bi = 0; rs.forEach((r, i) => { if (Math.abs(r) > Math.abs(rs[bi])) bi = i; });
+    return { r: rs[bi], lag: lags[bi], inside: bi > 0 && bi < lags.length - 1 };
+  }
   _polarityFromGuide(t) {
     if (!this.pacer || this.pacHist.length < 20) return;
     const span = clamp(2.2 * this.pacer.T, 12, 30), S = this.sig.filter(s => s.t > t - span); if (S.length < 15) return;
