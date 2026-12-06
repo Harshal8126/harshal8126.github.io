@@ -93,8 +93,13 @@
     </details>
   </div>
   <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
+  <label style="display:block;margin-top:12px;font-size:14px">Calibration pace <select id="calPace">
+    <option value="18:90,14:120,10:120,6:120" selected>All four: 18 → 14 → 10 → 6 a minute</option>
+    <option value="6:180">Only 6 a minute</option><option value="8:180">Only 8 a minute</option><option value="10:180">Only 10 a minute</option>
+    <option value="12:180">Only 12 a minute</option><option value="14:180">Only 14 a minute</option><option value="18:180">Only 18 a minute</option>
+    <option value="22:120">Only 22 a minute</option></select></label>
   <button id="calHold" class="calib"><div class="fill"></div><span>Calibration session · about 8 min</span></button>
-  <div class="muted" style="font-size:13px;margin:4px 2px 0">Calibration teaches the breathing model: the guide holds fixed paces – 18, 14, 10, then 6 breaths a minute – and you simply follow it. A soft wooden tap means breathe in; a bell means stop breathing in and breathe out – for as long as it rings. Sit still, phone 20–40 cm from your chest. At the end press <b>Save CSV</b> (it holds the whole session's echo) and send it to me.</div>
+  <div class="muted" style="font-size:13px;margin:4px 2px 0">Calibration teaches the breathing model: the guide holds the pace you pick (or all four in turn) and you simply follow it. One pace at a time is easier to follow – the slow ones (6, 8, 10) help the model most. A soft wooden tap means breathe in; a bell means stop breathing in and breathe out – for as long as it rings. Sit still, phone 20–40 cm from your chest. At the end press <b>Save CSV</b> (it holds the whole session's echo) and send it to me.</div>
   <div id="err"></div>
   <details>
     <summary>How a session works</summary>
@@ -1243,11 +1248,21 @@ function showSetup() { $('setup').style.display = ''; $('session').style.display
 const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (performance.now() < duckUntil ? 0.35 : 1);   // quieter while a prompt is spoken   // with the beep (0.62) the speaker stays below full scale
 
 // calibration plan: paces the person follows (breaths/min, seconds each)
-let CAL_PLAN = [{ rate: 18, s: 90 }, { rate: 14, s: 120 }, { rate: 10, s: 120 }, { rate: 6, s: 120 }];
-{ const q = new URLSearchParams(location.search).get('calplan'); if (q) { const pl = q.split(',').map(x => x.split(':').map(Number)).filter(([r, d]) => r > 2 && r < 40 && d >= 10).map(([rate, s]) => ({ rate, s })); if (pl.length) CAL_PLAN = pl; } }   // for testing: ?calplan=18:20,10:20
+// the pace picker sets it ('18:90,14:120' = 18/min for 90 s, then 14/min for 120 s); ?calplan=… in the address overrides it (for testing)
+const calPlanOf = q => (q || '').split(',').map(x => x.split(':').map(Number)).filter(([r, d]) => r > 2 && r < 40 && d >= 10).map(([rate, s]) => ({ rate, s }));
+const CAL_URL = calPlanOf(new URLSearchParams(location.search).get('calplan'));
+let CAL_PLAN = CAL_URL.length ? CAL_URL : calPlanOf($('calPace').value);
+function calPaceChanged() {
+  if (!CAL_URL.length) CAL_PLAN = calPlanOf($('calPace').value);
+  const min = Math.round((25 + CAL_PLAN.reduce((a, q) => a + q.s, 0) + 15) / 60);
+  $('calHold').querySelector('span').textContent = `Calibration session · about ${min} min`;
+}
+try { const v = localStorage.getItem('breathe.calPace'); if (v && [...$('calPace').options].some(o => o.value === v)) $('calPace').value = v; } catch (e) { }
+$('calPace').addEventListener('change', () => { try { localStorage.setItem('breathe.calPace', $('calPace').value); } catch (e) { } calPaceChanged(); });
+calPaceChanged();   // for testing: ?calplan=18:20,10:20
 let CALIB = false, calCue = { ph: null, idx: -1, said: -2 };
 async function start(calib = false) {
-  CALIB = calib; calCue = { ph: null, idx: -1, said: -2 };
+  CALIB = calib; calCue = { ph: null, idx: -1, said: -2 }; if (CALIB) calPaceChanged();
   $('err').textContent = ''; await loadEngine();
   const [f0, f1] = $('band').value.split(',').map(Number);
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
