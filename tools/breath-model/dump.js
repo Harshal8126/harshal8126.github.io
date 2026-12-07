@@ -15,7 +15,7 @@ function load(f) {
   if (L.some(l => l.startsWith('# calibration plan')) && gi >= 0 && ci >= 0) {
     const rows = []; for (const l of L.slice(j + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','); rows[+p[0]] = { ph: p[pi], g: +p[gi], c: p[ci] }; }
     const first = {}; rows.forEach((r, e) => { if (r && r.ph === 'guiding' && first[r.c] === undefined) first[r.c] = e; });
-    truth = rows.map((r, e) => { if (!r || r.ph !== 'guiding' || e - first[r.c] < 42) return null; for (let q = e - 31; q <= e; q++) if (!rows[q] || rows[q].ph !== 'guiding' || rows[q].c !== r.c) return null; return r.g; });
+    truth = rows.map((r, e) => { if (!r || r.ph !== 'guiding' || e - first[r.c] < 42) return null; for (let q = e - 31; q <= e; q++) if (!rows[q] || rows[q].ph !== 'guiding' || rows[q].c !== r.c) return null; return r.g > 0 ? r.g : null; });
   }
   return { beeps, truth, app };
 }
