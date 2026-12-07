@@ -336,7 +336,7 @@ class Coach {
     this.blind = o.blind ?? false;           // false: never guide without hearing the breath – keep listening and ask the person instead
     this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
     this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
-    this.busyS = 0; this.shiftN = 0; this.beepLog = []; this.candLog = []; this.noLockSince = null; this.cands = new Map(); this.candGood = {}; this.tried = {}; this.lastGood = null; this.probation = null; this.magRef = null; this.goodMags = [];
+    this.busyS = 0; this.shiftN = 0; this.beepLog = []; this.candLog = []; this.noLockSince = null; this.cands = new Map(); this.chal = new Map(); this.chalGood = {}; this.chalAfter = 0; this.candGood = {}; this.tried = {}; this.lastGood = null; this.probation = null; this.magRef = null; this.goodMags = [];
     this.pol = -1; this.polSrc = 'assumed'; this.polVotes = 0; this.polScore = 0;   // pol −1: breathing in moves the chest towards the phone (phone in front)
     this.base = null; this.pacer = null; this.minPacerRate = null; this.fc = 0; this.nf = 0; this.backs = {}; this.ceilT = null; this.guard = false; this.bright = 1;
     this.pacHist = []; this.follow = []; this.log = []; this.events = []; this.lastLogE = -1; this.allBreaths = []; this.summary = null;
@@ -399,6 +399,30 @@ class Coach {
           this.ev(t, `found your breathing at ${best.distCm.toFixed(0)} cm while you move (${best.r.rate.toFixed(0)}/min, rhythm ${Math.round(100 * best.r.conf)}% clear)`); }
       }
     } else { this.noLockSince = null; if (this.cands.size) { this.cands.clear(); this.candGood = {}; } }
+    // a clearer echo elsewhere? The first echo found is often not the best one: found while someone was still settling, or a farther path to the upper
+    // chest (7 Dec: followed 60 cm while the body was at 34–47 cm). Once still, watch up to 4 other strong echoes ≥ 6 cm away; move to one whose
+    // rhythm is clearly clearer (+0.15) at the same pace, three seconds in a row. At most once a minute.
+    const chalOn = this.lockId !== null && live.mode === 'near' && this.unit !== '°' && !this.movingNow && t - (this.lastMoveT ?? -1e9) >= 10 && t - (this.lockT ?? t) >= 15 && t >= this.chalAfter && this.phase !== P.CLOSE && this.phase !== P.DONE && this.lockDist !== null;
+    if (!chalOn) { if (this.chal.size) { this.chal.clear(); this.chalGood = {}; } }
+    else {
+      const slots = ((live.result && live.result.slots) || []).filter(q => q.distCm >= 15 && q.distCm <= 80 && q.snrDb >= 20 && Math.abs(q.distCm - this.lockDist) >= 6).sort((a, b) => b.snrDb - a.snrDb).slice(0, 4);
+      for (const q of slots) if (!this.chal.has(q.k)) this.chal.set(q.k, { k: q.k, distCm: q.distCm, track: new EchoTrack(q.k), seen: t, since: t }); else this.chal.get(q.k).seen = t;
+      const cur = this.rn && this.rn.rate ? this.rn : null, curConf = cur ? cur.conf : (this.rn ? this.rn.conf || 0 : 0);
+      let best = null;
+      for (const c of this.chal.values()) {
+        if (t - c.seen > 10) { this.chal.delete(c.k); continue; }
+        if (t - c.since < 20) continue;
+        const r = rhythmOf(c.track.sig, cur ? 60 / cur.rate : 5); c.r = r;
+        const ok = r.rate !== null && r.conf >= 0.6 && r.sd >= 0.08 && r.rate >= 4 && r.rate <= 30 && r.conf >= curConf + 0.15 && (!cur || Math.abs(Math.log(r.rate / cur.rate)) < Math.log(1.25));
+        this.chalGood[c.k] = ok ? (this.chalGood[c.k] || 0) + 1 : 0;
+        if (ok && this.chalGood[c.k] >= 3 && (!best || r.conf > best.r.conf)) best = c;
+      }
+      if (best) { const from = this.lockDist;
+        this.lockId = 'own'; this.lockK = best.k; this.lockDist = best.distCm; this.lockT = t; this.trkState = null; this._resetSignal();
+        this.probation = t; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null; this.chal.clear(); this.chalGood = {}; this.chalAfter = t + 60;
+        if (this.base && (this.phase === P.LISTEN || this.phase === P.MIRROR)) { this.base = null; this.phase = P.LISTEN; }
+        this.ev(t, `a clearer breathing echo at ${best.distCm.toFixed(0)} cm (rhythm ${Math.round(100 * best.r.conf)}% clear, was ${Math.round(100 * curConf)}% at ${from.toFixed(0)} cm) – following it instead`); }
+    }
     if (p && (this.phase === P.OPEN || this.phase === P.LISTEN || this.phase === P.MIRROR) && this.breaths.length >= 5 && !this._steady()) {
       const c = ppl.filter(q => q.id !== p.id && q.state === 'breathing' && q.R * q.ppMm > 1.5 * (p.R || 0) * (p.ppMm || 0))[0];
       if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); if (this.phase === P.MIRROR) { this.phase = P.LISTEN; this.base = null; } this.ev(t, `switched to a clearer breathing echo at ${c.distCm.toFixed(0)} cm`); }
@@ -413,6 +437,8 @@ class Coach {
   onCycle(res, live) {
     if (res.phoneMoving || res.phoneMoved) { if (this.d !== null) this.ev(res.t, 'phone moved – re-finding your breathing'); this._resetSignal(); return; }
     if (res.bad) return;
+    if (this.chal.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.chal.values()) if (res.pr[c.k] !== undefined) {
+      const o = c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km); this.candLog.push({ t: res.t, k: c.k, d: c.distCm, raw: o.raw, step: o.step, j: o.jumped, db: 20 * Math.log10(Math.hypot(res.pr[c.k], res.pi[c.k]) + 1e-12) }); } }
     if (this.cands.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.cands.values()) if (res.pr[c.k] !== undefined) {
       const o = c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km);   // logged too, so a session that never finds the breathing can still be replayed from its CSV
       this.candLog.push({ t: res.t, k: c.k, d: c.distCm, raw: o.raw, step: o.step, j: o.jumped, db: 20 * Math.log10(Math.hypot(res.pr[c.k], res.pi[c.k]) + 1e-12) }); }
