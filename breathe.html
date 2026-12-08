@@ -800,11 +800,13 @@ class Coach {
       // second opinions that don't need whole breaths: the waveform's rhythm and the breathing model (shown readings only), and the distance
       const rnv = Lm.filter(r => r.rn).map(r => r.rn), mlv = Lm.filter(r => r.mls && r.ml).map(r => r.ml), dv = L.filter(r => r.dist).map(r => r.dist);
       o.rnRate = rnv.length >= 10 ? med(rnv) : null; o.mlRate = mlv.length >= 10 ? med(mlv) : null; o.dist = dv.length ? med(dv) : null;
-      o.few = Bs.length < (kind === 'free' ? 8 : 3);   // too few whole breaths for a regularity score (7 Dec: 3 breaths in 160 s gave a wrong 18/min)
+      o.busy = Lm.length ? Lm.filter(r => r.state === 'busy').length / Lm.length : 0;   // small quick movements split and merge breaths (8 Dec: busy 52% → 13 'breaths' from 12 to 39/min)
+      o.few = Bs.length < (kind === 'free' ? 8 : 3) || (kind === 'free' && o.busy > 0.4);   // too few (or too disturbed) whole breaths for a regularity score (7 Dec: 3 breaths in 160 s gave a wrong 18/min)
       if (!o.few) {
         const T = Bs.map(x => x.T), D = Bs.map(x => x.depth);
         o.rate = 60 / med(T); o.lo = 60 / pct(T, 0.9); o.hi = 60 / pct(T, 0.1); o.cvT = sd(T) / mean(T); o.cvD = sd(D) / mean(D); o.fi = med(Bs.map(x => x.fi));
-        o.shape = shape(Bs); o.clarity = Lm.length ? med(Lm.map(r => r.rc)) : null;
+        const rc = Lm.filter(r => r.rc > 0).map(r => r.rc);   // only seconds where the rhythm was actually read (0 = not enough clean wave to try)
+        o.shape = shape(Bs); o.clarity = rc.length >= 10 ? med(rc) : null;
         const f = [clamp(1 - o.cvT / 0.4, 0, 1), clamp(1 - o.cvD / 0.6, 0, 1)]; if (o.shape !== null) f.push(clamp(o.shape, 0, 1)); if (o.clarity !== null) f.push(clamp(o.clarity, 0, 1));
         o.lock = Math.round(100 * mean(f));
         if (o.pace) o.atPace = Bs.filter(x => Math.abs(x.rate / o.pace - 1) <= 0.15).length / Bs.length;
@@ -1734,7 +1736,7 @@ function rhythmRows(R) {
   if (free && free.few) {
     const r = free.mlRate ?? free.rnRate;
     head = r ? `Natural rhythm about ${r.toFixed(0)} /min` : 'Not enough breathing measured';
-    rows.push(['Your natural rhythm', (r ? `about ${r.toFixed(1)} breaths/min – from the ${free.mlRate ? 'breathing model' : 'rhythm of the breath wave'}${free.mlRate && free.rnRate ? ` (wave rhythm: ${free.rnRate.toFixed(1)})` : ''}. ` : '') + `Only ${free.n} whole breaths were counted, too few for a regularity score.${far}`]);
+    rows.push(['Your natural rhythm', (r ? `about ${r.toFixed(1)} breaths/min – from the ${free.mlRate ? 'breathing model' : 'rhythm of the breath wave'}${free.mlRate && free.rnRate ? ` (wave rhythm: ${free.rnRate.toFixed(1)})` : ''}. ` : '') + (free.busy > 0.4 && free.n >= 8 ? `You made small movements ${pc(free.busy)} of the time, which splits and merges breaths – regularity needs you to be still.` : `Only ${free.n} whole breaths were counted, too few for a regularity score.`) + far]);
   } else if (free && free.rate) {
     head = `Natural rhythm ${free.rate.toFixed(1)} /min · regularity ${free.lock}`;
     rows.push(['Your natural rhythm', `${free.rate.toFixed(1)} breaths/min (most between ${free.lo.toFixed(1)} and ${free.hi.toFixed(1)}) · breathing out ${pc(1 - free.fi)} of each breath · ${free.n} breaths`]);
@@ -1794,8 +1796,8 @@ $('csvBtn').onclick = () => {
   L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ' (sonar; depths in mm)'}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
   if (coach.calib) L.push(`# calibration plan: ${coach.calib.map(q => `${q.silent ? (q.rate ? `on your own at ${q.rate}/min` : 'breathe naturally') : `${q.rate}/min`} for ${q.s} s`).join(', ')} – guide_rate is the pace followed (labels for the breathing model; empty while the guide is quiet)`);
   if (RHYTHM) { const R = coach.rhythmReport() || [], f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d);
-    L.push('# rhythm test (regularity 0–100: how alike the breaths are in length, depth and shape, and how clear the rhythm is; kind: free = no guide, guided, hold = guide quiet, keep its pace)', 'step,kind,pace,seconds,breaths,rate,rate_lo,rate_hi,length_cv,depth_cv,shape,clarity,regularity,at_pace,wave_rhythm_rate,model_rate,dist_cm,too_few_breaths');
-    for (const o of R) L.push([o.step, o.kind, o.pace ?? '', o.s, o.n, f(o.rate), f(o.lo), f(o.hi), f(o.cvT, 3), f(o.cvD, 3), f(o.shape, 3), f(o.clarity, 3), o.lock ?? '', f(o.atPace, 3), f(o.rnRate), f(o.mlRate), f(o.dist, 0), o.few ? 1 : 0].join(',')); }
+    L.push('# rhythm test (regularity 0–100: how alike the breaths are in length, depth and shape, and how clear the rhythm is; kind: free = no guide, guided, hold = guide quiet, keep its pace)', 'step,kind,pace,seconds,breaths,rate,rate_lo,rate_hi,length_cv,depth_cv,shape,clarity,regularity,at_pace,wave_rhythm_rate,model_rate,dist_cm,too_few_breaths,small_movement_share');
+    for (const o of R) L.push([o.step, o.kind, o.pace ?? '', o.s, o.n, f(o.rate), f(o.lo), f(o.hi), f(o.cvT, 3), f(o.cvD, 3), f(o.shape, 3), f(o.clarity, 3), o.lock ?? '', f(o.atPace, 3), f(o.rnRate), f(o.mlRate), f(o.dist, 0), o.few ? 1 : 0, f(o.busy)].join(',')); }
   L.push('', '# summary', 'what,value');
   if (qualLog.length) L.push(`breath_vs_noise_median,${Coach.med(qualLog).toFixed(2)}`, `breath_vs_noise_needed,${CFG_Q}`);
   if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv.toFixed(3)}`, `start_depth_mm,${s.base.depth.toFixed(3)}`);
