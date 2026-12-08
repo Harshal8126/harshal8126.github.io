@@ -190,6 +190,8 @@ const CFG = {
   followN: 3,        // breaths followed in a row before slowing further…
   tightTol: 0.10,    // …or only 2 in a row when both are within ±10%
   sighX: 1.7,        // a breath this many times the recent median depth = a sigh
+  group: true,       // near sonar: average in other echoes of the same body that move in step (belly, chest, shoulders)
+  groupCarry: false, // …and let them carry beeps where the followed echo itself is disturbed (off: in simulation it let typing into the breaths)
   minQuality: 2.5,   // breath depth ÷ beep-to-beep jitter needed before sighs and tension are read (sonar)
   braceRate: 0.85, braceDepth: 0.75,   // tense: breaths ≥15% shorter AND ≥25% shallower than the minute before, without body movement
   jitX: 1.8,         // contact mode: fine shaking of the phone (tremor/heartbeat band) this many times your own usual level = tense
@@ -344,7 +346,7 @@ class Coach {
     this.moveEvents = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
-  _resetSignal() { this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; }
+  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -447,7 +449,7 @@ class Coach {
     if (res.jolt) { this.moveUntil = res.t + 1.5; this.movingNow = true; this.distSince = true; this.cand = null; return; }   // near mode: the phone shook during this beep – left out, no restart
     const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000, mag = Math.hypot(res.pi[k], res.pr[k]);
     let binJump = false;
-    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2) binJump = true; const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
+    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
     const raw = (a + this.off) * k2mm, step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
     // 1. a jump bigger than any breath makes in one beep (or a skipped half-wavelength when the body moves fast) is held through –
@@ -470,9 +472,62 @@ class Coach {
     // big = a gesture, reaching or a lean (a jump, or ≥ 2.5× the movement limit): those seconds are left out of breaths and the rhythm, nothing restarts
     const busy = jumped || roll > thr || this.trkState === 'moving', big = jumped || roll > 2.5 * thr, shift = ampShift || binJump;
     if (shift && !this.movingNow) this.shiftN++;
-    this.beepLog.push({ t: res.t, raw, rep: this.dRep, step, roll, thr, jumped, busy, big, shift, db: 20 * Math.log10(mag + 1e-12), k }); if (this.beepLog.length > 4000) this.beepLog.shift();
-    this._push(res.t, this.dRep, shift, live.every, busy, big);
+    // 3. the breathing group: other echoes of the same body (belly, chest, shoulders – ≥ 6 cm away, so their noise is their own) that move in step
+    //    with this one. Their steps, scaled to this echo, are averaged in: less wobble, and a disturbance at one distance (a hand near the belly,
+    //    the jaw while talking) drops out on its own while the others carry the breath.
+    let gStep = jumped ? 0 : step, gN = 0, eBusy = busy, eBig = big;
+    if (CFG.group && live.mode === 'near') { const g = this._groupStep(res, live, k, step, jumped, busy, lmm, k2mm); gStep = g.step; gN = g.n; if (g.carried) { eBusy = false; eBig = false; } }
+    this.dGrp += gStep; this.grpN = gN;
+    this.beepLog.push({ t: res.t, raw, rep: this.dRep, step, roll, thr, jumped, busy, big, shift, db: 20 * Math.log10(mag + 1e-12), k, g: this.dGrp, gN }); if (this.beepLog.length > 4000) this.beepLog.shift();
+    this._push(res.t, CFG.group && live.mode === 'near' ? this.dGrp : this.dRep, shift, live.every, eBusy, eBig);
     this.ampSig.push({ t: res.t, v: 20 * Math.log10(mag + 1e-12), m: res.t < this.maskUntil }); while (this.ampSig.length && this.ampSig[0].t < res.t - 45) this.ampSig.shift();
+  }
+  // one beep of the breathing group: returns the combined step (in this echo's mm), how many echoes went into it, and whether the others
+  // carried a beep where this echo itself was disturbed
+  _groupStep(res, live, k, step, jumped, busy, lmm, k2mm) {
+    const t = res.t, G = this.grp;
+    if (t - this.grpEvalT >= 2) { this.grpEvalT = t;
+      // a body's echoes blend into one broad hump (belly, chest and shoulders are only ~10 cm apart), so look at fixed steps either side of this echo –
+      // ±7, ±14, ±21 cm – wherever the echo is no more than 12 dB weaker; the fit below decides which of them really breathe with it
+      const cm = live.dist ? (live.dist(k + 10) - live.dist(k)) * 10 : null, m0 = Math.hypot(res.pr[k], res.pi[k]);
+      if (cm > 0) for (const off of [-21, -14, -7, 7, 14, 21]) { const kk = k + Math.round(off / cm), mm = res.pr[kk] === undefined ? 0 : Math.hypot(res.pr[kk], res.pi[kk]), d = live.dist(kk) * 100;
+        if (d < 12 || mm < m0 * 0.25) continue; const m = G.get(kk); if (m) m.seen = t; else G.set(kk, { k: kk, distCm: d, prevA: null, off: 0, rawPrev: null, clean: [], steps: [], rolls: [], hist: [], seen: t, a: null, r: 0, sd: null }); }
+      for (const m of [...G.values()]) if (t - m.seen > 10 || Math.abs(m.k - k) * cm > 25) G.delete(m.k);
+      this._groupFit(t);
+    }
+    const ok0 = !jumped && !busy; this.grpHist.push({ t, st: jumped ? 0 : step, ok: ok0 }); while (this.grpHist.length && this.grpHist[0].t < t - 25) this.grpHist.shift();
+    const w0 = this.grpSd0 ? 1 / (this.grpSd0 * this.grpSd0) : 1; let sw = 0, sx = 0, n = 0, wm = 0;
+    if (ok0) { sw += w0; sx += w0 * step; n++; }
+    for (const m of G.values()) {
+      if (res.pr[m.k] === undefined) { m.hist.push({ t, st: 0, ok: false }); continue; }
+      const a = Math.atan2(res.pi[m.k], res.pr[m.k]);
+      if (m.prevA === null) { m.prevA = a; m.off = -a; m.rawPrev = 0; m.hist.push({ t, st: 0, ok: false }); continue; }
+      const da = a - m.prevA; if (da > Math.PI) m.off -= TAU; else if (da < -Math.PI) m.off += TAU; m.prevA = a;
+      const raw = (a + m.off) * k2mm, st = raw - m.rawPrev; m.rawPrev = raw;
+      const p90 = m.clean.length >= 20 ? pct(m.clean, 0.9) : 0, jt = Math.max(lmm / 8, 3 * p90), jmp = Math.abs(st) > jt;
+      if (!jmp) { m.clean.push(Math.abs(st)); if (m.clean.length > 150) m.clean.shift(); }
+      m.steps.push(Math.min(Math.abs(st), jt)); if (m.steps.length > 7) m.steps.shift();
+      const roll = Math.sqrt(mean(m.steps.map(x => x * x))); m.rolls.push(roll); if (m.rolls.length > 150) m.rolls.shift();
+      const ok = !jmp && roll <= Math.max(1, lmm / 18.5, 2.5 * pct(m.rolls, 0.3));
+      m.hist.push({ t, st: jmp ? 0 : st, ok }); while (m.hist.length && m.hist[0].t < t - 25) m.hist.shift();
+      if (ok && m.a !== null && Math.abs(m.r) >= 0.7 && Math.abs(m.a) >= 0.2 && m.sd > 0) { const w = m.a * m.a / (m.sd * m.sd); sw += w; sx += w * st / m.a; n++; wm += w; }
+    }
+    if (!ok0 && !CFG.groupCarry) return { step: jumped ? 0 : step, n: 0, carried: false };   // disturbed here: as before, this echo alone
+    if (!sw) return { step: 0, n: 0, carried: false };
+    return { step: sx / sw, n, carried: !ok0 && wm >= 0.5 * w0 };
+  }
+  // fit every group echo to the followed one over the last 20 s: correlation of the drift-free curves, and the scale (its breath ÷ this breath)
+  _groupFit(t) {
+    const H0 = this.grpHist.filter(x => x.t > t - 20); if (H0.length < 40) return;
+    const okS = H0.filter(x => x.ok).map(x => Math.abs(x.st)); this.grpSd0 = okS.length >= 20 ? Math.max(med(okS), 1e-3) : null;
+    const curve = H => { let c = 0; const y = H.map(x => (c += x.st)); const n = y.length, w = Math.round(n * 8 / 20), out = []; for (let i = 0; i < n; i++) { const a = Math.max(0, i - (w >> 1)), b = Math.min(n, i + (w >> 1) + 1); let s2 = 0; for (let j = a; j < b; j++) s2 += y[j]; out.push(y[i] - s2 / (b - a)); } return out; };
+    const L0 = curve(H0);
+    for (const m of this.grp.values()) {
+      const H = m.hist.filter(x => x.t > t - 20); if (H.length !== H0.length) { m.a = null; continue; }   // same beeps only
+      const M = curve(H), mL = mean(L0), mM = mean(M); let cov = 0, vL = 0, vM = 0; for (let i = 0; i < M.length; i++) { cov += (L0[i] - mL) * (M[i] - mM); vL += (L0[i] - mL) ** 2; vM += (M[i] - mM) ** 2; }
+      m.r = vL > 0 && vM > 0 ? cov / Math.sqrt(vL * vM) : 0; m.a = vL > 0 ? cov / vL : null;
+      const okM = H.filter(x => x.ok).map(x => Math.abs(x.st)); m.sd = okM.length >= 20 ? Math.max(med(okM), 1e-3) : null;
+    }
   }
   // contact mode: one 0.1 s bin of motion-sensor data → tilt of the phone along the breathing axis (°)
   onBin(bin, live) {
@@ -1826,8 +1881,8 @@ $('csvBtn').onclick = () => {
   if (cond) { L.push('', '# sound events', 'time_s,type,detail'); for (const x of cond.sndLog) L.push(`${x.e.toFixed(1)},${x.type},"${x.detail}"`); }
   if (coach.beepLog && coach.beepLog.length) {
     L.push('', '# breathing echo, each beep (raw_mm: distance change as measured; repaired_mm: after holding through jumps; step_mm: change since the last beep; jump: bigger than any breath makes in one beep – held; busy: fast small movement, measured through; shift: echo ±6 dB or moved – measuring paused; echo_db: strength; bin: distance step)',
-      'time_s,raw_mm,repaired_mm,step_mm,roll_mm,limit_mm,jump,busy,shift,echo_db,bin');
-    for (const b of coach.beepLog) L.push([(b.t - coach.t0).toFixed(2), b.raw.toFixed(3), b.rep.toFixed(3), b.step.toFixed(3), b.roll.toFixed(3), b.thr.toFixed(3), b.jumped ? 1 : 0, b.busy ? 1 : 0, b.shift ? 1 : 0, b.db.toFixed(1), b.k].join(','));
+      'time_s,raw_mm,repaired_mm,step_mm,roll_mm,limit_mm,jump,busy,shift,echo_db,bin,group_mm,group_echoes');
+    for (const b of coach.beepLog) L.push([(b.t - coach.t0).toFixed(2), b.raw.toFixed(3), b.rep.toFixed(3), b.step.toFixed(3), b.roll.toFixed(3), b.thr.toFixed(3), b.jumped ? 1 : 0, b.busy ? 1 : 0, b.shift ? 1 : 0, b.db.toFixed(1), b.k, b.g !== undefined ? b.g.toFixed(3) : '', b.gN ?? ''].join(','));
   }
   if (coach.candLog && coach.candLog.length) {
     L.push('', '# while looking for breathing: each echo being checked, each beep (raw_mm: distance change as measured; step_mm: change since the last beep; jump: bigger than any breath makes in one beep; echo_db: strength; bin: distance step)',
