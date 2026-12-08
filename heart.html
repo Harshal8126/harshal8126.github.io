@@ -28,11 +28,12 @@
   <div class="card">
     <p style="margin-top:0">The phone sends a continuous silent sweep (17–20 kHz, about 94 echoes a second) and listens to the tiny knock each heartbeat makes on your chest wall, under the much bigger movement of breathing. It shows your heart rate, each beat, and beat-to-beat variability (RMSSD).</p>
     <p><b>Set up:</b> sit back and keep still. Put the phone <b>still on a table or your lap, 20–40 cm from your chest</b>, bottom edge pointing at the middle or left of your chest, nothing in between. Breathe gently. The first 20–30 s it finds your chest echo.</p>
-    <p class="muted">To check it, wear a watch or pulse oximeter and note what it shows; you can enter it at the end so it goes into the CSV. This is an experiment, not a medical device.</p>
+    <p class="muted">Please also <b>save the recording</b> at the end: it lets every distance and method be tried again on the same session. To check it, wear a watch or pulse oximeter and note what it shows; you can enter it at the end so it goes into the CSV. This is an experiment, not a medical device.</p>
     <div style="margin:8px 0">
       <label>Length <select id="len"><option value="120">2 min</option><option value="300" selected>5 min</option><option value="600">10 min</option></select></label>
       <label>Sweep loudness <input id="vol" type="range" min="10" max="100" value="50" style="vertical-align:middle;width:120px"></label>
     </div>
+    <label><input type="checkbox" id="pauses" checked> Short breath pauses (a voice asks you to breathe out and pause ~15 s, about once a minute) – with breathing stopped, the heartbeat stands out</label>
     <button class="go" id="startBtn">Start</button>
     <div id="err" style="color:var(--accent);margin-top:6px"></div>
     <div class="muted" id="env"></div>
@@ -72,7 +73,7 @@ const $ = id => document.getElementById(id);
 const NATIVE = typeof window.NativeSonar !== 'undefined';
 const APK_URL = 'https://github.com/Harshal8126/harshal8126.github.io/releases/download/breathe-app/breathe.apk';
 let Sonar = null, ctx = null, stream = null, live = null, H = null, running = false, timers = [], wakeLock = null, t0 = null, lastT = 0, lenS = 300, E = 512, fsUsed = 48000;
-let micEndF = 0, zLog = [], recBuf = null, recEnd = 0, recMarks = [], sessStart = null, sessEnd = null, outLast = null;
+let pauses = [], pauseNow = null, nextPause = 45, micEndF = 0, zLog = [], recBuf = null, recEnd = 0, recMarks = [], sessStart = null, sessEnd = null, outLast = null;
 if (!NATIVE) $('back').href = 'index.html', $('back').textContent = '← All pages';
 $('env').textContent = NATIVE ? 'Running in the app – the sweep plays on the phone speaker.' : 'Running in the browser – use the phone or laptop speaker, not earphones.';
 
@@ -120,7 +121,7 @@ async function start() {
   live = new Sonar.Live({ fs: fsUsed, f0: 17000, f1: 20000, every: E / fsUsed, maxRange: 1, gapM: 0, mode: 'near', sweep: true, windowS: 30 });
   live.motionQuery = motionQuery; live.onCycle = onCycle;
   const k2mm = -live.lambda / (4 * Math.PI) * 1000; H = new HeartCore.Heart({ every: live.every, k2mm, kMin: live.lagMin, kMax: Math.floor(live.lagOf(0.8)) }); H.distOf = k => live.dist(k) * 100;
-  zLog = []; t0 = null; outLast = null; const amp = 0.45 * Math.pow($('vol').value / 100, 2);
+  zLog = []; t0 = null; outLast = null; pauses = []; pauseNow = null; nextPause = 45; const amp = 0.45 * Math.pow($('vol').value / 100, 2);
   if (NATIVE) {
     window.__nativeIn = onNative; running = true;
     const r = NativeSonar.start(JSON.stringify({ E, chirp: Array.from(live.ch.play, v => Math.round(v * amp * 1e5) / 1e5) }));
@@ -143,7 +144,20 @@ async function start() {
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = '';
   const startPerf = performance.now();
   timers.push(setInterval(() => { if (!running || t0 === null) return; H.hint = live.tracker.people.length ? live.tracker.people[0].k : null; outLast = H.analyze(lastT); draw(outLast);
-    const el = (performance.now() - startPerf) / 1000; $('clock').textContent = `${fmt(el)} of ${fmt(lenS)}`; if (el >= lenS) stop(); }, 500));
+    const el = (performance.now() - startPerf) / 1000; $('clock').textContent = `${fmt(el)} of ${fmt(lenS)}${pauseNow ? ' · pause your breath…' : ''}`; pauseStep(el); if (el >= lenS) stop(); }, 500));
+}
+function speak(text) {
+  try { if (NATIVE && typeof NativeSonar.speak === 'function') { NativeSonar.speak(text, 'en', false); return; }
+    if (window.speechSynthesis) { const u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; u.rate = 0.9; speechSynthesis.cancel(); speechSynthesis.speak(u); } } catch (e) { }
+}
+// breath pauses: breathe out, pause ~15 s, then the heart rate over that pause alone (from 2 s in: the exhale has settled)
+function pauseStep(el) {
+  if (!$('pauses').checked) return;
+  if (!pauseNow && el >= nextPause && el <= lenS - 20) { pauseNow = { e0: el, t0: lastT }; speak('Breathe out gently, and pause your breath.'); H.ev(lastT, 'breath pause (15 s)'); }
+  else if (pauseNow && el - pauseNow.e0 >= 15) { const p = pauseNow; pauseNow = null; nextPause = el + 45; speak('Breathe normally.'); p.t1 = lastT; H.ev(lastT, 'breathe normally');
+    setTimeout(() => { const r = H.spanHr(p.t0 + 2, p.t1), sc = H.scanSpan(p.t0 + 2, p.t1); p.r = r; p.sc = sc; pauses.push(p);
+      H.ev(lastT, r ? `during the pause: heart ${r.hr.toFixed(0)}/min (${Math.round(100 * r.clear)}% clear, ${r.band}, movement ${(1000 * r.mm).toFixed(0)} µm)` : 'during the pause: no heart rate (echo changed or too short)');
+      H.ev(lastT, sc ? `clearest heartbeat in the pause at ${sc.distCm.toFixed(0)} cm: ${sc.hr.toFixed(0)}/min (${Math.round(100 * sc.clear)}% clear, ${sc.agree} neighbouring distances agree)` : 'no distance showed a clear heartbeat in the pause'); }, 300); }
 }
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 function stop() {
@@ -159,12 +173,13 @@ function summary() {
   const hrMed = clear.length ? median(clear.map(r => r.hr)) : null, brMed = median(L.filter(r => r.breath).map(r => r.breath));
   $('sumText').innerHTML = `<b>Heart rate</b> ${hrMed ? hrMed.toFixed(0) + ' /min' : 'not clear'} <span class="muted">(clear ${L.length ? Math.round(100 * clear.length / L.length) : 0}% of the time after the first 30 s)</span><br>` +
     `<b>From the beats</b> ${last.beatHr ? last.beatHr.toFixed(0) + ' /min' : '–'} · ${H.beats.length} beats · RMSSD ${last.rmssd ? last.rmssd.toFixed(0) + ' ms' : '–'} <span class="muted">(in tests it reads 10–20 ms high)</span><br>` +
-    `<b>Breathing</b> ${brMed ? brMed.toFixed(1) + ' /min' : '–'} · chest echo at ${last.distCm ? last.distCm.toFixed(0) + ' cm' : '–'}`;
+    `<b>Breathing</b> ${brMed ? brMed.toFixed(1) + ' /min' : '–'} · chest echo at ${last.distCm ? last.distCm.toFixed(0) + ' cm' : '–'}` +
+    (pauses.length ? '<br><b>During the breath pauses</b> ' + pauses.map(p => { const a = p.r && p.r.clear >= 0.5 ? p.r : null, q = p.sc; return a ? `${a.hr.toFixed(0)}/min (${Math.round(100 * a.clear)}% clear)` : q ? `${q.hr.toFixed(0)}/min at ${q.distCm.toFixed(0)} cm (${Math.round(100 * q.clear)}% clear)` : 'not clear'; }).join(' · ') + ' <span class="muted">(clear ≥ 50% = a real heartbeat rhythm)</span>' : '');
 }
 function draw(o) {
   $('status').textContent = o.k === null ? 'Looking for your chest echo… keep still' : `Following your chest echo at ${o.distCm.toFixed(0)} cm`;
   $('hr').textContent = o.hr && o.clear >= 0.3 ? o.hr.toFixed(0) : '–'; $('br').textContent = o.breath ? o.breath.toFixed(1) : '–'; $('rmssd').textContent = o.rmssd ? o.rmssd.toFixed(0) : '–';
-  $('hrNote').textContent = o.hr ? `clear ${Math.round(100 * o.clear)}%${o.harmonic ? ' · may be breathing, not heart' : ''}` : ''; $('beatsN').textContent = `${o.n} beats in the last minute`;
+  $('hrNote').textContent = o.hr ? `clear ${Math.round(100 * o.clear)}%${o.band ? ' · ' + o.band : ''}${o.harmonic ? ' · may be breathing, not heart' : ''}` : ''; $('beatsN').textContent = `${o.n} beats in the last minute`;
   $('events').textContent = H.events.slice(-6).map(e => `${fmt(Math.max(0, e.t - (t0 ?? e.t)))} ${e.text}`).join('\n');
   if (o.hBand) { const n = o.hBand.length, m = Math.min(n, Math.round(8 / live.every)), y = o.hBand.slice(n - m), tt = o.hT.slice(n - m);
     plot('cvH', y, tt, H.beats.filter(b => b.t >= tt[0]).map(b => b.t), getComputedStyle(document.documentElement).getPropertyValue('--accent')); }
@@ -185,6 +200,8 @@ function csv() {
   for (const r of H.log) L.push([(r.t - t0).toFixed(1), r.k ?? '', r.distCm ? r.distCm.toFixed(1) : '', r.breath ? r.breath.toFixed(2) : '', r.hr ? r.hr.toFixed(1) : '', r.clear.toFixed(2), r.harmonic ? 1 : 0, r.rmssd ? r.rmssd.toFixed(0) : '', r.beatHr ? r.beatHr.toFixed(1) : '', r.n].join(','));
   L.push('', '# beats (time of each beat; rr = time since the previous beat)', 'time_s,rr_ms');
   H.beats.forEach((b, i) => L.push([(b.t - t0).toFixed(3), i ? (1000 * (b.t - H.beats[i - 1].t)).toFixed(0) : ''].join(',')));
+  L.push('', '# breath pauses (heart rate over each pause alone, from 2 s in; scan: the clearest distance in the pause, with how many neighbouring distances agree)', 'start_s,end_s,heart_per_min,clear,band,movement_um,scan_dist_cm,scan_heart_per_min,scan_clear,scan_agree');
+  for (const p of pauses) L.push([(p.t0 - t0).toFixed(1), (p.t1 - t0).toFixed(1), p.r ? p.r.hr.toFixed(1) : '', p.r ? p.r.clear.toFixed(2) : '', p.r ? p.r.band : '', p.r ? (1000 * p.r.mm).toFixed(0) : '', p.sc ? p.sc.distCm.toFixed(1) : '', p.sc ? p.sc.hr.toFixed(1) : '', p.sc ? p.sc.clear.toFixed(2) : '', p.sc ? p.sc.agree : ''].join(','));
   L.push('', '# events', 'time_s,event'); for (const e of H.events) L.push(`${(e.t - t0).toFixed(1)},"${e.text}"`);
   L.push('', '# chest echo, each period (complex value relative to the direct sound; jolt: phone shook)', 'time_s,bin,re,im,jolt');
   for (const z of zLog) L.push([z[0].toFixed(4), z[1], z[2].toExponential(5), z[3].toExponential(5), z[4]].join(','));
