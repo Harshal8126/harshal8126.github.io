@@ -170,9 +170,27 @@ function makeChirp(fs, f0, f1, ms) {
   for (let k = 0; k < M; k++) { const t = k / fs, w = 0.5 - 0.5 * Math.cos(TAU * k / (M - 1)), ph = TAU * (f0 * t + 0.5 * k2 * t * t); play[k] = w * Math.cos(ph); tr[k] = play[k]; ti[k] = w * Math.sin(ph); }
   return { M, play, tr, ti, f0, f1, ms };
 }
+// Continuous sweep (heartbeat experiment, ~94 a second): one period of E samples sweeps up f0→f1 and back down, constant loudness,
+// with a whole number of cycles per period – so period after period joins without a click (no gaps, no buzz at the repetition rate).
+// The band is nudged by a few Hz to make the cycle count whole. Played back to back; the matched filter over one period is then a clean
+// circular correlation: every echo up to E samples away (1.8 m at 512) appears once, at its own delay.
+function makeSweep(fs, f0, f1, E) {
+  const C = Math.round((f0 + f1) / 2 * E / fs), sh = C * fs / E - (f0 + f1) / 2, g0 = f0 + sh, g1 = f1 + sh, T = E / fs, B = g1 - g0;
+  const phase = n => { const tt = (((n / fs) % T) + T) % T, h = T / 2;   // cycles at time tt inside the period (closed form, so fractional delays are exact)
+    return tt < h ? g0 * tt + B * tt * tt / T : g0 * h + B * h / 2 + g1 * (tt - h) - B * (tt - h) * (tt - h) / T; };
+  const play = new Float32Array(E), tr = new Float64Array(E), ti = new Float64Array(E);
+  for (let k = 0; k < E; k++) { const ph = TAU * phase(k); play[k] = Math.cos(ph); tr[k] = play[k]; ti[k] = Math.sin(ph); }
+  return { M: E, play, tr, ti, f0: g0, f1: g1, ms: 1000 * T, periodic: true, phase };
+}
+// Beep positions inside the phone's audio blocks (1024 samples, 20 ms bursts) repeat every P beeps (see _unPattern)
+function patternP(fs, E) { const b20 = fs % 50 === 0 ? fs / 50 : 0; return Math.min(32, (1024 / gcdI(1024, E)) * (b20 ? b20 / gcdI(b20, E) : 1)); }
+// A faster beep spacing near `target` seconds (±15%) whose block pattern is shortest (fewest beep positions to learn)
+function fastInterval(fs, target) { const t0 = target * fs; let best = null;
+  for (let E = Math.ceil(0.85 * t0 / 32) * 32; E <= 1.15 * t0; E += 32) { const P = patternP(fs, E), sc = P + Math.abs(E - t0) / t0; if (!best || sc < best.sc) best = { E, sc }; }
+  return best ? best.E : Math.round(t0); }
 // Matched filter y[n] = Σ x[n+k]·conj(s[k]) (FFT overlap-save)
-function matchedFilter(x, ch) {
-  const M = ch.M; let N = 8192; while (N < 4 * M) N *= 2;
+function matchedFilter(x, ch, N0 = 8192) {
+  const M = ch.M; let N = N0; while (N < 4 * M) N *= 2;
   const F = getFFT(N), key = 'S' + N; if (!ch[key]) { const SR = new Float64Array(N), SI = new Float64Array(N); SR.set(ch.tr); SI.set(ch.ti); F.fwd(SR, SI); ch[key] = [SR, SI]; }
   const [SR, SI] = ch[key], yr = new Float32Array(x.length), yi = new Float32Array(x.length), br = new Float64Array(N), bi = new Float64Array(N), V = N - M + 1;
   for (let p = 0; p < x.length; p += V) {
@@ -214,14 +232,15 @@ function beepPattern(series) {   // series: array of [re, im] per beep
 class Live {
   constructor(o) {
     this.fs = o.fs; this.f0 = o.f0; this.f1 = o.f1; this.every = o.every || 0.3; this.maxRange = o.maxRange || 3; this.gap = o.gapM || 0; this.windowS = o.windowS || 60; this.c = 343;
-    const fs = this.fs; this.ch = makeChirp(fs, this.f0, this.f1, 10); this.M = this.ch.M; this.E = Math.round(this.every * fs);
+    const fs = this.fs; this.E = Math.round(this.every * fs); this.continuous = !!o.sweep;
+    this.ch = this.continuous ? makeSweep(fs, this.f0, this.f1, this.E) : makeChirp(fs, this.f0, this.f1, 10); this.M = this.ch.M; this.f0 = this.ch.f0; this.f1 = this.ch.f1;
     this.fc = (this.f0 + this.f1) / 2; this.wc = TAU * this.fc / fs; this.lambda = this.c / this.fc;
     this.lagMax = Math.floor((2 * this.maxRange - this.gap) / this.c * fs); this.lagMin = Math.max(1, Math.ceil((2 * 0.15 - this.gap) / this.c * fs)); this.K = this.lagMax + 1;
     this.pre = Math.round(0.015 * fs); this.w10 = Math.round(0.010 * fs); this.segLen = this.pre + this.E + this.lagMax + 2 * this.M + 4;
     this.R = Math.max(4 * fs, 2 * this.segLen); this.ring = new Float32Array(this.R); this.now = null;
     this.beeps = []; this.offs = []; this.off = null; this.hist = []; this.index = 0; this.lastAnaT = -1e9;
     // beep positions inside the phone's audio blocks (1024 samples, 20 ms bursts): 1 for the standard aligned interval, more for faster beeps
-    { const b20 = fs % 50 === 0 ? fs / 50 : 0; this.P = Math.min(32, (1024 / gcdI(1024, this.E)) * (b20 ? b20 / gcdI(b20, this.E) : 1)); this.F0 = null; this.pat = null; }
+    { this.P = patternP(fs, this.E); this.F0 = null; this.pat = null; }
     // mode: 'room' = whole room up to max range, up to 3 people; 'near' = only 15–80 cm, one person (the nearest breather),
     // phone shakes are left out instead of restarting (for crowds and travel)
     this.mode = o.mode || 'room'; this.slotMaxM = this.mode === 'near' ? NEAR_MAX_M : Infinity; this.maxPeople = this.mode === 'near' ? 1 : 3;
@@ -252,7 +271,7 @@ class Live {
   _cycle(F) {
     const fs = this.fs, seg = new Float32Array(this.segLen), s0 = F - this.pre;
     for (let i = 0; i < this.segLen; i++) { const fr = s0 + i; seg[i] = fr >= 0 ? this.ring[fr % this.R] : 0; }
-    const { yr, yi } = matchedFilter(seg, this.ch), P2 = n => yr[n] * yr[n] + yi[n] * yi[n];
+    const { yr, yi } = matchedFilter(seg, this.ch, this.continuous ? 4096 : 8192), P2 = n => yr[n] * yr[n] + yi[n] * yi[n];   // continuous: short segments, a smaller FFT does
     const smp = []; for (let n = 0; n < this.segLen - this.M; n += 5) smp.push(P2(n)); const floor = Math.max(median(smp), 1e-20);
     // direct path: the strongest matched-filter peak in this beep's interval (it is 50–75 dB above noise, nothing else comes close).
     // The playback→mic delay may jump (Android audio buffers: steps of a few ms); echoes are measured relative to it, so that's harmless.
@@ -263,7 +282,7 @@ class Live {
     const zd = this._zAt(yr, yi, t0, [0, 0]), A0 = Math.hypot(zd[0], zd[1]), inv = 1 / (A0 * A0), snr = 10 * Math.log10(A0 * A0 / floor), offset = t0 - this.pre;
     this.snrs = this.snrs || []; this.snrs.push(snr); if (this.snrs.length > 30) this.snrs.shift();
     const medSnr = median(this.snrs), jumped = this.off !== null && Math.abs(offset - this.off) > 0.0025 * fs;
-    const bad = snr < 20 || (jumped && snr < medSnr - 15);   // weak, or a much weaker peak somewhere unexpected = beep masked
+    const bad = snr < (this.continuous ? 8 : 20) || (jumped && snr < medSnr - 15);   // weak, or a much weaker peak somewhere unexpected = beep masked (continuous sweep: the 'floor' is its own sidelobes, ~15–19 dB down)
     if (snr >= 20) {
       this.offs.push(offset); if (this.offs.length > 15) this.offs.shift();
       if (this.offs.length >= 5) { // circular median-ish: mean angle of offsets modulo the beep interval
@@ -677,7 +696,7 @@ class Tracker {
   }
 }
 
-return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, breathTimeline, makeChirp, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
+return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, breathTimeline, makeChirp, makeSweep, patternP, fastInterval, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
 })();
 if (typeof module !== 'undefined') module.exports = Sonar;
 

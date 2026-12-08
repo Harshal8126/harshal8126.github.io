@@ -82,8 +82,8 @@
         <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option></select></label>
         <label>Beep volume <input id="bvol" type="range" min="20" max="100" value="100" style="width:90px;vertical-align:middle"></label>
       </div>
-      <div class="row"><label>Beeps <select id="beepRate"><option value="0.32" selected>about 3 a second (standard)</option><option value="0.16">about 6 a second (test)</option><option value="0.1">about 10 a second (test)</option></select></label></div>
-      <div class="muted" style="font-size:13px;margin:2px 0 6px">Test option, app only: more beeps follow small movements more smoothly but use more battery, and children or pets may notice them more. Save the recording at the end so the same session can be compared at 3, 5 and 10 a second.</div>
+      <div class="row"><label>Beeps <select id="beepRate"><option value="0.32" selected>about 3 a second (standard)</option><option value="0.16">about 6 a second (test)</option><option value="0.1">about 10 a second (test)</option><option value="0.05">about 19 a second (test, new app)</option></select></label></div>
+      <div class="muted" style="font-size:13px;margin:2px 0 6px">Test option, app only: more beeps follow small movements more smoothly but use more battery, and children or pets may notice them more. Save the recording at the end so the same session can be compared at 3, 5, 10 and 19 a second.</div>
       <label class="muted"><input type="checkbox" id="showDbg"> show measurement details on the session screen</label>
     </details>
     <details><summary>Try one idea (testing)</summary>
@@ -105,6 +105,7 @@
   <button id="calHold" class="calib"><div class="fill"></div><span>Calibration session · about 8 min</span></button>
   <div id="calNote" class="muted" style="font-size:13px;margin:4px 2px 0">Calibration teaches the breathing model: the guide holds the pace you pick (or all four in turn) and you simply follow it. One pace at a time is easier to follow – the slow ones (6, 8, 10) help the model most. A soft wooden tap means breathe in; a bell means stop breathing in and breathe out – for as long as it rings. Sit still, phone 20–40 cm from your chest. At the end press <b>Save CSV</b> (it holds the whole session's echo) and send it to me.</div>
   <div id="rhLink" style="margin:14px 2px 0;font-size:14px"><a href="breathe.html?test=rhythm">Find your natural rhythm →</a> <span class="muted">a 4 or 10 min test: how fast and how regularly you breathe on your own</span></div>
+  <div id="heartLink" style="margin:8px 2px 0;font-size:14px"><a href="heart.html">Heartbeat from sound →</a> <span class="muted">experiment: heart rate and beat-to-beat variability from a continuous silent sweep (new app)</span></div>
   <div id="rhythmBox" style="display:none">
     <div class="box"><div><b>Find your natural rhythm</b></div>
       <div style="font-size:14px;margin:4px 0">Put the phone 20–40 cm from your chest for this test. First you simply breathe – don’t change anything – while the phone listens. That gives your natural pace and how <b>regular</b> it is: how alike each breath is to the last in length, depth and shape (0–100; shallow or deep doesn’t matter).</div>
@@ -1416,7 +1417,7 @@ const RH_PLANS = { natural: [{ rate: 0, s: 180, silent: true }],
   full: [{ rate: 0, s: 150, silent: true }, { rate: 7, s: 75 }, { rate: 7, s: 60, silent: true }, { rate: 6, s: 75 }, { rate: 6, s: 60, silent: true }, { rate: 5, s: 75 }, { rate: 5, s: 60, silent: true }] };
 if (TEST_RHYTHM) {
   document.querySelector('h1').textContent = document.title = 'Your natural rhythm';
-  for (const el of [$('bed').parentElement, $('len').parentElement, $('target').parentElement, $('only').closest('details'), $('hold'), $('calPace').parentElement, $('calHold'), $('calNote'), $('howDetails'), $('rhLink')]) if (el) el.style.display = 'none';
+  for (const el of [$('bed').parentElement, $('len').parentElement, $('target').parentElement, $('only').closest('details'), $('hold'), $('calPace').parentElement, $('calHold'), $('calNote'), $('howDetails'), $('rhLink'), $('heartLink')]) if (el) el.style.display = 'none';
   $('rhythmBox').style.display = '';
 }
 holdButton($('rhHold1'), 1200, () => start(true, RH_PLANS.natural).catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
@@ -1467,7 +1468,7 @@ async function start(calib = false, plan = null) {
   } else {
   const fs = NATIVE ? NativeSonar.sampleRate() : ctx.sampleRate; nativeFs = fs; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
   // beep spacing: standard = aligned to every audio block size (0.32 s at 48 kHz); the faster test options (app only) are whole 20 ms bursts
-  const want = +$('beepRate').value, fast = NATIVE && want < 0.3, E = fast ? Math.max(4096, Math.round(want * 50) * Math.round(fs / 50)) : Sonar.alignedInterval(fs, 0.3), every = E / fs;
+  const want = +$('beepRate').value, fast = NATIVE && want < 0.3, every = (fast ? (want >= 0.1 ? Math.max(4096, Math.round(want * 50) * Math.round(fs / 50)) : Sonar.fastInterval(fs, want)) : Sonar.alignedInterval(fs, 0.3)) / fs, E = Math.round(every * fs);   // 19/s: 2560 samples, the spacing near 0.05 s with the fewest beep positions in the phone's audio blocks
   if (want < 0.3 && !NATIVE) $('err').textContent = 'Faster beeps are a test option for the app only – using the standard 3 a second here.';
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode });
   sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs, CALIB ? len + 60 : 125);
@@ -1483,7 +1484,7 @@ async function start(calib = false, plan = null) {
     window.__nativeIn = onNative; micEndF = 0; micEndPerf = performance.now(); lastClock = 0; running = true;
     const amp = 0.62 * Math.pow($('bvol').value / 100, 2), chirp = Array.from(live.ch.play, v => Math.round(v * amp * 1e5) / 1e5);
     const r = NativeSonar.start(JSON.stringify({ E, chirp }));
-    if (r !== 'ok') { running = false; throw new Error(r); }
+    if (r !== 'ok') { running = false; throw new Error(r === 'bad beep interval' ? 'this beep rate needs the new app – install it from ' + APK_URL : r); }
   } else {
   // microphone → engine
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));

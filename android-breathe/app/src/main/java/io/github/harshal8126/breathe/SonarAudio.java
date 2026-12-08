@@ -68,10 +68,11 @@ final class SonarAudio {
 
     synchronized String start(int E, float[] chirp) {
         stop();
-        if (E < 4096 || E > FS * 2) return "bad beep interval";
+        if (E < 256 || E > FS * 2) return "bad beep interval";   // 256: the continuous sweep (heartbeat test) uses 512 – the sweep fills the whole period
         this.E = E;
-        period = new short[E];
-        for (int i = 0; i < chirp.length && i < E; i++) period[i] = (short) Math.max(-32767, Math.min(32767, Math.round(chirp[i] * 32767)));
+        int reps = Math.max(1, (4096 + E - 1) / E);   // short spacings: write several beeps per call (fewer, larger writes)
+        period = new short[E * reps];
+        for (int r0 = 0; r0 < reps; r0++) for (int i = 0; i < chirp.length && i < E; i++) period[r0 * E + i] = (short) Math.max(-32767, Math.min(32767, Math.round(chirp[i] * 32767)));
 
         // microphone: unprocessed if the phone offers it, else voice recognition (no echo cancelling either way)
         int src = MediaRecorder.AudioSource.VOICE_RECOGNITION; recSourceName = "voice recognition";
@@ -87,7 +88,7 @@ final class SonarAudio {
         AudioAttributes aa = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
         AudioFormat af = new AudioFormat.Builder().setSampleRate(FS).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build();
         int minT = AudioTrack.getMinBufferSize(FS, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        track = new AudioTrack.Builder().setAudioAttributes(aa).setAudioFormat(af).setBufferSizeInBytes(Math.max(minT, E * 2 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build();
+        track = new AudioTrack.Builder().setAudioAttributes(aa).setAudioFormat(af).setBufferSizeInBytes(Math.max(minT, period.length * 2 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build();
         AudioDeviceInfo spk = find(AudioManager.GET_DEVICES_OUTPUTS, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
         if (spk != null) track.setPreferredDevice(spk);
 
@@ -101,7 +102,8 @@ final class SonarAudio {
         track.play(); playStartNano = System.nanoTime();
 
         final AudioTrack t = track;
-        writer = new Thread(() -> { while (running) { if (t.write(period, 0, E) < 0) break; } }, "sonar-beeps");
+        final short[] per = period;
+        writer = new Thread(() -> { while (running) { if (t.write(per, 0, per.length) < 0) break; } }, "sonar-beeps");
         writer.setPriority(Thread.MAX_PRIORITY);
         writer.start();
 

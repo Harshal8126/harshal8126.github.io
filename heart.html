@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heartbeat from sound (experiment)</title>
+<style>
+  :root { --bg: #fafafa; --card: #fff; --text: #191919; --muted: #666; --line: #ddd; --accent: #c0392b; --blue: #257de0; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151515; --card: #1f1f1f; --text: #eee; --muted: #aaa; --line: #333; --accent: #ff6b5b; --blue: #6aa8ff; } }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 14px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 680px; }
+  h1 { font-size: 20px; margin: 4px 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  button { font-size: 16px; padding: 10px 16px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); margin: 4px 6px 4px 0; }
+  button.go { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .big { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin: 6px 0; }
+  .big div { min-width: 120px; } .big b { font-size: 34px; } .big .heart b { color: var(--accent); }
+  canvas { width: 100%; height: 120px; display: block; margin: 6px 0; }
+  label { margin-right: 12px; } select, input { font-size: 15px; }
+  #events { font-size: 13px; color: var(--muted); max-height: 110px; overflow: auto; white-space: pre-line; }
+</style>
+</head>
+<body>
+<div class="muted" style="margin-bottom:4px"><a id="back" href="breathe.html" style="color:inherit">← Breathe with sound</a></div>
+<h1>Heartbeat from sound <span class="muted">(experiment)</span></h1>
+
+<div id="setup">
+  <div class="card">
+    <p style="margin-top:0">The phone sends a continuous silent sweep (17–20 kHz, about 94 echoes a second) and listens to the tiny knock each heartbeat makes on your chest wall, under the much bigger movement of breathing. It shows your heart rate, each beat, and beat-to-beat variability (RMSSD).</p>
+    <p><b>Set up:</b> sit back and keep still. Put the phone <b>still on a table or your lap, 20–40 cm from your chest</b>, bottom edge pointing at the middle or left of your chest, nothing in between. Breathe gently. The first 20–30 s it finds your chest echo.</p>
+    <p class="muted">To check it, wear a watch or pulse oximeter and note what it shows; you can enter it at the end so it goes into the CSV. This is an experiment, not a medical device.</p>
+    <div style="margin:8px 0">
+      <label>Length <select id="len"><option value="120">2 min</option><option value="300" selected>5 min</option><option value="600">10 min</option></select></label>
+      <label>Sweep loudness <input id="vol" type="range" min="10" max="100" value="50" style="vertical-align:middle;width:120px"></label>
+    </div>
+    <button class="go" id="startBtn">Start</button>
+    <div id="err" style="color:var(--accent);margin-top:6px"></div>
+    <div class="muted" id="env"></div>
+  </div>
+</div>
+
+<div id="session" style="display:none">
+  <div class="card">
+    <div id="status" class="muted">Starting…</div>
+    <div class="big">
+      <div class="heart">Heart<br><b id="hr">–</b> /min <div class="muted" id="hrNote"></div></div>
+      <div>Breathing<br><b id="br">–</b> /min</div>
+      <div>RMSSD<br><b id="rmssd">–</b> ms <div class="muted" id="beatsN"></div></div>
+    </div>
+    <div class="muted">Heart band, last 8 s (red ticks: beats found)</div>
+    <canvas id="cvH"></canvas>
+    <div class="muted">Chest distance, last 20 s (breathing)</div>
+    <canvas id="cvB"></canvas>
+    <div><span id="clock" class="muted"></span></div>
+    <button id="stopBtn">Stop</button>
+    <div id="events"></div>
+  </div>
+</div>
+
+<div id="summary" style="display:none">
+  <div class="card">
+    <div id="sumText"></div>
+    <p><label>Your watch / oximeter said <input id="ref" type="number" min="30" max="200" style="width:70px"> /min</label> <span class="muted">(optional, saved in the CSV)</span></p>
+    <button id="csvBtn">Save CSV</button><button id="wavBtn">Save recording (whole session)</button><button id="againBtn">New session</button>
+    <div class="muted" id="saveMsg"></div>
+  </div>
+</div>
+
+<script src="heart_core.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const NATIVE = typeof window.NativeSonar !== 'undefined';
+const APK_URL = 'https://github.com/Harshal8126/harshal8126.github.io/releases/download/breathe-app/breathe.apk';
+let Sonar = null, ctx = null, stream = null, live = null, H = null, running = false, timers = [], wakeLock = null, t0 = null, lastT = 0, lenS = 300, E = 512, fsUsed = 48000;
+let micEndF = 0, zLog = [], recBuf = null, recEnd = 0, recMarks = [], sessStart = null, sessEnd = null, outLast = null;
+if (!NATIVE) $('back').href = 'index.html', $('back').textContent = '← All pages';
+$('env').textContent = NATIVE ? 'Running in the app – the sweep plays on the phone speaker.' : 'Running in the browser – use the phone or laptop speaker, not earphones.';
+
+async function loadEngine() {
+  if (Sonar) return;
+  const html = await (await fetch('sonar.html', { cache: 'no-cache' })).text(), m = html.match(/<script id="core">([\s\S]*?)<\/script>/);
+  if (!m) throw new Error('could not find the sonar engine'); Sonar = new Function(m[1] + '\nreturn Sonar;')();
+}
+// phone movement (same rule as the breathing page's near mode): a shake leaves those beeps out
+const motion = { avail: false, lastEv: 0, maxRot: 0, maxAcc: 0, sumRot: 0, sumAcc: 0, nEv: 0, g: null };
+window.addEventListener('devicemotion', e => { const r = e.rotationRate, a = e.acceleration, ag = e.accelerationIncludingGravity;
+  const hasR = r && r.alpha != null, hasA = a && a.x != null, hasG = ag && ag.x != null; if (!hasR && !hasA && !hasG) return; motion.avail = true; motion.lastEv = performance.now();
+  const rot = hasR ? Math.hypot(r.alpha, r.beta, r.gamma) : 0; let acc = 0;
+  if (hasA) acc = Math.hypot(a.x, a.y, a.z); else { if (!motion.g) motion.g = [ag.x, ag.y, ag.z]; [ag.x, ag.y, ag.z].forEach((v, k) => motion.g[k] += 0.02 * (v - motion.g[k])); acc = Math.hypot(ag.x - motion.g[0], ag.y - motion.g[1], ag.z - motion.g[2]); }
+  motion.maxRot = Math.max(motion.maxRot, rot); motion.maxAcc = Math.max(motion.maxAcc, acc); motion.sumRot += rot; motion.sumAcc += acc; motion.nEv++; });
+function motionQuery() { const avail = motion.avail && performance.now() - motion.lastEv < 1000, mr = motion.nEv ? motion.sumRot / motion.nEv : 0, ma = motion.nEv ? motion.sumAcc / motion.nEv : 0;
+  const o = { avail, moving: false, jolt: avail && (mr > 5 || ma > 0.6 || motion.maxRot > 20 || motion.maxAcc > 2.5), rotMean: mr, accMean: ma, rotMax: motion.maxRot, accMax: motion.maxAcc };
+  motion.maxRot = motion.maxAcc = motion.sumRot = motion.sumAcc = 0; motion.nEv = 0; return o; }
+
+function recPush(x, frame) {   // browser only (the app keeps the whole session itself)
+  if (!recBuf) return; for (let i = 0; i < x.length; i++) { const j = frame + i - sessStart; if (j >= 0 && j < recBuf.length) { const v = Math.round(x[i] * 32767); recBuf[j] = v > 32767 ? 32767 : v < -32768 ? -32768 : v; } }
+  recEnd = Math.max(recEnd, frame + x.length - sessStart);
+}
+function onCycle(res) {
+  if (t0 === null) t0 = res.t; lastT = res.t; H.push(res);
+  if (H.k !== null && !res.bad && zLog.length < 200000) zLog.push([res.t - t0, H.k, res.pr[H.k], res.pi[H.k], res.jolt ? 1 : 0]);
+}
+function onNative(m) {
+  if (!running || !live) return;
+  if (m.err) { H.ev(lastT, 'app: ' + m.err); return; }
+  if (m.b) for (const F of m.b) live.addBeep(F);
+  if (m.d) { const bin = atob(m.d), n = bin.length >> 1, x = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; x[i] = v / 32768; }
+    live.feed(x, m.f); micEndF = m.f + n; }
+}
+
+async function start() {
+  $('err').textContent = ''; await loadEngine(); lenS = +$('len').value;
+  if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
+  const fs = NATIVE ? NativeSonar.sampleRate() : null;
+  if (!NATIVE) { ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } }); await ctx.resume(); }
+  fsUsed = fs || ctx.sampleRate; if (fsUsed < 44100) throw new Error(`sample rate ${fsUsed} Hz is too low`);
+  E = Math.round(512 * fsUsed / 48000);   // one sweep period ≈ 10.7 ms
+  live = new Sonar.Live({ fs: fsUsed, f0: 17000, f1: 20000, every: E / fsUsed, maxRange: 1, gapM: 0, mode: 'near', sweep: true, windowS: 30 });
+  live.motionQuery = motionQuery; live.onCycle = onCycle;
+  const k2mm = -live.lambda / (4 * Math.PI) * 1000; H = new HeartCore.Heart({ every: live.every, k2mm, kMin: live.lagMin, kMax: Math.floor(live.lagOf(0.8)) }); H.distOf = k => live.dist(k) * 100;
+  zLog = []; t0 = null; outLast = null; const amp = 0.45 * Math.pow($('vol').value / 100, 2);
+  if (NATIVE) {
+    window.__nativeIn = onNative; running = true;
+    const r = NativeSonar.start(JSON.stringify({ E, chirp: Array.from(live.ch.play, v => Math.round(v * amp * 1e5) / 1e5) }));
+    if (r !== 'ok') { running = false; throw new Error(r === 'bad beep interval' ? 'the continuous sweep needs the new app – install it from ' + APK_URL : r); }
+  } else {
+    const W = `class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0;this.f=0}process(i){const c=i[0]&&i[0][0];if(!c)return true;if(this.n===0)this.f=currentFrame;this.b.set(c,this.n);this.n+=c.length;if(this.n>=1024){this.port.postMessage({frame:this.f,data:this.b},[this.b.buffer]);this.b=new Float32Array(1024);this.n=0}return true}}registerProcessor('heart-rec',R);`;
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([W], { type: 'application/javascript' })));
+    const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'heart-rec', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }), mute = ctx.createGain(); mute.gain.value = 0;
+    src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    const F0 = Math.round((ctx.currentTime + 0.3) * fsUsed); sessStart = F0 - fsUsed; recBuf = new Int16Array(Math.round((lenS + 40) * fsUsed)); recEnd = 0; recMarks = [];
+    node.port.onmessage = ev => { if (!running) return; const { frame, data } = ev.data; recPush(data, frame); live.feed(data, frame); };
+    // the sweep: one period repeated, looping sample-exactly; every period start is a 'beep' for the engine
+    const reps = Math.round(fsUsed / E), buf = ctx.createBuffer(1, E * reps, fsUsed), ch = buf.getChannelData(0); for (let r = 0; r < reps; r++) ch.set(live.ch.play, r * E);
+    const g = ctx.createGain(); g.gain.value = 0; g.gain.setValueAtTime(0, F0 / fsUsed); g.gain.linearRampToValueAtTime(amp, F0 / fsUsed + 0.3); g.connect(ctx.destination);
+    const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(g); s.start(F0 / fsUsed); ctx._sweep = s;
+    let nextF = F0; const sched = () => { if (!ctx) return; while (nextF < (ctx.currentTime + 1) * fsUsed) { live.addBeep(nextF); recMarks.push(nextF - sessStart); nextF += E; } };
+    sched(); timers.push(setInterval(sched, 200)); running = true;
+  }
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { }
+  $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = '';
+  const startPerf = performance.now();
+  timers.push(setInterval(() => { if (!running || t0 === null) return; H.hint = live.tracker.people.length ? live.tracker.people[0].k : null; outLast = H.analyze(lastT); draw(outLast);
+    const el = (performance.now() - startPerf) / 1000; $('clock').textContent = `${fmt(el)} of ${fmt(lenS)}`; if (el >= lenS) stop(); }, 500));
+}
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function stop() {
+  if (!running) return; running = false; timers.forEach(clearInterval); timers = [];
+  if (NATIVE) { try { NativeSonar.stop(); } catch (e) { } }
+  if (ctx) { try { ctx._sweep && ctx._sweep.stop(); } catch (e) { } ctx.close().catch(() => { }); ctx = null; } if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; }
+  $('session').style.display = 'none'; $('summary').style.display = ''; $('saveMsg').textContent = ''; summary();
+}
+const median = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : null; };
+function summary() {
+  const L = H.log.filter(r => r.t - t0 >= 30), clear = L.filter(r => r.hr && r.clear >= 0.5), last = H.log[H.log.length - 1] || {};
+  const hrMed = clear.length ? median(clear.map(r => r.hr)) : null, brMed = median(L.filter(r => r.breath).map(r => r.breath));
+  $('sumText').innerHTML = `<b>Heart rate</b> ${hrMed ? hrMed.toFixed(0) + ' /min' : 'not clear'} <span class="muted">(clear ${L.length ? Math.round(100 * clear.length / L.length) : 0}% of the time after the first 30 s)</span><br>` +
+    `<b>From the beats</b> ${last.beatHr ? last.beatHr.toFixed(0) + ' /min' : '–'} · ${H.beats.length} beats · RMSSD ${last.rmssd ? last.rmssd.toFixed(0) + ' ms' : '–'} <span class="muted">(in tests it reads 10–20 ms high)</span><br>` +
+    `<b>Breathing</b> ${brMed ? brMed.toFixed(1) + ' /min' : '–'} · chest echo at ${last.distCm ? last.distCm.toFixed(0) + ' cm' : '–'}`;
+}
+function draw(o) {
+  $('status').textContent = o.k === null ? 'Looking for your chest echo… keep still' : `Following your chest echo at ${o.distCm.toFixed(0)} cm`;
+  $('hr').textContent = o.hr && o.clear >= 0.3 ? o.hr.toFixed(0) : '–'; $('br').textContent = o.breath ? o.breath.toFixed(1) : '–'; $('rmssd').textContent = o.rmssd ? o.rmssd.toFixed(0) : '–';
+  $('hrNote').textContent = o.hr ? `clear ${Math.round(100 * o.clear)}%${o.harmonic ? ' · may be breathing, not heart' : ''}` : ''; $('beatsN').textContent = `${o.n} beats in the last minute`;
+  $('events').textContent = H.events.slice(-6).map(e => `${fmt(Math.max(0, e.t - (t0 ?? e.t)))} ${e.text}`).join('\n');
+  if (o.hBand) { const n = o.hBand.length, m = Math.min(n, Math.round(8 / live.every)), y = o.hBand.slice(n - m), tt = o.hT.slice(n - m);
+    plot('cvH', y, tt, H.beats.filter(b => b.t >= tt[0]).map(b => b.t), getComputedStyle(document.documentElement).getPropertyValue('--accent')); }
+  if (o.x) plot('cvB', o.x, o.hT, [], getComputedStyle(document.documentElement).getPropertyValue('--blue'));   // the chest distance in the analysis window (up to 20 s)
+}
+function plot(id, y, tt, marks, col) {
+  const cv = $(id), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; cv.width = w * dpr; cv.height = h * dpr; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h); if (!y.length) return; let lo = Infinity, hi = -Infinity; for (const v of y) { if (v < lo) lo = v; if (v > hi) hi = v; } const sp = hi - lo || 1, a = tt[0], b = tt[tt.length - 1] || a + 1;
+  g.strokeStyle = col.trim() || '#888'; g.lineWidth = 1.5; g.beginPath(); const step = Math.max(1, Math.floor(y.length / (2 * w)));
+  for (let i = 0; i < y.length; i += step) { const x = (tt[i] - a) / (b - a) * w, yy = h - 4 - (y[i] - lo) / sp * (h - 8); i ? g.lineTo(x, yy) : g.moveTo(x, yy); } g.stroke();
+  g.fillStyle = col.trim() || '#888'; for (const m of marks) { const x = (m - a) / (b - a) * w; g.fillRect(x - 1, 0, 2, 8); }
+}
+function csv() {
+  const ref = $('ref').value, L = [];
+  L.push(`# heartbeat-from-sound export ${new Date().toISOString()}`, `# ${NATIVE ? 'app' : 'browser'}; sweep ${live.f0.toFixed(1)}–${live.f1.toFixed(1)} Hz, one period every ${E} samples at ${fsUsed} Hz (${(fsUsed / E).toFixed(2)} a second); length ${lenS} s; loudness ${$('vol').value}%`,
+    `# reference heart rate (watch/oximeter): ${ref || '–'}`, '', '# every half second (heart: rate from the beat-to-beat repeat; clear 0–1; maybe_breathing: the rate is a whole multiple of the breathing rate and repeats with each breath)',
+    'time_s,echo_bin,dist_cm,breath_per_min,heart_per_min,clear,maybe_breathing,rmssd_ms,heart_from_beats,beats_last_min');
+  for (const r of H.log) L.push([(r.t - t0).toFixed(1), r.k ?? '', r.distCm ? r.distCm.toFixed(1) : '', r.breath ? r.breath.toFixed(2) : '', r.hr ? r.hr.toFixed(1) : '', r.clear.toFixed(2), r.harmonic ? 1 : 0, r.rmssd ? r.rmssd.toFixed(0) : '', r.beatHr ? r.beatHr.toFixed(1) : '', r.n].join(','));
+  L.push('', '# beats (time of each beat; rr = time since the previous beat)', 'time_s,rr_ms');
+  H.beats.forEach((b, i) => L.push([(b.t - t0).toFixed(3), i ? (1000 * (b.t - H.beats[i - 1].t)).toFixed(0) : ''].join(',')));
+  L.push('', '# events', 'time_s,event'); for (const e of H.events) L.push(`${(e.t - t0).toFixed(1)},"${e.text}"`);
+  L.push('', '# chest echo, each period (complex value relative to the direct sound; jolt: phone shook)', 'time_s,bin,re,im,jolt');
+  for (const z of zLog) L.push([z[0].toFixed(4), z[1], z[2].toExponential(5), z[3].toExponential(5), z[4]].join(','));
+  return L.join('\n');
+}
+function wav16(x, fs, meta) {   // 16-bit mono WAV with the beep positions as JSON in LIST/INFO/ICMT (what the Sonar inspector and the tools read)
+  const n = x.length; let mj = JSON.stringify(meta); if (mj.length % 2) mj += ' '; const mb = new TextEncoder().encode(mj), listLen = 4 + 8 + mb.length, buf = new ArrayBuffer(44 + 2 * n + 8 + listLen), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, buf.byteLength - 8, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, fs, true); v.setUint32(28, fs * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, 2 * n, true); new Int16Array(buf, 44, n).set(x); const o = 44 + 2 * n; str(o, 'LIST'); v.setUint32(o + 4, listLen, true); str(o + 8, 'INFO'); str(o + 12, 'ICMT'); v.setUint32(o + 16, mb.length, true); new Uint8Array(buf, o + 20, mb.length).set(mb); return buf;
+}
+const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+$('csvBtn').onclick = () => { const name = `heart_${stamp()}.csv`, text = csv(); if (NATIVE) { $('saveMsg').textContent = NativeSonar.saveText(name, text); return; } download(new Blob([text], { type: 'text/csv' }), name); $('saveMsg').textContent = 'Saved ' + name; };
+$('wavBtn').onclick = () => { $('saveMsg').textContent = 'Saving…'; setTimeout(() => {
+  const name = `heart_rec_${stamp()}.wav`, meta = { source: 'Heartbeat from sound', band: [live.f0, live.f1], sweep: 'continuous triangle', period: E, every: live.every, mode: 'near', maxRange: 1, savedAt: new Date().toISOString(), referenceHr: $('ref').value || null };
+  if (NATIVE) { $('saveMsg').textContent = typeof NativeSonar.saveWavAll === 'function' ? NativeSonar.saveWavAll(JSON.stringify(meta), name) : 'This app build can’t save whole sessions – install the new one: ' + APK_URL; return; }
+  if (!recBuf || !recEnd) { $('saveMsg').textContent = 'Nothing recorded.'; return; }
+  const n = Math.min(recEnd, recBuf.length); meta.beepsAtSample = recMarks.filter(F => F >= 0 && F < n - 1000); meta.beepInterval = E;
+  download(new Blob([wav16(recBuf.subarray(0, n), fsUsed, meta)], { type: 'audio/wav' }), name); $('saveMsg').textContent = `Saved ${name} (${(n / fsUsed).toFixed(0)} s)`; }, 30); };
+$('againBtn').onclick = () => { $('summary').style.display = 'none'; $('setup').style.display = ''; };
+$('startBtn').onclick = () => start().catch(e => { $('err').textContent = 'Could not start: ' + e.message; running = false; });
+$('stopBtn').onclick = stop;
+</script>
+</body>
+</html>
