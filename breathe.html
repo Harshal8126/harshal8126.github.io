@@ -194,6 +194,7 @@ const CFG = {
   tightTol: 0.10,    // …or only 2 in a row when both are within ±10%
   sighX: 1.7,        // a breath this many times the recent median depth = a sigh
   group: true,       // near sonar: average in other echoes of the same body that move in step (belly, chest, shoulders)
+  fadeFollow: true,   // move to a stronger neighbour (within ~3 cm) when the followed echo fades ≥ 6 dB for 2 s
   holdEcho: true,  // keep the followed echo through the sonar page's peak hops; take its pick only once it stays ~3 s (off: follow every hop quietly)
   groupCarry: false, // …and let them carry beeps where the followed echo itself is disturbed (off: in simulation it let typing into the breaths)
   minQuality: 2.5,   // breath depth ÷ beep-to-beep jitter needed before sighs and tension are read (sonar)
@@ -438,6 +439,22 @@ class Coach {
       if (c) { p = c; this.lockId = c.id; this.lockK = c.k; this.lockDist = c.distCm; this.pendK = null; this.lockT = t; this._resetSignal(); if (this.phase === P.MIRROR) { this.phase = P.LISTEN; this.base = null; } this.ev(t, `switched to a clearer breathing echo at ${c.distCm.toFixed(0)} cm`); }
     }
     if (p) { this._follow(p, t, live); this.trkState = p.state; } else if (this.lockId !== 'own') this.trkState = null;
+    if (this.lockId !== null && CFG.fadeFollow) this._fadeFollow(t, live);
+  }
+  // The followed echo faded (8 Dec rhythm test: twice 10–13 dB for 10–15 s while the body drifted 40 → 44 cm; the weak echo read as noise,
+  // 34 s without a whole breath each time). When it has been ≥ 6 dB below its own last 20 s for 2 s and a neighbour within ~3 cm is still
+  // strong, move there (quietly, unless a jump or gesture came with it).
+  _fadeFollow(t, live) {
+    const H = live.hist, n = H.length, k = this.lockK; if (live.mode !== 'near' || n < 20 || k === null) return;
+    const now = H[n - 1].t, stp = Math.max(1, Math.round(0.1 / live.every)), med2 = kk => { const v = []; for (let i = n - 1; i >= 0 && H[i].t > now - 2; i -= stp) if (!H[i].bad && H[i].mag) v.push(H[i].mag[kk]); return v.length ? med(v) : 0; };
+    const m20 = []; for (let i = n - 1; i >= 0 && H[i].t > now - 20; i -= stp) if (!H[i].bad && H[i].mag) m20.push(H[i].mag[k]);
+    if (m20.length < 50) return; const ref = med(m20), cur = med2(k);
+    if (!(cur < 0.5 * ref)) { this.fadeSince = null; return; }
+    if (this.fadeSince === null || this.fadeSince === undefined) { this.fadeSince = t; return; } if (t - this.fadeSince < 2) return;
+    let best = null; for (let d = -8; d <= 8; d++) { const kk = k + d; if (Math.abs(d) < 2 || kk < live.lagMin || kk >= live.K) continue; const m = med2(kk); if (m >= 2 * cur && m >= 0.6 * ref && (!best || m > best.m)) best = { kk, m }; }
+    if (!best) return;
+    this.ev(t, `your echo faded – following the stronger one ${(Math.abs(live.dist(best.kk) - live.dist(k)) * 100).toFixed(1)} cm ${best.kk > k ? 'further' : 'nearer'}`);
+    this.lockK = best.kk; this.lockDist = live.dist(best.kk) * 100; this.quietK = (this.lastMoveT ?? -1e9) < t - 3 ? best.kk : null; this.pendK = null; this.fadeSince = null;
   }
   // The sonar page re-picks a person's echo every second: any peak of their group within 4 cm. At 40–70 cm the body is a wide hump with
   // several peaks, so that pick hops 2–10 distance steps (0.7–3.6 cm) every few seconds while nobody moves (8 Dec, 10/s at 43 cm: 64 hops
