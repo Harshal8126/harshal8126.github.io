@@ -193,6 +193,7 @@ const CFG = {
   tightTol: 0.10,    // …or only 2 in a row when both are within ±10%
   sighX: 1.7,        // a breath this many times the recent median depth = a sigh
   group: true,       // near sonar: average in other echoes of the same body that move in step (belly, chest, shoulders)
+  holdEcho: true,  // keep the followed echo through the sonar page's peak hops; take its pick only once it stays ~3 s (off: follow every hop quietly)
   groupCarry: false, // …and let them carry beeps where the followed echo itself is disturbed (off: in simulation it let typing into the breaths)
   minQuality: 2.5,   // breath depth ÷ beep-to-beep jitter needed before sighs and tension are read (sonar)
   braceRate: 0.85, braceDepth: 0.75,   // tense: breaths ≥15% shorter AND ≥25% shallower than the minute before, without body movement
@@ -382,7 +383,7 @@ class Coach {
     if (this.lockId === null) {
       if (this.noLockSince === null) this.noLockSince = t;
       const c = ppl.filter(q => q.state === 'breathing').sort((a, b) => b.R * b.ppMm - a.R * a.ppMm)[0];   // clearest, biggest rhythm
-      if (c) { p = c; this.lockId = c.id; this.lockT = t; this.noLockSince = null; this._resetSignal(); this.cands.clear(); this.candGood = {}; this.probation = null; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null;
+      if (c) { p = c; this.lockId = c.id; this.lockK = c.k; this.lockDist = c.distCm; this.pendK = null; this.lockT = t; this.noLockSince = null; this._resetSignal(); this.cands.clear(); this.candGood = {}; this.probation = null; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null;
         if (this.base && this.phase === P.MIRROR && this.lockDist !== null && Math.abs(c.distCm - this.lockDist) > 5) { this.base = null; this.phase = P.LISTEN; } this.ev(t, this.unit === '°' ? `found your breathing (${c.rate.toFixed(0)}/min)` : `found your breathing at ${c.distCm.toFixed(0)} cm (${c.rate.toFixed(0)}/min)`); }
       else if (this.unit === '°' && t - this.noLockSince >= 15) {   // contact: the phone is on the body – measure it directly even while you move
         this.lockId = 'own'; this.lockK = 0; this.lockT = t; this.noLockSince = null; this.trkState = null; this._resetSignal(); this.ev(t, 'you keep moving – measuring the phone directly');
@@ -433,10 +434,24 @@ class Coach {
     }
     if (p && (this.phase === P.OPEN || this.phase === P.LISTEN || this.phase === P.MIRROR) && this.breaths.length >= 5 && !this._steady()) {
       const c = ppl.filter(q => q.id !== p.id && q.state === 'breathing' && q.R * q.ppMm > 1.5 * (p.R || 0) * (p.ppMm || 0))[0];
-      if (c) { p = c; this.lockId = c.id; this.lockT = t; this._resetSignal(); if (this.phase === P.MIRROR) { this.phase = P.LISTEN; this.base = null; } this.ev(t, `switched to a clearer breathing echo at ${c.distCm.toFixed(0)} cm`); }
+      if (c) { p = c; this.lockId = c.id; this.lockK = c.k; this.lockDist = c.distCm; this.pendK = null; this.lockT = t; this._resetSignal(); if (this.phase === P.MIRROR) { this.phase = P.LISTEN; this.base = null; } this.ev(t, `switched to a clearer breathing echo at ${c.distCm.toFixed(0)} cm`); }
     }
-    if (p) { this.lockK = p.k; this.lockDist = p.distCm; this.trkState = p.state; } else if (this.lockId !== 'own') this.trkState = null;
+    if (p) { this._follow(p, t, live); this.trkState = p.state; } else if (this.lockId !== 'own') this.trkState = null;
   }
+  // The sonar page re-picks a person's echo every second: any peak of their group within 4 cm. At 40–70 cm the body is a wide hump with
+  // several peaks, so that pick hops 2–10 distance steps (0.7–3.6 cm) every few seconds while nobody moves (8 Dec, 10/s at 43 cm: 64 hops
+  // in 200 s, 25 counted as position shifts, 5 whole breaths in 3 minutes; 3/s at 60–67 cm: 10–19). Each hop paused the breath curve.
+  // So the coach keeps its echo and takes the sonar's new pick only once it has stayed there for 3 analyses (~3 s), or when its own echo
+  // has had no clear rhythm for 8 s – as a quiet re-centre, not a shift (a real move shows as jumps, a gesture or a change of strength).
+  _follow(p, t, live) {
+    const near = this.lockK === null || Math.abs(p.k - this.lockK) <= 1, still = since => (this.lastMoveT ?? -1e9) < since;   // no jump, gesture or shift since then
+    if (near || !CFG.holdEcho) { if (!near) this.quietK = still(t - 3) ? p.k : null; this.lockK = p.k; this.lockDist = p.distCm; this.pendK = null; return; }
+    if (this.pendK !== null && this.pendK !== undefined && Math.abs(p.k - this.pendK) <= 1) this.pendN++; else { this.pendK = p.k; this.pendN = 1; this.pendT = t; }
+    const lost = t - (this.lastRhythmT ?? -1e9) > 8;
+    if (this.pendN >= 3 || lost) { this.quietK = still(this.pendN >= 3 ? this.pendT - 1 : t - 3) ? p.k : null; this.lockK = p.k; this.lockDist = p.distCm; this.pendK = null; }
+    else if (live && live.dist) this.lockDist = live.dist(this.lockK) * 100;
+  }
+
   get state() { return this.lockId === null ? 'none' : this.movingNow ? 'moving' : this.busyNow || this.trkState === 'moving' ? 'busy' : this.trkState === 'lost' ? 'followed directly' : this.trkState || 'followed directly'; }
   set state(v) { }
 
@@ -455,7 +470,7 @@ class Coach {
     if (res.jolt) { this.moveUntil = res.t + 1.5; this.movingNow = true; this.distSince = true; this.cand = null; return; }   // near mode: the phone shook during this beep – left out, no restart
     const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000, mag = Math.hypot(res.pi[k], res.pr[k]);
     let binJump = false;
-    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
+    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2 && !(this.quietK === k && res.t - (this.lastMoveT ?? -1e9) > 1)) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
     const raw = (a + this.off) * k2mm, step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
     // 1. a jump bigger than any breath makes in one beep (or a skipped half-wavelength when the body moves fast) is held through –
@@ -464,7 +479,7 @@ class Coach {
     if (!jumped) { this.cleanSteps.push(Math.abs(step)); if (this.cleanSteps.length > nB(150)) this.cleanSteps.shift(); }
     this.dRep += jumped ? 0 : step;
     // 2. busy = fast small movement over the last 7 beeps, or a jump: we keep measuring (repaired). shift = a real change of position or posture:
-    //    the echo got ≥ 6 dB stronger/weaker than its last 10 s, or moved ≥ 2 distance steps – measuring pauses and restarts after it
+    //    the echo got ≥ 6 dB stronger/weaker than its last 10 s, or moved ≥ 2 distance steps (not a quiet re-centre – see _follow) – measuring pauses and restarts after it
     this.steps.push(Math.min(Math.abs(step), jumpThr)); if (this.steps.length > nB(7)) this.steps.shift();
     const roll = Math.sqrt(mean(this.steps.map(s => s * s))); this.rolls.push(roll); if (this.rolls.length > nB(150)) this.rolls.shift();
     const thr = Math.max(1, lmm / 18.5, 2.5 * pct(this.rolls, 0.3));   // a steady deep breather moves fast all the time: the limit rises to 2.5× their usual pace
