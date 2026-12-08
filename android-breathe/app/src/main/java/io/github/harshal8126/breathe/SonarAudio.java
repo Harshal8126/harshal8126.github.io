@@ -13,6 +13,12 @@ import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -50,6 +56,13 @@ final class SonarAudio {
     private short[] ring = null;
     private long ringEnd = 0;
     private final ArrayDeque<Long> marks = new ArrayDeque<>();
+    // …and the whole session, written to a file as it is recorded (calibration and rhythm tests are saved whole, to train the breathing model)
+    File recDir = null;
+    static final long SESS_MAX = (long) FS * 60 * 40;   // 40 min
+    private File sessFile = null;
+    private OutputStream sessOut = null;
+    private long sessFrames = 0;
+    private final ArrayList<Long> allMarks = new ArrayList<>();
 
     SonarAudio(AudioManager am, Sink sink) { this.am = am; this.sink = sink; }
 
@@ -78,7 +91,11 @@ final class SonarAudio {
         AudioDeviceInfo spk = find(AudioManager.GET_DEVICES_OUTPUTS, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
         if (spk != null) track.setPreferredDevice(spk);
 
-        synchronized (ringLock) { if (ring == null) ring = new short[FS * 180]; ringEnd = 0; marks.clear(); }
+        synchronized (ringLock) {
+            if (ring == null) ring = new short[FS * 180]; ringEnd = 0; marks.clear();
+            closeSession(); sessFrames = 0; allMarks.clear();
+            if (recDir != null) { try { sessFile = new File(recDir, "session.pcm"); sessOut = new BufferedOutputStream(new FileOutputStream(sessFile, false), 1 << 16); } catch (Exception e) { sessOut = null; sessFile = null; } }
+        }
         running = true; offset = Double.NaN; nextBeep = 0; routeTick = 0; reroutes = 0; routeNote = "";
         rec.startRecording(); recStartNano = System.nanoTime();
         track.play(); playStartNano = System.nanoTime();
@@ -117,7 +134,11 @@ final class SonarAudio {
             if (!running) break;
             long chunkStart = micFrame; micFrame += got;
             if (++routeTick % 12 == 0) keepRoutes(r, t);   // every ~2 s: earphones can pull the mic or the beeps away from the phone
-            synchronized (ringLock) { int N = ring.length; for (int i = 0; i < got; i++) ring[(int) ((chunkStart + i) % N)] = buf[i]; ringEnd = micFrame; }
+            bb.clear(); for (int i = 0; i < got; i++) bb.putShort(buf[i]);
+            synchronized (ringLock) {
+                int N = ring.length; for (int i = 0; i < got; i++) ring[(int) ((chunkStart + i) % N)] = buf[i]; ringEnd = micFrame;
+                if (sessOut != null && sessFrames + got <= SESS_MAX) { try { sessOut.write(bb.array(), 0, got * 2); sessFrames += got; } catch (Exception e) { closeSession(); } }
+            }
 
             // where do the played beeps land in the recording?
             double est = Double.NaN;
@@ -143,9 +164,8 @@ final class SonarAudio {
                 nextBeep++;
                 if (F < chunkStart - FS) continue;
                 if (!first) s.append(','); s.append(F); first = false;
-                synchronized (ringLock) { marks.addLast(F); while (!marks.isEmpty() && marks.peekFirst() < ringEnd - ring.length) marks.pollFirst(); }
+                synchronized (ringLock) { marks.addLast(F); while (!marks.isEmpty() && marks.peekFirst() < ringEnd - ring.length) marks.pollFirst(); if (F >= 0 && F < SESS_MAX) allMarks.add(F); }
             }
-            bb.clear(); for (int i = 0; i < got; i++) bb.putShort(buf[i]);
             s.append("],\"d\":\"").append(Base64.encodeToString(bb.array(), 0, got * 2, Base64.NO_WRAP)).append("\"}");
             sink.send(s.toString());
         }
@@ -176,12 +196,48 @@ final class SonarAudio {
         return b.array();
     }
 
+    private void closeSession() { if (sessOut != null) { try { sessOut.close(); } catch (Exception ignored) { } sessOut = null; } }
+
+    long sessionFrames() { synchronized (ringLock) { return sessFile == null ? 0 : sessFrames; } }
+
+    /** The whole session (from the file, streamed – it can be 10+ minutes) as a 16-bit WAV with every beep position, like wav(). Returns the frames written. */
+    long wavAll(String metaJson, OutputStream os) throws Exception {
+        long n; File f; List<Long> ms = new ArrayList<>();
+        synchronized (ringLock) {
+            if (sessFile == null || sessFrames == 0) return 0;
+            if (sessOut != null) sessOut.flush();
+            n = sessFrames; f = sessFile;
+            for (long F : allMarks) if (F < n - 1000) ms.add(F);
+        }
+        JSONObject m = new JSONObject(metaJson == null || metaJson.isEmpty() ? "{}" : metaJson);
+        JSONArray arr = new JSONArray(); for (long v : ms) arr.put(v);
+        m.put("beepsAtSample", arr); m.put("app", "Breathe"); m.put("micSource", recSourceName); m.put("beepInterval", E); m.put("routes", routes()); m.put("whole", true);
+        byte[] mb0 = m.toString().getBytes(StandardCharsets.UTF_8), mb = mb0;
+        if (mb0.length % 2 == 1) { mb = new byte[mb0.length + 1]; System.arraycopy(mb0, 0, mb, 0, mb0.length); mb[mb0.length] = ' '; }
+        long dataLen = 2 * n; int listLen = 4 + 8 + mb.length;
+        ByteBuffer h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+        h.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt((int) (36 + dataLen + 8 + listLen)).put("WAVE".getBytes(StandardCharsets.US_ASCII));
+        h.put("fmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1).putInt(FS).putInt(FS * 2).putShort((short) 2).putShort((short) 16);
+        h.put("data".getBytes(StandardCharsets.US_ASCII)).putInt((int) dataLen);
+        os.write(h.array());
+        byte[] cp = new byte[1 << 16]; long left = dataLen;
+        try (InputStream in = new FileInputStream(f)) {
+            while (left > 0) { int r = in.read(cp, 0, (int) Math.min(cp.length, left)); if (r < 0) break; os.write(cp, 0, r); left -= r; }
+        }
+        while (left > 0) { int z = (int) Math.min(cp.length, left); java.util.Arrays.fill(cp, 0, z, (byte) 0); os.write(cp, 0, z); left -= z; }   // never short: the header promised dataLen
+        ByteBuffer t = ByteBuffer.allocate(8 + listLen).order(ByteOrder.LITTLE_ENDIAN);
+        t.put("LIST".getBytes(StandardCharsets.US_ASCII)).putInt(listLen).put("INFO".getBytes(StandardCharsets.US_ASCII)).put("ICMT".getBytes(StandardCharsets.US_ASCII)).putInt(mb.length).put(mb);
+        os.write(t.array());
+        return n;
+    }
+
     synchronized void stop() {
         running = false;
         if (writer != null) { try { writer.join(700); } catch (InterruptedException ignored) { } writer = null; }
         if (reader != null) { try { reader.join(700); } catch (InterruptedException ignored) { } reader = null; }
         if (track != null) { try { track.pause(); track.flush(); track.stop(); } catch (Exception ignored) { } track.release(); track = null; }
         if (rec != null) { try { rec.stop(); } catch (Exception ignored) { } rec.release(); rec = null; }
+        synchronized (ringLock) { closeSession(); }   // the file stays until the next start, so the whole session can be saved after it ends
     }
 
     String routes() {

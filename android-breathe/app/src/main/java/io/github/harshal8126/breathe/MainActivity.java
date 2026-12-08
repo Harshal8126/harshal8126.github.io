@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
 
         sonar = new SonarAudio((AudioManager) getSystemService(Context.AUDIO_SERVICE),
                 json -> ui.post(() -> { if (web != null) web.evaluateJavascript("window.__nativeIn&&window.__nativeIn(" + json + ")", null); }));
+        sonar.recDir = getCacheDir();
         web.addJavascriptInterface(new Bridge(), "NativeSonar");
         setContentView(web);
         web.loadUrl(PAGE);
@@ -93,7 +94,11 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    String saveBytes(String name, String mime, byte[] data) throws Exception {
+    interface StreamWriter { void write(OutputStream os) throws Exception; }
+
+    String saveBytes(String name, String mime, byte[] data) throws Exception { return saveStream(name, mime, os -> os.write(data)); }
+
+    String saveStream(String name, String mime, StreamWriter w) throws Exception {
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -102,11 +107,11 @@ public class MainActivity extends Activity {
             ContentResolver cr = getContentResolver();
             Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (uri == null) return "Could not save.";
-            try (OutputStream os = cr.openOutputStream(uri)) { if (os == null) return "Could not save."; os.write(data); }
+            try (OutputStream os = cr.openOutputStream(uri)) { if (os == null) return "Could not save."; w.write(os); }
             return "Saved to Downloads/" + name;
         }
         java.io.File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), f = new java.io.File(dir, name);
-        try (OutputStream os = new java.io.FileOutputStream(f)) { os.write(data); }
+        try (OutputStream os = new java.io.BufferedOutputStream(new java.io.FileOutputStream(f), 1 << 16)) { w.write(os); }
         return "Saved to " + f.getAbsolutePath();
     }
 
@@ -169,6 +174,16 @@ public class MainActivity extends Activity {
                 if (w == null) return "Nothing recorded yet.";
                 String r = saveBytes(name, "audio/wav", w);
                 return r + String.format(java.util.Locale.US, " (%.0f s) – open it in the Sonar inspector.", (w.length - 44) / 2.0 / SonarAudio.FS);
+            } catch (Exception e) { return "Could not save the recording: " + e.getMessage(); }
+        }
+
+        /** Saves the whole session's raw mic audio (calibration and rhythm tests – training data for the breathing model) as a WAV in Downloads. */
+        @JavascriptInterface public String saveWavAll(String metaJson, String name) {
+            try {
+                if (sonar.sessionFrames() == 0) return "Nothing recorded yet.";
+                final long[] n = {0};
+                String r = saveStream(name, "audio/wav", os -> n[0] = sonar.wavAll(metaJson, os));
+                return r + String.format(java.util.Locale.US, " (whole session, %.0f s) – open it in the Sonar inspector.", n[0] / (double) SonarAudio.FS);
             } catch (Exception e) { return "Could not save the recording: " + e.getMessage(); }
         }
 

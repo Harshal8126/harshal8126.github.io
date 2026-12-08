@@ -1359,9 +1359,9 @@ function motionQuery() {
   motion.maxRot = 0; motion.maxAcc = 0; motion.sumRot = 0; motion.sumAcc = 0; motion.nEv = 0; motion.sawMove = false; return out;
 }
 
-// ---------- per-beep log (CSV) and the last 2 min of raw audio (WAV for the Sonar inspector) ----------
+// ---------- per-beep log (CSV) and raw audio (WAV for the Sonar inspector): the last 2 min, or the whole test for calibration and the rhythm test (training data) ----------
 let beepLog = [], sessBand = [17000, 20000], recRing = null, recEnd = 0, recFs = 48000, recMarks = [];
-function recInit(fs) { recFs = fs; recRing = new Int16Array(Math.round(125 * fs)); recEnd = 0; recMarks = []; }
+function recInit(fs, sec = 125) { recFs = fs; recRing = new Int16Array(Math.round(Math.min(sec, 900) * fs)); recEnd = 0; recMarks = []; }
 function recPush(data, frame) {   // browser only; in the app the app keeps the audio
   if (!recRing) return; const N = recRing.length;
   for (let i = 0; i < data.length; i++) { const v = Math.round(data[i] * 32767); recRing[(frame + i) % N] = v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
@@ -1376,14 +1376,23 @@ function makeWav(x, fs, meta) {   // 16-bit mono WAV; meta as JSON in a LIST/INF
   const o = 44 + 2 * n; str(o, 'LIST'); v.setUint32(o + 4, listLen, true); str(o + 8, 'INFO'); str(o + 12, 'ICMT'); v.setUint32(o + 16, mb.length, true); new Uint8Array(buf, o + 20, mb.length).set(mb);
   return buf;
 }
+const APK_URL = 'https://github.com/Harshal8126/harshal8126.github.io/releases/download/breathe-app/breathe.apk';
+const wholeRec = () => CALIB && !CONTACT;   // calibration and the rhythm test: the whole test is saved – it is training data for the breathing model
 function saveRecording(sec) {
   if (!live) return 'Nothing recorded yet.';
   if (CONTACT) return 'Contact mode uses no sound, so there is no recording – the CSV has the motion-sensor data.';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-'), name = `breathe_rec_${stamp}.wav`;
-  const meta = { source: 'Breathe with sound', band: sessBand, chirpMs: 10, every: live.every, mode: live.mode, maxRange: live.maxRange, savedAt: new Date().toISOString() };
-  if (NATIVE) { try { return NativeSonar.saveWav(sec, JSON.stringify(meta), name); } catch (e) { return 'The app could not save it (update the app?): ' + e.message; } }
+  const meta = { source: 'Breathe with sound', band: sessBand, chirpMs: 10, every: live.every, mode: live.mode, maxRange: live.maxRange, savedAt: new Date().toISOString(),
+    ...(wholeRec() ? { test: RHYTHM ? 'rhythm' : 'calibration', plan: CAL_PLAN } : {}) };
+  if (NATIVE) {
+    try {
+      if (wholeRec() && typeof NativeSonar.saveWavAll === 'function') return NativeSonar.saveWavAll(JSON.stringify(meta), name);
+      const r = NativeSonar.saveWav(wholeRec() ? 180 : sec, JSON.stringify(meta), name);
+      return wholeRec() ? r + ' Only the last 3 minutes: this app is an older build. Install the new one to save whole tests: ' + APK_URL : r;
+    } catch (e) { return 'The app could not save it (update the app?): ' + e.message; }
+  }
   if (!recRing || !recEnd) return 'Nothing recorded yet.';
-  const N = recRing.length, n = Math.min(Math.round(sec * recFs), recEnd, N), start = recEnd - n, x = new Int16Array(n);
+  const N = recRing.length, n = Math.min(wholeRec() ? recEnd : Math.round(sec * recFs), recEnd, N), start = recEnd - n, x = new Int16Array(n);
   for (let i = 0; i < n; i++) x[i] = recRing[(start + i) % N];
   meta.beepsAtSample = recMarks.filter(F => F >= start && F < recEnd - 1000).map(F => F - start);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([makeWav(x, recFs, meta)], { type: 'audio/wav' })); a.download = name; a.click();
@@ -1461,7 +1470,7 @@ async function start(calib = false, plan = null) {
   const want = +$('beepRate').value, fast = NATIVE && want < 0.3, E = fast ? Math.max(4096, Math.round(want * 50) * Math.round(fs / 50)) : Sonar.alignedInterval(fs, 0.3), every = E / fs;
   if (want < 0.3 && !NATIVE) $('err').textContent = 'Faster beeps are a test option for the app only – using the standard 3 a second here.';
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode });
-  sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs);
+  sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs, CALIB ? len + 60 : 125);
   live.motionQuery = motionQuery;
   coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, every, ...coachOpts }); coach.mlModel = ML_MODEL;   // breathing-rate model, test mode: shown and logged only
   live.onCycle = res => {
@@ -1837,6 +1846,7 @@ function rhythmRows(R) {
 }
 function showSummary(s, early) {
   $('setup').style.display = 'none'; $('session').style.display = 'none'; $('summary').style.display = '';
+  $('wavBtn').textContent = wholeRec() ? 'Save recording (whole test)' : 'Save recording (last 2 min)'; $('saveMsg').textContent = '';
   const pctTxt = v => (100 * v).toFixed(0) + '%', rows = [];
   const rh = RHYTHM && coach ? rhythmRows(coach.rhythmReport()) : null; if (rh) rows.push(...rh.rows);
   if (coach && coach.calib && !RHYTHM) {   // calibration: for each guide pace, what the script and the model read (after 15 s to settle into it)
@@ -1871,7 +1881,7 @@ function showSummary(s, early) {
   $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n') || '–';
 }
 $('againBtn').onclick = showSetup;
-$('wavBtn').onclick = () => { $('saveMsg').textContent = saveRecording(120); };
+$('wavBtn').onclick = () => { $('saveMsg').textContent = 'Saving…'; setTimeout(() => { $('saveMsg').textContent = saveRecording(120); }, 30); };   // a whole test can take a few seconds
 $('recNow').onclick = () => { if (coach) coach.ev(clockNow(), saveRecording(120)); };
 $('csvBtn').onclick = () => {
   if (!coach) return; const L = [], s = coach.summary || {};
