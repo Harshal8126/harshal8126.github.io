@@ -82,6 +82,8 @@
         <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option></select></label>
         <label>Beep volume <input id="bvol" type="range" min="20" max="100" value="100" style="width:90px;vertical-align:middle"></label>
       </div>
+      <div class="row"><label>Beeps <select id="beepRate"><option value="0.32" selected>about 3 a second (standard)</option><option value="0.16">about 6 a second (test)</option><option value="0.1">about 10 a second (test)</option></select></label></div>
+      <div class="muted" style="font-size:13px;margin:2px 0 6px">Test option, app only: more beeps follow small movements more smoothly but use more battery, and children or pets may notice them more. Save the recording at the end so the same session can be compared at 3, 5 and 10 a second.</div>
       <label class="muted"><input type="checkbox" id="showDbg"> show measurement details on the session screen</label>
     </details>
     <details><summary>Try one idea (testing)</summary>
@@ -304,6 +306,8 @@ function acAt(S, lag) {
   const Lg = Math.round(lag / dt); let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i + Lg < n; i++) if (ok[i] && ok[i + Lg]) { sxy += hp[i] * hp[i + Lg]; sxx += hp[i] * hp[i]; syy += hp[i + Lg] * hp[i + Lg]; }
   return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
 }
+// buffers counted in beeps were sized for one beep every 0.32 s; with faster beeps (test option) they keep the same length in seconds
+let BEEPS_K = 1; const nB = n => Math.round(n * BEEPS_K);
 class EchoTrack {
   constructor(k) { this.k = k; this.prevA = null; this.off = 0; this.rawPrev = null; this.rep = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.steps = []; this.rolls = []; this.clean = []; this.bigUntil = -1e9; this.rhythm = null; }
   push(t, re, im, lmm, k2mm) {
@@ -311,10 +315,10 @@ class EchoTrack {
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
     const raw = (a + this.off) * k2mm, step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
     const p90 = this.clean.length >= 20 ? pct(this.clean, 0.9) : 0, jumpThr = Math.max(lmm / 8, 3 * p90), jumped = Math.abs(step) > jumpThr;
-    if (!jumped) { this.clean.push(Math.abs(step)); if (this.clean.length > 150) this.clean.shift(); }
+    if (!jumped) { this.clean.push(Math.abs(step)); if (this.clean.length > nB(150)) this.clean.shift(); }
     this.rep += jumped ? 0 : step;
-    this.steps.push(Math.min(Math.abs(step), jumpThr)); if (this.steps.length > 7) this.steps.shift();
-    const roll = Math.sqrt(mean(this.steps.map(x => x * x))); this.rolls.push(roll); if (this.rolls.length > 150) this.rolls.shift();
+    this.steps.push(Math.min(Math.abs(step), jumpThr)); if (this.steps.length > nB(7)) this.steps.shift();
+    const roll = Math.sqrt(mean(this.steps.map(x => x * x))); this.rolls.push(roll); if (this.rolls.length > nB(150)) this.rolls.shift();
     const thr = Math.max(1, lmm / 18.5, 2.5 * pct(this.rolls, 0.3)), busy = jumped || roll > thr, big = jumped || roll > 2.5 * thr;
     if (big) this.bigUntil = t + 1;
     const dt = this.lastT === null ? 0.32 : Math.max(1e-3, t - this.lastT); this.lastT = t;
@@ -326,6 +330,7 @@ class EchoTrack {
 
 class Coach {
   constructor(o = {}) {
+    this.every = o.every || 0.32; BEEPS_K = Math.max(1, 0.32 / this.every);   // beep spacing (s): 0.32 normally, faster as a test option
     this.L = o.lengthS || 720; this.targetRate = o.targetRate || 6;
     this.unit = o.unit || 'mm';   // 'mm' = sonar (distance), '°' = contact mode (tilt of the phone on the body)
     this.U = this.unit === '°' ? { hystMin: 0.008, minDepth: 0.03, minSpan: 0.01 } : { hystMin: CFG.hystMin, minDepth: 0.08, minSpan: 0.05 };
@@ -444,7 +449,7 @@ class Coach {
     if (this.cands.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.cands.values()) if (res.pr[c.k] !== undefined) {
       const o = c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km);   // logged too, so a session that never finds the breathing can still be replayed from its CSV
       this.candLog.push({ t: res.t, k: c.k, d: c.distCm, raw: o.raw, step: o.step, j: o.jumped, db: 20 * Math.log10(Math.hypot(res.pr[c.k], res.pi[c.k]) + 1e-12) }); }
-      if (this.candLog.length > 20000) this.candLog.splice(0, this.candLog.length - 20000); }
+      if (this.candLog.length > nB(20000)) this.candLog.splice(0, this.candLog.length - nB(20000)); }
     if (this.lockK === null) return;
     if (res.jolt) { this.moveUntil = res.t + 1.5; this.movingNow = true; this.distSince = true; this.cand = null; return; }   // near mode: the phone shook during this beep – left out, no restart
     const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000, mag = Math.hypot(res.pi[k], res.pr[k]);
@@ -455,12 +460,12 @@ class Coach {
     // 1. a jump bigger than any breath makes in one beep (or a skipped half-wavelength when the body moves fast) is held through –
     //    like a GPS receiver repairing a cycle slip – so typing, a gesture or a shuffle doesn't wreck the breathing curve
     const p90 = this.cleanSteps.length >= 20 ? pct(this.cleanSteps, 0.9) : 0, jumpThr = Math.max(lmm / 8, 3 * p90), jumped = Math.abs(step) > jumpThr;
-    if (!jumped) { this.cleanSteps.push(Math.abs(step)); if (this.cleanSteps.length > 150) this.cleanSteps.shift(); }
+    if (!jumped) { this.cleanSteps.push(Math.abs(step)); if (this.cleanSteps.length > nB(150)) this.cleanSteps.shift(); }
     this.dRep += jumped ? 0 : step;
     // 2. busy = fast small movement over the last 7 beeps, or a jump: we keep measuring (repaired). shift = a real change of position or posture:
     //    the echo got ≥ 6 dB stronger/weaker than its last 10 s, or moved ≥ 2 distance steps – measuring pauses and restarts after it
-    this.steps.push(Math.min(Math.abs(step), jumpThr)); if (this.steps.length > 7) this.steps.shift();
-    const roll = Math.sqrt(mean(this.steps.map(s => s * s))); this.rolls.push(roll); if (this.rolls.length > 150) this.rolls.shift();
+    this.steps.push(Math.min(Math.abs(step), jumpThr)); if (this.steps.length > nB(7)) this.steps.shift();
+    const roll = Math.sqrt(mean(this.steps.map(s => s * s))); this.rolls.push(roll); if (this.rolls.length > nB(150)) this.rolls.shift();
     const thr = Math.max(1, lmm / 18.5, 2.5 * pct(this.rolls, 0.3));   // a steady deep breather moves fast all the time: the limit rises to 2.5× their usual pace
     this.mags.push({ t: res.t, m: mag }); while (this.mags.length && this.mags[0].t < res.t - 10) this.mags.shift();
     if (this.rn && this.rn.rate !== null && this.rn.conf >= 0.45) { this.goodMags.push(mag); if (this.goodMags.length > 200) this.goodMags.shift(); if (this.goodMags.length >= 30) this.magRef = med(this.goodMags); }
@@ -478,7 +483,7 @@ class Coach {
     let gStep = jumped ? 0 : step, gN = 0, eBusy = busy, eBig = big;
     if (CFG.group && live.mode === 'near') { const g = this._groupStep(res, live, k, step, jumped, busy, lmm, k2mm); gStep = g.step; gN = g.n; if (g.carried) { eBusy = false; eBig = false; } }
     this.dGrp += gStep; this.grpN = gN;
-    this.beepLog.push({ t: res.t, raw, rep: this.dRep, step, roll, thr, jumped, busy, big, shift, db: 20 * Math.log10(mag + 1e-12), k, g: this.dGrp, gN }); if (this.beepLog.length > 4000) this.beepLog.shift();
+    this.beepLog.push({ t: res.t, raw, rep: this.dRep, step, roll, thr, jumped, busy, big, shift, db: 20 * Math.log10(mag + 1e-12), k, g: this.dGrp, gN }); if (this.beepLog.length > nB(4000)) this.beepLog.shift();
     this._push(res.t, CFG.group && live.mode === 'near' ? this.dGrp : this.dRep, shift, live.every, eBusy, eBig);
     this.ampSig.push({ t: res.t, v: 20 * Math.log10(mag + 1e-12), m: res.t < this.maskUntil }); while (this.ampSig.length && this.ampSig[0].t < res.t - 45) this.ampSig.shift();
   }
@@ -505,9 +510,9 @@ class Coach {
       const da = a - m.prevA; if (da > Math.PI) m.off -= TAU; else if (da < -Math.PI) m.off += TAU; m.prevA = a;
       const raw = (a + m.off) * k2mm, st = raw - m.rawPrev; m.rawPrev = raw;
       const p90 = m.clean.length >= 20 ? pct(m.clean, 0.9) : 0, jt = Math.max(lmm / 8, 3 * p90), jmp = Math.abs(st) > jt;
-      if (!jmp) { m.clean.push(Math.abs(st)); if (m.clean.length > 150) m.clean.shift(); }
-      m.steps.push(Math.min(Math.abs(st), jt)); if (m.steps.length > 7) m.steps.shift();
-      const roll = Math.sqrt(mean(m.steps.map(x => x * x))); m.rolls.push(roll); if (m.rolls.length > 150) m.rolls.shift();
+      if (!jmp) { m.clean.push(Math.abs(st)); if (m.clean.length > nB(150)) m.clean.shift(); }
+      m.steps.push(Math.min(Math.abs(st), jt)); if (m.steps.length > nB(7)) m.steps.shift();
+      const roll = Math.sqrt(mean(m.steps.map(x => x * x))); m.rolls.push(roll); if (m.rolls.length > nB(150)) m.rolls.shift();
       const ok = !jmp && roll <= Math.max(1, lmm / 18.5, 2.5 * pct(m.rolls, 0.3));
       m.hist.push({ t, st: jmp ? 0 : st, ok }); while (m.hist.length && m.hist[0].t < t - 25) m.hist.shift();
       if (ok && m.a !== null && Math.abs(m.r) >= 0.7 && Math.abs(m.a) >= 0.2 && m.sd > 0) { const w = m.a * m.a / (m.sd * m.sd); sw += w; sx += w * st / m.a; n++; wm += w; }
@@ -1408,6 +1413,8 @@ function calPaceChanged() {
   const min = Math.round((25 + CAL_PLAN.reduce((a, q) => a + q.s, 0) + 15) / 60);
   $('calHold').querySelector('span').textContent = `Calibration session · about ${min} min`;
 }
+try { const v = localStorage.getItem('breathe.beepRate'); if (v && [...$('beepRate').options].some(o => o.value === v)) $('beepRate').value = v; } catch (e) { }
+$('beepRate').addEventListener('change', () => { try { localStorage.setItem('breathe.beepRate', $('beepRate').value); } catch (e) { } });
 try { const v = localStorage.getItem('breathe.calPace'); if (v && [...$('calPace').options].some(o => o.value === v)) $('calPace').value = v; } catch (e) { }
 $('calPace').addEventListener('change', () => { try { localStorage.setItem('breathe.calPace', $('calPace').value); } catch (e) { } calPaceChanged(); });
 calPaceChanged();   // for testing: ?calplan=18:20,10:20
@@ -1432,14 +1439,16 @@ async function start(calib = false, plan = null) {
     setTimeout(() => { if (running && CONTACT && live && !live.nSamples) { const m = motion.avail ? 'this browser gives motion data without gravity' : 'no motion-sensor data from this phone/browser'; coach.ev(clockNow(), `contact mode can’t work here: ${m}`); $('detail').textContent = 'No motion-sensor data – contact mode can’t work on this phone.'; } }, 3000);
   } else {
   const fs = NATIVE ? NativeSonar.sampleRate() : ctx.sampleRate; nativeFs = fs; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
-  const E = Sonar.alignedInterval(fs, 0.3), every = E / fs;
+  // beep spacing: standard = aligned to every audio block size (0.32 s at 48 kHz); the faster test options (app only) are whole 20 ms bursts
+  const want = +$('beepRate').value, fast = NATIVE && want < 0.3, E = fast ? Math.max(4096, Math.round(want * 50) * Math.round(fs / 50)) : Sonar.alignedInterval(fs, 0.3), every = E / fs;
+  if (want < 0.3 && !NATIVE) $('err').textContent = 'Faster beeps are a test option for the app only – using the standard 3 a second here.';
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode });
   sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs);
   live.motionQuery = motionQuery;
-  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, ...coachOpts }); coach.mlModel = ML_MODEL;   // breathing-rate model, test mode: shown and logged only
+  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, every, ...coachOpts }); coach.mlModel = ML_MODEL;   // breathing-rate model, test mode: shown and logged only
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
-    if (beepLog.length > 6000) beepLog.shift();
+    if (beepLog.length > 6000 * Math.max(1, 0.32 / every)) beepLog.shift();
     coach.onCycle(res, live);
   };
   live.onAnalysis = () => coach.onAnalysis(live);
@@ -1848,7 +1857,7 @@ $('wavBtn').onclick = () => { $('saveMsg').textContent = saveRecording(120); };
 $('recNow').onclick = () => { if (coach) coach.ev(clockNow(), saveRecording(120)); };
 $('csvBtn').onclick = () => {
   if (!coach) return; const L = [], s = coach.summary || {};
-  L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ' (sonar; depths in mm)'}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
+  L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ` (sonar; depths in mm; a beep every ${(live && live.every ? live.every : coach.every).toFixed(3)} s${coach.every < 0.3 ? ' – faster test option' : ''})`}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
   if (coach.calib) L.push(`# calibration plan: ${coach.calib.map(q => `${q.silent ? (q.rate ? `on your own at ${q.rate}/min` : 'breathe naturally') : `${q.rate}/min`} for ${q.s} s`).join(', ')} – guide_rate is the pace followed (labels for the breathing model; empty while the guide is quiet)`);
   if (RHYTHM) { const R = coach.rhythmReport() || [], f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d);
     L.push('# rhythm test (regularity 0–100: how alike the breaths are in length, depth and shape, and how clear the rhythm is; kind: free = no guide, guided, hold = guide quiet, keep its pace)', 'step,kind,pace,seconds,breaths,rate,rate_lo,rate_hi,length_cv,depth_cv,shape,clarity,regularity,at_pace,wave_rhythm_rate,model_rate,dist_cm,too_few_breaths,small_movement_share');
