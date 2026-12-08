@@ -8,16 +8,18 @@ const buf = fs_.readFileSync(process.argv[2]), W = Sonar.parseWav(buf.buffer.sli
 const fs = W.fs, x = W.x || W.data || W.samples, meta = W.meta || {}, marks = meta.beepsAtSample || [], [f0, f1] = meta.band || [17000, 20000];
 if (!marks.length) { console.log('no beep positions in this recording'); process.exit(1); }
 const E = meta.beepInterval || Math.round(median(marks.slice(1).map((m, i) => m - marks[i]))); function median(a) { const s = [...a].sort((p, q) => p - q); return s[s.length >> 1]; }
-const Ns = (process.argv[3] || '1,2,3').split(',').map(Number), out = {};
+const Ns = (process.argv[3] || '1,2,3').split(',').map(Number), out = {}, LOCK = process.argv[4] ? +process.argv[4] : null;   // optional: follow the echo at this distance (cm) from 10 s on
 for (const N of Ns) {
   const live = new Sonar.Live({ fs, f0, f1, every: E / fs, maxRange: 1, gapM: 0, mode: 'near' });
   const coach = new CoachM.Coach({ lengthS: 99999, targetRate: 6, every: N * E / fs, calib: [{ rate: 0, s: 99999, silent: true }], openS: 0 }); if (model) coach.mlModel = model;
-  live.onCycle = res => coach.onCycle(res, live); live.onAnalysis = () => coach.onAnalysis(live);
+  live.onCycle = res => { if (LOCK !== null && res.t - marks[0] / fs >= 10 && coach.lockId === null) { let k = 0; for (let q = 0; q < live.K; q++) if (Math.abs(live.dist(q) * 100 - LOCK) < Math.abs(live.dist(k) * 100 - LOCK)) k = q; coach.lockId = 'own'; coach.lockK = k; coach.lockDist = LOCK; coach.lockT = res.t; coach.ev(res.t, `test: following ${LOCK} cm`); }
+    if (LOCK !== null && coach.lockId === null) return; coach.onCycle(res, live); };
+  live.onAnalysis = () => { if (LOCK === null) coach.onAnalysis(live); };
   let tick = marks[0] / fs; const tEnd = (marks[marks.length - 1] + E) / fs;
   marks.forEach((F, i) => { if (i % N === 0) live.addBeep(F); });
   for (let F = 0; F < x.length; F += 4096) { const end = Math.min(x.length, F + 4096); live.feed(x.subarray(F, end), F); while (tick <= end / fs - 0.4) { coach.tick(tick); tick += 0.1; } }
-  const L = coach.log.filter(r => r.e >= 20), rn = L.filter(r => r.rn).map(r => r.rn), ml = L.filter(r => r.mls && r.ml).map(r => r.ml), B = coach.allBreaths.filter(b => !b.half);
-  const T = B.map(b => b.T), cv = T.length > 2 ? Math.sqrt(T.reduce((a, v) => a + (v - T.reduce((p, q) => p + q, 0) / T.length) ** 2, 0) / T.length) / (T.reduce((p, q) => p + q, 0) / T.length) : null;
+  const L = coach.log.filter(r => r.e >= 20 && r.e <= (process.env.UNTIL ? +process.env.UNTIL : 1e9)), rn = L.filter(r => r.rn).map(r => r.rn), ml = L.filter(r => r.mls && r.ml).map(r => r.ml), B = coach.allBreaths.filter(b => !b.half);
+  const T = B.filter(b => b.t - coach.t0 <= (process.env.UNTIL ? +process.env.UNTIL : 1e9)).map(b => b.T), cv = T.length > 2 ? Math.sqrt(T.reduce((a, v) => a + (v - T.reduce((p, q) => p + q, 0) / T.length) ** 2, 0) / T.length) / (T.reduce((p, q) => p + q, 0) / T.length) : null;
   let q = null; try { q = coach._quality(); } catch (e) { }
   const busy = coach.beepLog.filter(b => b.busy).length / Math.max(1, coach.beepLog.length), gN = coach.beepLog.reduce((a, b) => a + (b.gN || 0), 0) / Math.max(1, coach.beepLog.length);
   out[N] = { perSec: (fs / (N * E)).toFixed(1), seconds: L.length, rateShown: rn.length / Math.max(1, L.length), rateMed: rn.length ? median(rn) : null, modelShown: ml.length / Math.max(1, L.length), modelMed: ml.length ? median(ml) : null,

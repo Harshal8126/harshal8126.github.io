@@ -220,6 +220,8 @@ class Live {
     this.pre = Math.round(0.015 * fs); this.w10 = Math.round(0.010 * fs); this.segLen = this.pre + this.E + this.lagMax + 2 * this.M + 4;
     this.R = Math.max(4 * fs, 2 * this.segLen); this.ring = new Float32Array(this.R); this.now = null;
     this.beeps = []; this.offs = []; this.off = null; this.hist = []; this.index = 0; this.lastAnaT = -1e9;
+    // beep positions inside the phone's audio blocks (1024 samples, 20 ms bursts): 1 for the standard aligned interval, more for faster beeps
+    { const b20 = fs % 50 === 0 ? fs / 50 : 0; this.P = Math.min(32, (1024 / gcdI(1024, this.E)) * (b20 ? b20 / gcdI(b20, this.E) : 1)); this.F0 = null; this.pat = null; }
     // mode: 'room' = whole room up to max range, up to 3 people; 'near' = only 15–80 cm, one person (the nearest breather),
     // phone shakes are left out instead of restarting (for crowds and travel)
     this.mode = o.mode || 'room'; this.slotMaxM = this.mode === 'near' ? NEAR_MAX_M : Infinity; this.maxPeople = this.mode === 'near' ? 1 : 3;
@@ -271,6 +273,7 @@ class Live {
     }
     const K = this.K, pr = new Float32Array(K), pi = new Float32Array(K), mag = new Float32Array(K), z = [0, 0];
     for (let k = 0; k < K; k++) { this._zAt(yr, yi, t0 + k, z); pr[k] = (z[0] * zd[0] + z[1] * zd[1]) * inv; pi[k] = (z[1] * zd[0] - z[0] * zd[1]) * inv; mag[k] = Math.hypot(pr[k], pi[k]); }
+    if (this.P > 1 && !bad) this._unPattern(F, pr, pi, mag);
     const res = { index: this.index++, F, t: F / fs, A0, snr, nRel: Math.sqrt(floor) / A0, bad, latencyMs: (offset / fs) * 1000, pr, pi, mag, warn: [] };
     if (bad) res.warn.push(snr < 20 ? 'weak beep' : 'beep masked by noise');
     // phone movement (motion sensors only)
@@ -293,6 +296,29 @@ class Live {
     }
   }
 }
+
+// Faster beeps (a test option in Breathe with sound): when the beep interval isn't a whole number of the phone's audio blocks, beeps land at
+// P different positions inside them and each position reads every echo slightly differently (8 Dec, 0.1 s beeps: a pattern repeating every
+// 8 beeps, up to ±0.4 mm – as big as the breath). Per distance step, learn each position's complex distortion (this beep ÷ the echo's average
+// over the last P beeps, averaged over ~20 s) and divide it out, relative to the mean over positions. Standard beeps have P = 1: nothing to do.
+Live.prototype._unPattern = function (F, pr, pi, mag) {
+  const K = this.K, P = this.P; if (this.F0 === null) this.F0 = F;
+  const c = ((Math.round((F - this.F0) / this.E) % P) + P) % P;
+  if (!this.pat) this.pat = { zr: new Float64Array(K), zi: new Float64Array(K), gr: Array.from({ length: P }, () => new Float64Array(K).fill(1)), gi: Array.from({ length: P }, () => new Float64Array(K)), n: new Int32Array(P), init: false };
+  const S = this.pat, a = 1 / P, ag = Math.min(0.5, P * this.every / 20), gr = S.gr[c], gi = S.gi[c];
+  if (!S.init) { for (let k = 0; k < K; k++) { S.zr[k] = pr[k]; S.zi[k] = pi[k]; } S.init = true; }
+  const ready = Math.min(...S.n) >= 8;
+  for (let k = 0; k < K; k++) {
+    const br = S.zr[k], bi = S.zi[k], bb = br * br + bi * bi;
+    if (bb > 1e-14) { const rr = (pr[k] * br + pi[k] * bi) / bb, ri = (pi[k] * br - pr[k] * bi) / bb, w = S.n[c] < 1 / ag ? 1 / (S.n[c] + 1) : ag;   // this beep ÷ the running average
+      if (Math.hypot(rr - 1, ri) < 1) { gr[k] += w * (rr - gr[k]); gi[k] += w * (ri - gi[k]); } }
+    S.zr[k] += a * (pr[k] - br); S.zi[k] += a * (pi[k] - bi);
+    if (ready) { let mr = 0, mi = 0; for (let q = 0; q < P; q++) { mr += S.gr[q][k]; mi += S.gi[q][k]; } mr /= P; mi /= P;
+      const fr = (gr[k] * mr + gi[k] * mi) / (mr * mr + mi * mi || 1), fi = (gi[k] * mr - gr[k] * mi) / (mr * mr + mi * mi || 1), ff = fr * fr + fi * fi;   // this position ÷ the average position
+      if (ff > 0.25 && ff < 4) { const xr = (pr[k] * fr + pi[k] * fi) / ff, xi = (pi[k] * fr - pr[k] * fi) / ff; pr[k] = xr; pi[k] = xi; mag[k] = Math.hypot(xr, xi); } }
+  }
+  S.n[c]++;
+};
 
 // ---------------- breathing analysis over the last ≤ 60 s ----------------
 // Band-pass: subtract a 10 s centred moving average (removes drift), then a ~0.9 s moving average (removes jitter).
