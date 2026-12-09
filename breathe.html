@@ -194,7 +194,8 @@ const CFG = {
   tightTol: 0.10,    // …or only 2 in a row when both are within ±10%
   sighX: 1.7,        // a breath this many times the recent median depth = a sigh
   group: true,       // near sonar: average in other echoes of the same body that move in step (belly, chest, shoulders)
-  fadeFollow: true,   // move to a stronger neighbour (within ~3 cm) when the followed echo fades ≥ 6 dB for 2 s
+  fadeFollow: true,
+  velSpan: 0.25,     // s: above 10 beeps/s the 'moving ≥ 4× faster than breathing' check compares the curve over at least this long   // move to a stronger neighbour (within ~3 cm) when the followed echo fades ≥ 6 dB for 2 s
   holdEcho: true,  // keep the followed echo through the sonar page's peak hops; take its pick only once it stays ~3 s (off: follow every hop quietly)
   groupCarry: false, // …and let them carry beeps where the followed echo itself is disturbed (off: in simulation it let typing into the breaths)
   minQuality: 2.5,   // breath depth ÷ beep-to-beep jitter needed before sighs and tension are read (sonar)
@@ -355,7 +356,7 @@ class Coach {
     this.moveEvents = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
-  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; }
+  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -612,7 +613,12 @@ class Coach {
     if (disturbed) { if (t >= this.moveUntil) this.moveEvents.push(t); this.lastMoveT = t; this.moveUntil = t + 1.5; if (this.moveEvents.length > 2000) this.moveEvents.shift(); }
     this.movingNow = t < this.moveUntil;
     // the same rule as the rhythm finder: the curve moving ≥ 4× faster than its typical breathing slope is a lean or reach, not a breath
-    const vel = Math.abs(this.lpv - (this.prevLpv ?? this.lpv)) / dt; this.prevLpv = this.lpv;
+    // faster than 10 beeps/s: the slope over ≥ 0.25 s (the rhythm finder's grid), not beep to beep – at 25/s the beep-to-beep slope crossed 4× its
+    // median every ~4 s while still (9 Dec, 25/s: 16% of the curve and up to 57% of the rhythm window hidden, 9 whole breaths in 93 s → 16 in replay).
+    // 10/s and slower keep the beep-to-beep slope they were tuned with (0.25 s there helped some recordings and hurt others)
+    const span = this.every < 0.09 ? CFG.velSpan : 1e-6;
+    this.lpH = this.lpH || []; this.lpH.push({ t, v: this.lpv }); while (this.lpH.length > 1 && this.lpH[1].t <= t - span) this.lpH.shift();
+    const h0 = this.lpH[0], vel = t > h0.t ? Math.abs(this.lpv - h0.v) / (t - h0.t) : 0; this.prevLpv = this.lpv;
     if (!this.movingNow && t >= this.maskUntil) { this.vels = this.vels || []; this.vels.push(vel); if (this.vels.length > 300) this.vels.shift(); }
     if (this.vels && this.vels.length > 40 && vel > 4 * Math.max(pct(this.vels, 0.5), 1e-6)) this.maskUntil = Math.max(this.maskUntil, t + 0.5);
     const masked = this.movingNow || t < this.maskUntil;
@@ -644,6 +650,7 @@ class Coach {
       if (md > 0 && amp >= CFG.sighX * md && this.lastT - this.ext[n - 1].t < 3 && this.ext[n - 1].t - lastS > 20 && this._quality() >= CFG.minQuality) { this.sighs.push({ t: this.ext[n - 1].t, x: amp / md }); this.ev(this.ext[n - 1].t, `a sigh (${(amp / md).toFixed(1)}× a usual breath)`); }
     }
     const b = this._breathEndingAt(this.ext.length - 1);
+    if (b) { const L = this.allBreaths, q = L[L.length - 1]; if (q && q.t === b.t && q.T === b.T) { L.pop(); if (this.breaths[this.breaths.length - 1] === q) this.breaths.pop(); } }   // a polarity flip just rebuilt the list with this breath in it – count it once
     if (b && (this.doubled || this._inDbl(b.t + b.T))) { b.half = true; this.allBreaths.push(b); }   // half a breath (doubled reading) – not counted
     else if (b) { this.breaths.push(b); this.allBreaths.push(b); this._onBreath(b); }
   }

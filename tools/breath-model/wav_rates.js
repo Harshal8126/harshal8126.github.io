@@ -3,6 +3,7 @@
 const fs_ = require('fs'), path = require('path'), REPO = path.join(__dirname, '../../');
 const grab = (file, id) => { const h = fs_.readFileSync(REPO + file, 'utf8'), m = h.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`)); const mod = { exports: {} }; new Function('module', m[1])(mod); return mod.exports; };
 const Sonar = grab('sonar.html', 'core'), CoachM = grab('breathe.html', 'coach');
+if (process.env.VELSPAN) CoachM.CFG.velSpan = +process.env.VELSPAN;   // testing: the movement-slope span
 const model = (() => { try { return CoachM.mlLoad(JSON.parse(fs_.readFileSync(REPO + 'breath-model.json', 'utf8'))); } catch (e) { return null; } })();
 const buf = fs_.readFileSync(process.argv[2]), W = Sonar.parseWav(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
 const fs = W.fs, x = W.x || W.data || W.samples, meta = W.meta || {}, marks = meta.beepsAtSample || [], [f0, f1] = meta.band || [17000, 20000];
