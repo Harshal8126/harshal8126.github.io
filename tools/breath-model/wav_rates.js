@@ -4,6 +4,7 @@ const fs_ = require('fs'), path = require('path'), REPO = path.join(__dirname, '
 const grab = (file, id) => { const h = fs_.readFileSync(REPO + file, 'utf8'), m = h.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`)); const mod = { exports: {} }; new Function('module', m[1])(mod); return mod.exports; };
 const Sonar = grab('sonar.html', 'core'), CoachM = grab('breathe.html', 'coach');
 if (process.env.VELSPAN) CoachM.CFG.velSpan = +process.env.VELSPAN;   // testing: the movement-slope span
+if (process.env.BODY === '0') CoachM.CFG.bodyMove = false;   // testing: without the body-movement check
 const model = (() => { try { return CoachM.mlLoad(JSON.parse(fs_.readFileSync(REPO + 'breath-model.json', 'utf8'))); } catch (e) { return null; } })();
 const buf = fs_.readFileSync(process.argv[2]), W = Sonar.parseWav(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
 const fs = W.fs, x = W.x || W.data || W.samples, meta = W.meta || {}, marks = meta.beepsAtSample || [], [f0, f1] = meta.band || [17000, 20000];
@@ -12,7 +13,7 @@ const E = meta.beepInterval || Math.round(median(marks.slice(1).map((m, i) => m 
 const Ns = (process.argv[3] || '1,2,3').split(',').map(Number), out = {}, LOCK = process.argv[4] ? +process.argv[4] : null;   // optional: follow the echo at this distance (cm) from 10 s on
 for (const N of Ns) {
   const live = new Sonar.Live({ fs, f0, f1, every: E / fs, maxRange: 1, gapM: 0, mode: 'near' });
-  const coach = new CoachM.Coach({ lengthS: 99999, targetRate: 6, every: N * E / fs, calib: [{ rate: 0, s: 99999, silent: true }], openS: 0 }); if (model) coach.mlModel = model;
+  const coach = new CoachM.Coach({ lengthS: 99999, targetRate: 6, every: N * E / fs, calib: [{ rate: 0, s: 99999, silent: true }], openS: +(process.env.OPEN || 0) }); if (model) coach.mlModel = model;
   live.onCycle = res => { if (LOCK !== null && res.t - marks[0] / fs >= 10 && coach.lockId === null) { let k = 0; for (let q = 0; q < live.K; q++) if (Math.abs(live.dist(q) * 100 - LOCK) < Math.abs(live.dist(k) * 100 - LOCK)) k = q; coach.lockId = 'own'; coach.lockK = k; coach.lockDist = LOCK; coach.lockT = res.t; coach.ev(res.t, `test: following ${LOCK} cm`); }
     if (LOCK !== null && coach.lockId === null) return; coach.onCycle(res, live); };
   live.onAnalysis = () => { if (LOCK === null) coach.onAnalysis(live); };
