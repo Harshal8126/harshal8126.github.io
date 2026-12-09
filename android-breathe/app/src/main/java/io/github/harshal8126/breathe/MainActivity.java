@@ -7,6 +7,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
@@ -21,6 +22,7 @@ import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -43,6 +45,7 @@ public class MainActivity extends Activity {
     static final String PAGE = "https://harshal8126.github.io/breathe.html?app=1";
     WebView web;
     SonarAudio sonar;
+    PulseCam pulse;   // pulse check: fingertip on the back camera, torch on
     TextToSpeech tts; volatile boolean ttsReady = false;   // spoken prompts (e.g. "I can't find your breathing – bring the phone closer")
     final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -53,13 +56,26 @@ public class MainActivity extends Activity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
         web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(250, 250, 250));
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        web.setBackgroundColor(night ? Color.rgb(17, 19, 22) : Color.rgb(250, 250, 250));   // the page follows the phone's dark mode too (or its own setting)
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);   // always the latest page
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            // the page's own camera/mic requests (browser-style pulse check): granted when the app holds that permission
+            @Override public void onPermissionRequest(PermissionRequest r) {
+                ui.post(() -> {
+                    java.util.List<String> ok = new java.util.ArrayList<>();
+                    for (String res : r.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) ok.add(res);
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) ok.add(res);
+                    }
+                    if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
+                });
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
@@ -72,6 +88,7 @@ public class MainActivity extends Activity {
         sonar = new SonarAudio((AudioManager) getSystemService(Context.AUDIO_SERVICE),
                 json -> ui.post(() -> { if (web != null) web.evaluateJavascript("window.__nativeIn&&window.__nativeIn(" + json + ")", null); }));
         sonar.recDir = getCacheDir();
+        pulse = new PulseCam(this, json -> ui.post(() -> { if (web != null) web.evaluateJavascript("window.__ppgIn&&window.__ppgIn(" + json + ")", null); }));
         web.addJavascriptInterface(new Bridge(), "NativeSonar");
         setContentView(web);
         web.loadUrl(PAGE);
@@ -87,7 +104,20 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == 2 && res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED && web != null)
+            web.evaluateJavascript("window.__ppgIn&&window.__ppgIn({\"perm\":\"ok\"})", null);   // the page starts the pulse check again
+    }
+
+    @Override
+    protected void onPause() {   // leaving the app frees the camera (the torch would stay on otherwise)
+        if (pulse != null && pulse.running()) { pulse.stop(); if (web != null) web.evaluateJavascript("window.__ppgIn&&window.__ppgIn({\"err\":\"paused – the app left the screen\"})", null); }
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (pulse != null) pulse.stop();
         if (sonar != null) sonar.stop();
         if (tts != null) { tts.shutdown(); tts = null; }
         if (web != null) { web.destroy(); web = null; }
@@ -139,6 +169,18 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void stop() { sonar.stop(); }
+
+        /** Pulse check: back camera + torch; frames arrive as window.__ppgIn({ppg:[[ms, red, green, luma], …]}). "" = started, else why not
+         *  (a message starting "no torch" is a warning: it still runs). */
+        @JavascriptInterface public String ppgStart() {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                ui.post(() -> requestPermissions(new String[]{Manifest.permission.CAMERA}, 2));
+                return "Please allow the camera – the pulse check starts when you do.";
+            }
+            return pulse.start();
+        }
+
+        @JavascriptInterface public void ppgStop() { pulse.stop(); }
 
         @JavascriptInterface public String routes() { return sonar.routes(); }
 
