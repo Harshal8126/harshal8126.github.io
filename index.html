@@ -4,18 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phone sonar</title>
+<script src="theme.js"></script>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #fafafa; color: #191919; font-size: 15px; max-width: 640px; }
+  :root { color-scheme: light; --bg: #fafafa; --card: #fff; --text: #191919; --muted: #666; --line: #ddd; }
+  :root[data-theme=dark] { color-scheme: dark; --bg: #111316; --card: #1b1e22; --text: #e4e7ea; --muted: #9aa4ae; --line: #2d3238; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 640px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .top select { font-size: 13px; padding: 2px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+  a { color: #79b8ff; } :root[data-theme=light] a { color: #1a5fb4; }
   h1 { font-size: 20px; margin: 4px 0 12px; }
-  a.card { display: block; background: #fff; border: 1px solid #ddd; border-left: 6px solid #257de0; border-radius: 6px; padding: 12px 14px; margin: 10px 0; color: inherit; text-decoration: none; }
+  a.card { display: block; background: var(--card); border: 1px solid var(--line); border-left: 6px solid #257de0; border-radius: 6px; padding: 12px 14px; margin: 10px 0; color: inherit; text-decoration: none; }
   a.card.alt { border-left-color: #f47230; }
   a.card b { font-size: 17px; display: block; margin-bottom: 4px; }
-  a.card span { color: #666; font-size: 14px; }
-  .muted { color: #666; font-size: 13px; margin-top: 16px; }
+  a.card span { color: var(--muted); font-size: 14px; }
+  .muted { color: var(--muted); font-size: 13px; margin-top: 16px; }
 </style>
 </head>
 <body>
-<h1>Phone sonar</h1>
+<div class="top"><h1>Phone sonar</h1><select id="themeSel" aria-label="Light or dark"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
 
 <a class="card" href="sonar.html">
   <b>Sonar – breathing</b>
@@ -58,5 +63,6 @@
 </a>
 
 <p class="muted">Use Chrome on the phone, set media volume up, and keep the phone still on a table. Both pages ask for microphone access.</p>
+<script>Theme.picker(document.getElementById('themeSel'));</script>
 </body>
 </html>

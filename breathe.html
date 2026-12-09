@@ -4,24 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breathe with sound</title>
+<script src="theme.js"></script>
 <style>
-  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --blue: #257de0; --red: #b42318; --green: #1a7f37; }
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --blue: #257de0; --red: #b42318; --green: #1a7f37;
+          --line: #dddddd; --btn: #ffffff; --btnLine: #888888; --track: #e6e8eb; --accent: #1a7f37; --link: #1a5fb4; --press: rgba(0,0,0,0.08); }
+  :root[data-theme=dark] { color-scheme: dark; --surface: #1b1e22; --bg: #111316; --text: #e4e7ea; --text2: #9aa4ae; --blue: #5aa2f0; --red: #ff7b72; --green: #3fb950;
+          --line: #2d3238; --btn: #24282d; --btnLine: #4b535c; --track: #2d3238; --accent: #238636; --link: #79b8ff; --press: rgba(255,255,255,0.10); }
+  a { color: var(--link); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .top select { font-size: 13px; padding: 2px; color: var(--text2); background: transparent; border: 1px solid var(--line); border-radius: 6px; }
   body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 640px; }
   h1 { font-size: 19px; margin: 4px 0 8px; } h2 { font-size: 15px; margin: 14px 0 4px; }
-  .box { background: var(--surface); border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
   .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; }
   select { font-size: 15px; padding: 3px; }
-  button { font-size: 15px; padding: 8px 14px; border: 1px solid #888; border-radius: 8px; background: #fff; }
+  button { font-size: 15px; padding: 8px 14px; border: 1px solid var(--btnLine); border-radius: 8px; background: var(--btn); color: var(--text); }
   .muted { color: var(--text2); font-size: 13px; }
   ol, ul { padding-left: 20px; } li { margin: 3px 0; font-size: 14px; }
   details { margin: 8px 0; } summary { cursor: pointer; font-weight: 600; }
-  #hold { position: relative; overflow: hidden; width: 100%; padding: 18px; font-size: 18px; font-weight: 600; background: var(--green); color: #fff; border: none; border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #hold { position: relative; overflow: hidden; width: 100%; padding: 18px; font-size: 18px; font-weight: 600; background: var(--accent); color: #fff; border: none; border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
   #hold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255,255,255,0.28); }
   #hold span { position: relative; }
-  #calHold { position: relative; overflow: hidden; width: 100%; margin-top: 10px; padding: 12px; font-size: 15px; font-weight: 600; background: #fff; color: var(--green); border: 2px solid var(--green); border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
-  button.rh { position: relative; overflow: hidden; width: 100%; margin-top: 10px; padding: 14px; font-size: 16px; font-weight: 600; background: #fff; color: var(--green); border: 2px solid var(--green); border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
-  button.rh .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(0,0,0,0.08); } button.rh span { position: relative; }
-  #calHold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(0,0,0,0.08); } #calHold span { position: relative; }
+  #calHold { position: relative; overflow: hidden; width: 100%; margin-top: 10px; padding: 12px; font-size: 15px; font-weight: 600; background: var(--btn); color: var(--green); border: 2px solid var(--green); border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  button.rh { position: relative; overflow: hidden; width: 100%; margin-top: 10px; padding: 14px; font-size: 16px; font-weight: 600; background: var(--btn); color: var(--green); border: 2px solid var(--green); border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  button.rh .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--press); } button.rh span { position: relative; }
+  #calHold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--press); } #calHold span { position: relative; }
   #err { color: var(--red); font-weight: 600; min-height: 1.2em; margin-top: 6px; }
   /* session screen: dark and quiet */
   #session { display: none; position: fixed; inset: 0; background: #05080d; color: #8aa0b4; z-index: 10; }
@@ -52,7 +58,7 @@
 </style>
 </head>
 <body>
-<h1>Breathe with sound</h1>
+<div class="top"><h1>Breathe with sound</h1><select id="themeSel" aria-label="Light or dark"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
 
 <div id="setup">
   <div class="box">
@@ -96,6 +102,8 @@
       <div class="muted">The breath guide always runs. Birds need “Garden” or “Stream”, raga phrases need “Garden” or “Tanpura and flute” – unless you test them alone.</div>
     </details>
   </div>
+  <label id="pulseOpt" class="box" style="display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer"><input type="checkbox" id="pulseOn" style="margin-top:3px">
+    <span><b>Pulse check at the start and end</b> – your fingertip on the back camera for about 45 s, before the session and again after it: heart rate and how much it varies beat to beat (HRV), to see what the session did. <span class="muted">Not a medical test.</span></span></label>
   <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
   <label style="display:block;margin-top:12px;font-size:14px">Calibration pace <select id="calPace">
     <option value="18:90,14:120,10:120,6:120" selected>All four: 18 → 14 → 10 → 6 a minute</option>
@@ -133,8 +141,21 @@
   </details>
 </div>
 
+<div id="pulse" style="display:none">
+  <div class="box">
+    <div style="font-size:17px;font-weight:600" id="pulseTitle">Pulse check</div>
+    <div style="font-size:14px;margin:6px 0 8px" id="pulseHow">Rest your fingertip <b>gently</b> over the back camera and the light next to it, phone in your hand or on your knee. Keep still and breathe normally – about 45 s.</div>
+    <div id="pulseMsg" style="font-size:16px;font-weight:600;min-height:1.3em">Starting the camera…</div>
+    <div style="height:8px;border-radius:4px;background:var(--track);margin:8px 0;overflow:hidden"><div id="pulseBar" style="height:100%;width:0;background:var(--green)"></div></div>
+    <canvas id="pulseWave" style="width:100%;height:90px;display:block"></canvas>
+    <div class="muted" id="pulseNote" style="min-height:1.2em"></div>
+    <div class="row"><button id="pulseSkip">Skip</button><button id="pulseRetry" style="display:none">Try again</button><button id="pulseGo" style="display:none">Continue</button></div>
+  </div>
+</div>
+
 <div id="summary" style="display:none">
   <div class="box" id="sumBox"></div>
+  <div class="box" id="pulseSum" style="display:none"></div>
   <div class="box" id="sumRateBox" style="display:none"><b>Breathing rate through the session</b>
     <canvas id="sumRate" style="height:170px;margin-top:6px"></canvas>
     <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> rate each second (darker = clearer rhythm) · <span style="color:#8a8a8a">●</span> whole breaths · <span style="color:#00b894">╍</span> guide pace · <span style="color:#f47230">■</span> model (test)</div></div>
@@ -167,6 +188,7 @@
   <button id="recNow" style="display:none;position:absolute;left:8px;bottom:22px;background:transparent;color:#5d7184;border:1px solid #2a3a4a;font-size:13px">Save last 2 min</button>
 </div>
 
+<script src="pulse_core.js"></script>
 <!-- ================= Coach: turns the sonar's view of one person into a breathing guide (no DOM; also run by the Node tests) ================= -->
 <script id="coach">
 const Coach = (() => {
@@ -1479,8 +1501,8 @@ function holdButton(el, ms, onDone) {
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, cancel);
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
-holdButton($('hold'), 1500, () => start().catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
-holdButton($('calHold'), 1200, () => start(true).catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
+holdButton($('hold'), 1500, () => withPulse(() => start()));
+holdButton($('calHold'), 1200, () => withPulse(() => start(true)));
 // rhythm test (breathe.html?test=rhythm, or rhythm.html): a calibration-style plan with silent steps – rate 0 = breathe naturally; silent rate r = keep r on your own
 const TEST_RHYTHM = new URLSearchParams(location.search).get('test') === 'rhythm';
 const RH_PLANS = { natural: [{ rate: 0, s: 180, silent: true }],
@@ -1490,15 +1512,15 @@ if (TEST_RHYTHM) {
   for (const el of [$('bed').parentElement, $('len').parentElement, $('target').parentElement, $('only').closest('details'), $('hold'), $('calPace').parentElement, $('calHold'), $('calNote'), $('howDetails'), $('rhLink'), $('heartLink')]) if (el) el.style.display = 'none';
   $('rhythmBox').style.display = '';
 }
-holdButton($('rhHold1'), 1200, () => start(true, RH_PLANS.natural).catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
-holdButton($('rhHold2'), 1200, () => start(true, RH_PLANS.full).catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); }));
+holdButton($('rhHold1'), 1200, () => withPulse(() => start(true, RH_PLANS.natural)));
+holdButton($('rhHold2'), 1200, () => withPulse(() => start(true, RH_PLANS.full)));
 holdButton($('stopHold'), 1000, () => endSession(true));
 async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { } }
 document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') wake(); });
 
 try { const v = localStorage.getItem('breathe.showLive'); if (v !== null) $('showLive').checked = v === '1'; } catch (e) { }
 $('showLive').addEventListener('change', () => { try { localStorage.setItem('breathe.showLive', $('showLive').checked ? '1' : '0'); } catch (e) { } });
-function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; }
+function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; $('pulse').style.display = 'none'; }
 const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (performance.now() < duckUntil ? 0.35 : 1);   // quieter while a prompt is spoken   // with the beep (0.62) the speaker stays below full scale
 
 // calibration plan: paces the person follows (breaths/min, seconds each)
@@ -1745,6 +1767,8 @@ function step() {
 }
 // ---- live breathing panel: the breathing rate every second, the breath wave and what the measurement is doing ----
 const LIVE_DARK = { ml: '#e76624', line: '#d4e3f2', rate: [51, 140, 237], guide: '#00a888', dots: '#8aa0b4', grid: '#141f2b', text: '#5d7184', br: 'rgba(51,140,237,0.22)', mv: 'rgba(231,102,36,0.30)', bz: 'rgba(231,102,36,0.9)', q: 'rgba(150,160,170,0.16)' };
+const sumPal = () => window.Theme && Theme.isDark() ? LIVE_DARK : LIVE_LIGHT;   // the summary chart sits on the page, light or dark
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || '#888';
 const LIVE_LIGHT = { ml: '#f47230', line: '#257de0', rate: [37, 125, 224], guide: '#00b894', dots: '#8a8a8a', grid: '#ececec', text: '#666', br: 'rgba(37,125,224,0.12)', mv: 'rgba(244,114,48,0.20)', bz: 'rgba(244,114,48,0.8)', q: 'rgba(120,120,120,0.12)' };
 const STATE_WORD = { breathing: 'breathing', still: 'no breathing movement', moving: 'moving – measuring paused', settling: 'settling after movement', lost: 'echo lost', busy: 'moving a little – measuring through it', 'followed directly': 'followed directly', unclear: 'rhythm unclear', none: 'not found yet' };
 let liveRateAt = -1;
@@ -1949,9 +1973,128 @@ function showSummary(s, early) {
   const head = rh ? rh.head : s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
   $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${s.nBreaths} breaths measured</div><div class="big">${head}</div>${!rh && s.measured && (s.own || s.guided) ? `<div class="muted" style="margin:-2px 0 6px">your breathing: at the start → ${s.own ? 'on your own at the end' : 'while guided'} (the guide's own pace is in the events)</div>` : ''}<table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
   $('sumRateBox').style.display = coach && coach.log.some(r => r.rn !== null) ? '' : 'none';
-  requestAnimationFrame(() => { if (coach && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, LIVE_LIGHT); });
+  requestAnimationFrame(() => { if (coach && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); });
   $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n') || '–';
+  renderPulseSum();
 }
+// ---------- pulse check: fingertip on the back camera (torch on), before the session and after it ----------
+// The app's own camera (NativeSonar.ppgStart: capture times from the camera, exposure locked on the finger) or, in a browser, getUserMedia
+// with the torch where the browser allows it. pulse_core.js finds the beats. Results go to the summary and the CSV (also as labels for
+// teaching the sonar to hear the heart).
+let pulseRes = { before: null, after: null }, pulseRun = null;
+try { $('pulseOn').checked = localStorage.getItem('breathe.pulse') === '1'; } catch (e) { }
+$('pulseOn').addEventListener('change', () => { try { localStorage.setItem('breathe.pulse', $('pulseOn').checked ? '1' : '0'); } catch (e) { } });
+const NATIVE_PPG = NATIVE && typeof NativeSonar.ppgStart === 'function';
+async function withPulse(go) {
+  pulseRes = { before: null, after: null };
+  if ($('pulseOn').checked) { pulseRes.before = await pulseCheck('before'); showSetup(); }
+  return go().catch(e => { $('err').textContent = 'Could not start: ' + e.message; teardown(); showSetup(); });
+}
+function pulseCheck(which) {
+  return new Promise(resolve => {
+    for (const id of ['setup', 'summary', 'session']) $(id).style.display = 'none';
+    $('pulse').style.display = ''; window.scrollTo(0, 0);
+    $('pulseTitle').textContent = which === 'before' ? 'Pulse check · before the session' : 'Pulse check · after the session';
+    const run = pulseRun = { which, P: new PulseCore.Pulse({ seconds: 40, settle: 4 }), t0: performance.now(), done: false, stopCam: () => { }, resolve };
+    $('pulseRetry').style.display = 'none'; $('pulseGo').style.display = 'none'; $('pulseSkip').style.display = ''; $('pulseNote').textContent = ''; $('pulseBar').style.width = '0';
+    const finish = res => { if (run.done) return; run.done = true; clearInterval(run.tick); run.stopCam(); if (pulseRun === run) pulseRun = null; $('pulse').style.display = 'none'; resolve(res); };
+    run.finish = finish;
+    $('pulseSkip').onclick = () => finish(null);
+    $('pulseGo').onclick = () => finish(run.res && run.res.hr ? run.res : null);
+    $('pulseRetry').onclick = () => { finish(undefined); };   // undefined = run it again (below)
+    pulseCam(run);
+    run.tick = setInterval(() => pulseTick(run), 200);
+  }).then(r => r === undefined ? pulseCheck(which) : r);
+}
+function pulseTick(run) {
+  const st = run.P.status(), el = (performance.now() - run.t0) / 1000, n = run.P.T.length;
+  $('pulseBar').style.width = Math.min(100, 100 * st.good / st.need) + '%';
+  let msg;
+  if (run.err) msg = run.err;
+  else if (!n) msg = el > 8 ? 'No picture from the camera yet…' : 'Starting the camera…';
+  else if (!st.finger) msg = st.dark ? 'Cover the camera and the light next to it with your fingertip' : st.clipped ? 'Too bright – cover the light fully, a little more firmly' : 'Cover the camera fully with your fingertip';
+  else if (st.settling) msg = 'Good – hold still, light steady touch…';
+  else msg = `Reading your pulse · ${Math.max(0, Math.ceil(st.need - st.good))} s left${st.hr ? ` · ♥ ${Math.round(st.hr)}/min` : ''}`;
+  $('pulseMsg').textContent = msg;
+  drawPulseWave(st);
+  if (st.done) { run.stopCam(); clearInterval(run.tick); const r = run.res = run.P.result(); showPulseResult(run, r); }
+  else if (el > 120 && !run.timedOut) { run.timedOut = true; $('pulseMsg').textContent = 'Couldn’t get a steady pulse.'; $('pulseNote').textContent = 'Warm hands help; rest the hand on something; touch lightly – pressing hard squeezes the blood out.'; $('pulseRetry').style.display = ''; }
+}
+function showPulseResult(run, r) {
+  const ok = r.quality === 'good' || r.quality === 'rough';
+  $('pulseMsg').textContent = !r.hr ? 'Couldn’t read a clear pulse.' : `♥ ${Math.round(r.hr)} beats a minute${r.quality === 'good' && r.rmssd ? ` · variability (RMSSD) ${Math.round(r.rmssd)} ms` : ''}`;
+  $('pulseNote').textContent = !r.hr ? 'Warm hands help; rest the hand on something; touch lightly.' : r.quality === 'good' ? 'Clear reading.' : 'A rough reading – the heart rate is fine, the variability is left out (some beats weren’t clean).';
+  $('pulseSkip').style.display = 'none'; $('pulseRetry').style.display = ''; $('pulseGo').style.display = '';
+  $('pulseGo').textContent = run.which === 'before' ? 'Continue to the session' : 'Done';
+  if (ok && run.which === 'before') { let k = 6; $('pulseGo').textContent = `Continue to the session (${k})`;   // carries on by itself: put the phone down
+    run.auto = setInterval(() => { if (run.done) return clearInterval(run.auto); if (--k <= 0) { clearInterval(run.auto); run.finish(r); } else $('pulseGo').textContent = `Continue to the session (${k})`; }, 1000); }
+}
+function drawPulseWave(st) {
+  const c = $('pulseWave'), W = c.clientWidth, H = c.clientHeight; if (!W) return; const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const y = st.wave; if (!y || y.length < 10) return;
+  let lo = Infinity, hi = -Infinity; for (const v of y) { if (v < lo) lo = v; if (v > hi) hi = v; } const sp = Math.max(1e-6, hi - lo);
+  g.strokeStyle = cssVar('--red'); g.lineWidth = 2; g.beginPath();
+  y.forEach((v, i) => { const X = i / (y.length - 1) * W, Y = H - 6 - (v - lo) / sp * (H - 12); i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.stroke();
+  g.fillStyle = cssVar('--text2'); for (const b of st.waveBeats || []) g.fillRect(b / (y.length / PulseCore.FS) * W - 1, H - 4, 2, 4);
+}
+function pulseCam(run) {
+  const push = a => { for (const q of a) run.P.push(q[0], q[1], q[2]); };
+  if (NATIVE_PPG) {   // the app: frames arrive as window.__ppgIn({ppg:[[ms, red, green, luma], …]})
+    window.__ppgIn = o => { if (pulseRun !== run || run.done) return;
+      if (o.perm) { run.err = null; const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) $('pulseNote').textContent = r; }
+      if (o.err) run.err = 'Camera: ' + o.err;
+      if (o.ppg) { run.err = null; push(o.ppg); } };
+    run.stopCam = () => { try { NativeSonar.ppgStop(); } catch (e) { } };
+    const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) $('pulseNote').textContent = r;
+    return;
+  }
+  if (NATIVE) { run.err = 'The pulse check needs the new app.'; $('pulseNote').innerHTML = `Install it from <a href="${APK_URL}">${APK_URL}</a>, or skip.`; return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { run.err = 'This browser gives no camera access.'; return; }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }, audio: false }).then(async stream => {
+    if (run.done) { stream.getTracks().forEach(t => t.stop()); return; }
+    const track = stream.getVideoTracks()[0], v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream;
+    run.stopCam = () => { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; };
+    try { const caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.torch) await track.applyConstraints({ advanced: [{ torch: true }] }); else $('pulseNote').textContent = 'This browser can’t switch the light on – hold your fingertip over the camera facing a bright lamp or window.'; } catch (e) { }
+    await v.play().catch(() => { });
+    const cv = document.createElement('canvas'); cv.width = 32; cv.height = 24; const g = cv.getContext('2d', { willReadFrequently: true });
+    const grab = (now, meta) => { if (run.done) return;
+      if (v.videoWidth) { g.drawImage(v, 0, 0, 32, 24); const d = g.getImageData(8, 6, 16, 12).data; let r = 0, gg = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; } const n = d.length / 4;
+        const t = meta && meta.captureTime ? meta.captureTime : meta && meta.expectedDisplayTime ? meta.expectedDisplayTime : performance.now(); run.P.push(t, r / n, gg / n); }
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(grab); else setTimeout(() => grab(performance.now()), 33); };
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(grab); else grab(performance.now());
+  }).catch(e => { run.err = 'Camera not available: ' + (e && e.name === 'NotAllowedError' ? 'permission denied' : e.message); });
+}
+function renderPulseSum() {
+  const b = pulseRes.before, a = pulseRes.after, box = $('pulseSum');
+  if (!$('pulseOn').checked && !b && !a) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  const hrv = r => r && r.quality === 'good' && r.rmssd ? Math.round(r.rmssd) : null, one = r => !r || !r.hr ? '–' : `${Math.round(r.hr)}/min${hrv(r) !== null ? ` · HRV ${hrv(r)} ms` : ''}`;
+  let html = '<b>Pulse check</b> <span class="muted">(fingertip on the camera)</span><table style="margin-top:4px">';
+  html += `<tr><td>Before</td><td>${b ? one(b) : 'not done'}</td></tr><tr><td>After</td><td>${a ? one(a) : '<button id="pulseAfter">Pulse check now · 45 s</button>'}</td></tr></table>`;
+  if (b && a && b.hr && a.hr) {
+    const dh = a.hr - b.hr, hb = hrv(b), ha = hrv(a);
+    html += `<div style="margin-top:6px">Heart rate ${dh <= -1 ? `<b>down ${Math.round(-dh)}</b> beats a minute` : dh >= 1 ? `up ${Math.round(dh)} beats a minute` : 'about the same'}`;
+    if (hb !== null && ha !== null) html += ` · variability ${ha > hb * 1.1 ? `<b>up ${Math.round(100 * (ha / hb - 1))}%</b> (a calmer, more flexible rhythm)` : ha < hb * 0.9 ? `down ${Math.round(100 * (1 - ha / hb))}%` : 'about the same'}`;
+    html += '.</div><div class="muted" style="font-size:12px;margin-top:4px">One reading each, and the body changes from minute to minute – the trend over several sessions says more than one pair.</div>';
+  }
+  box.innerHTML = html;
+  const btn = $('pulseAfter'); if (btn) btn.onclick = () => pulseCheck('after').then(r => { pulseRes.after = r || null; $('summary').style.display = ''; renderPulseSum(); });
+}
+function pulseCsv(L) {
+  const P = [['before', pulseRes.before], ['after', pulseRes.after]].filter(q => q[1]);
+  if (!P.length) return;
+  const f = (v, d) => v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(d);
+  L.push('', '# pulse checks (fingertip on the back camera; HRV = RMSSD; breath_from_pulse: the heart rate swings with each breath – experimental)',
+    'check,seconds,heart_per_min,rmssd_ms,sdnn_ms,clean,shape,quality,beats,breath_from_pulse,breath_clear,hr_swing_per_min');
+  for (const [w, r] of P) L.push([w, f(r.seconds, 1), f(r.hr, 1), f(r.rmssd, 1), f(r.sdnn, 1), f(r.clean, 2), f(r.shape, 2), r.quality, r.beats.length, f(r.breath, 1), f(r.breathClear, 2), f(r.swing, 1)].join(','));
+  L.push('', '# pulse beats (time from the check’s first frame, ms; rr = since the previous beat; ok = a clean interval)', 'check,time_ms,rr_ms,ok');
+  for (const [w, r] of P) { const t0 = r.frames && r.frames.length ? r.frames[0][0] : 0; r.beats.forEach((t, i) => { const q = i ? r.rr[i - 1] : null; L.push([w, f(t - t0, 1), q ? f(q.ms, 1) : '', q ? (q.ok ? 1 : 0) : ''].join(',')); }); }
+  L.push('', '# pulse frames (camera frame mean colour 0–255)', 'check,time_ms,red,green');
+  for (const [w, r] of P) { const t0 = r.frames && r.frames.length ? r.frames[0][0] : 0; for (const q of r.frames || []) L.push([w, f(q[0] - t0, 1), f(q[1], 2), f(q[2], 2)].join(',')); }
+}
+if (window.Theme) { Theme.picker($('themeSel')); Theme.onChange(() => { if (coach && $('summary').style.display === '' && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); }); }
 $('againBtn').onclick = showSetup;
 $('wavBtn').onclick = () => { $('saveMsg').textContent = 'Saving…'; setTimeout(() => { $('saveMsg').textContent = saveRecording(120); }, 30); };   // a whole test can take a few seconds
 $('recNow').onclick = () => { if (coach) coach.ev(clockNow(), saveRecording(120)); };
@@ -2004,6 +2147,7 @@ $('csvBtn').onclick = () => {
     'time_s,signal_db,delay_ms,bad,phone_moving,shake,phone_moved,rot_mean,acc_mean,rot_max,acc_max');
   const f = (v, d) => v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(d);
   for (const b of beepLog) L.push([f(b[0] - coach.t0, 2), f(b[1], 1), f(b[2], 2), b[3], b[4], b[5], b[6], f(b[7], 2), f(b[8], 3), f(b[9], 2), f(b[10], 3)].join(','));
+  pulseCsv(L);
   const name = `breathe_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
   if (NATIVE) { $('saveMsg').textContent = NativeSonar.saveText(name, L.join('\n')); return; }   // the app saves to Downloads
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = name; a.click();

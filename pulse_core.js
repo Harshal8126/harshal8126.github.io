@@ -99,7 +99,7 @@
       const S = this.stretches(), beats = [], rr = [];   // rr: { t, ms, ok }
       for (const s of S) { const w = wave(s.T, s.R); if (!w) continue; const b = beatsIn(w);
         for (let i = 0; i < b.length; i++) { beats.push(b[i].t); if (i) rr.push({ t: b[i].t, ms: b[i].t - b[i - 1].t, shape: Math.min(b[i].r, b[i - 1].r) }); } }
-      const good = this.goodSeconds(), o = { seconds: good, beats, rr, n: rr.length };
+      const good = this.goodSeconds(), o = { seconds: good, beats, rr, n: rr.length, frames: this.T.map((t, i) => [t, this.R[i], this.G[i]]) };
       if (rr.length < 8) { o.quality = 'unclear'; return o; }
       // clean intervals: a plausible length and within 20% of the median of their neighbours (a missed or extra beat breaks that)
       for (let i = 0; i < rr.length; i++) { const nb = rr.slice(Math.max(0, i - 4), i + 5).map(q => q.ms), m = med(nb); rr[i].ok = rr[i].ms > 333 && rr[i].ms < 1500 && Math.abs(rr[i].ms - m) < 0.2 * m && rr[i].shape > 0.7; }   // both beats shaped like a beat

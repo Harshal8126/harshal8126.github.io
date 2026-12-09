@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Heartbeat from sound (experiment)</title>
+<script src="theme.js"></script>
 <style>
   :root { --bg: #fafafa; --card: #fff; --text: #191919; --muted: #666; --line: #ddd; --accent: #c0392b; --blue: #257de0; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #151515; --card: #1f1f1f; --text: #eee; --muted: #aaa; --line: #333; --accent: #ff6b5b; --blue: #6aa8ff; } }
+  :root { color-scheme: light; }
+  :root[data-theme=dark] { color-scheme: dark; --bg: #111316; --card: #1b1e22; --text: #e4e7ea; --muted: #9aa4ae; --line: #2d3238; --accent: #ff6b5b; --blue: #6aa8ff; }
   body { font-family: system-ui, sans-serif; margin: 0; padding: 14px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 680px; }
   h1 { font-size: 20px; margin: 4px 0 10px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
@@ -22,7 +24,7 @@
 </head>
 <body>
 <div class="muted" style="margin-bottom:4px"><a id="back" href="breathe.html" style="color:inherit">← Breathe with sound</a></div>
-<h1>Heartbeat from sound <span class="muted">(experiment)</span></h1>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h1>Heartbeat from sound <span class="muted">(experiment)</span></h1><select id="themeSel" aria-label="Light or dark" style="font-size:13px;padding:2px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:6px"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
 
 <div id="setup">
   <div class="card">
@@ -226,5 +228,6 @@ $('againBtn').onclick = () => { $('summary').style.display = 'none'; $('setup').
 $('startBtn').onclick = () => start().catch(e => { $('err').textContent = 'Could not start: ' + e.message; running = false; });
 $('stopBtn').onclick = stop;
 </script>
+<script>Theme.picker(document.getElementById('themeSel'));</script>
 </body>
 </html>
