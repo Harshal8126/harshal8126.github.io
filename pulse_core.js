@@ -121,11 +121,16 @@
       if (rr.length < 8) { o.quality = 'unclear'; return o; }
       // clean intervals: a plausible length and within 20% of the median of their neighbours (a missed or extra beat breaks that)
       for (let i = 0; i < rr.length; i++) { const nb = rr.slice(Math.max(0, i - 4), i + 5).map(q => q.ms), m = med(nb); rr[i].ok = rr[i].ms > 333 && rr[i].ms < 1500 && Math.abs(rr[i].ms - m) < 0.2 * m && rr[i].shape > 0.6; }   // both beats shaped like a beat (real beats vary more than synthetic ones: 0.6)
-      const ok = rr.filter(q => q.ok); o.clean = ok.length / rr.length;
+      // the heart settling: picking the phone up after a session raised the heart rate for the first seconds (10 Dec: 87→67/min over 6 s),
+      // which isn't the resting variability. Leave out the intervals before the rate first stays within 8% of its typical value for 3 beats.
+      { const m0 = med(rr.filter(q => q.ok).map(q => q.ms)); let i0 = 0;
+        while (i0 + 2 < rr.length && !rr.slice(i0, i0 + 3).every(q => q.ok && Math.abs(q.ms - m0) < 0.08 * m0)) i0++;
+        if (i0 + 2 >= rr.length) i0 = 0; for (let i = 0; i < i0; i++) rr[i].settling = true; if (i0) o.settledAfterS = (rr[i0].t - rr[0].t + rr[0].ms) / 1000; }
+      const use = rr.filter(q => !q.settling), ok = use.filter(q => q.ok); o.clean = ok.length / Math.max(1, use.length);
       if (ok.length < 8) { o.quality = 'unclear'; return o; }
       o.hr = 60000 / med(ok.map(q => q.ms));
       const m = mean(ok.map(q => q.ms)); o.sdnn = Math.sqrt(mean(ok.map(q => (q.ms - m) ** 2)));
-      const dd = []; for (let i = 1; i < rr.length; i++) if (rr[i].ok && rr[i - 1].ok && rr[i].t - rr[i].ms === rr[i - 1].t) dd.push(rr[i].ms - rr[i - 1].ms);
+      const dd = []; for (let i = 1; i < rr.length; i++) if (rr[i].ok && rr[i - 1].ok && !rr[i - 1].settling && rr[i].t - rr[i].ms === rr[i - 1].t) dd.push(rr[i].ms - rr[i - 1].ms);
       if (dd.length >= 6) o.rmssd = Math.sqrt(mean(dd.map(v => v * v)));
       o.shape = med(rr.map(q => q.shape));   // typical match to the average beat: low = noisy pulse, the variability is then overstated
       o.quality = ok.length >= 20 && o.clean >= 0.8 && o.shape >= 0.8 ? 'good' : ok.length >= 12 && o.clean >= 0.5 ? 'rough' : 'unclear';
