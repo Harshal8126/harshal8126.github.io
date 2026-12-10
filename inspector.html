@@ -802,6 +802,7 @@ function analyse(rec, opt) {
   const lagMax = Math.floor((2 * maxRange - gap) / c * fs), fc = (opt.f0 + opt.f1) / 2, wc = TAU * fc / fs, lambda = c / fc;
   // beep marks: from the file's metadata, or found as strong matched-filter peaks
   let marks = rec.meta && Array.isArray(rec.meta.beepsAtSample) ? rec.meta.beepsAtSample.filter(F => F >= 0 && F < L - M) : null, detected = false;
+  if (marks && rec.meta.alt === 2 && rec.meta.every && marks.length > 2 && Math.abs((marks[1] - marks[0]) - rec.meta.every * rec.fs) < 0.25 * rec.meta.every * rec.fs) marks = marks.filter((F, i) => i % 2 === 0);   // alternating beeps: the inspector reads only the rising ones (half the rate)
   if (!marks || !marks.length) {
     detected = true; marks = []; const thr = 1000 * floor, sep = Math.round(0.15 * fs);
     for (let n = 0; n < L - M;) {
@@ -1094,7 +1095,8 @@ overlay('cb');
 $('brBack').onclick = () => { BR.auto = true; BR.focusK = null; BR.res = null; brRender(true); };
 function brPickCm(cm) { if (!BR.L || BR.live) return; BR.focusK = Math.max(1, Math.round(BR.L.lagOf(cm / 100))); BR.auto = false; BR.res = null; brRender(true); }
 function brFromRecording(rec, A) {   // look back over a loaded recording: replay it through the engine, in slices so the page stays responsive
-  const m = rec.meta || {}, beeps = m.beepsAtSample && m.beepsAtSample.length ? m.beepsAtSample : A.marks;
+  const m = rec.meta || {}; let beeps = m.beepsAtSample && m.beepsAtSample.length ? m.beepsAtSample : A.marks;
+  if (m.alt === 2 && m.every && beeps.length > 2 && Math.abs((beeps[1] - beeps[0]) - m.every * rec.fs) < 0.25 * m.every * rec.fs) beeps = beeps.filter((F, i) => i % 2 === 0);   // alternating: rising beeps only
   const gaps = beeps.slice(1).map((v, i) => v - beeps[i]), E = m.intervalSamples || Math.round(Core.median(gaps)) || Math.round(0.3 * rec.fs);
   const L = brNewLive(rec.fs, A.ch.f0, A.ch.f1, E / rec.fs, +$('gap').value / 100); for (const F of beeps) L.addBeep(F);
   Object.assign(BR, { L, t0: 0, res: null, auto: true, focusK: null, live: false });

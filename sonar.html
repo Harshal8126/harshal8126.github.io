@@ -228,17 +228,31 @@ function beepPattern(series) {   // series: array of [re, im] per beep
   return best;   // x ≲ 2: nothing beyond noise; x ≥ 3: a real repeating difference
 }
 
+// a saved recording's beeps as [frame, pattern] pairs. Alternating beeps: the app marks each 2-beep period (rising at F, falling at F + E);
+// a browser recording marks every beep (patterns by turn). The beep interval E: meta.beepEvery (newer), else every·fs, else the marks.
+function beepList(meta, marks, fs) {
+  const d = marks.length > 1 ? median(marks.slice(1).map((m, i) => m - marks[i])) : 0;
+  const E = meta.beepEvery || (meta.every ? Math.round(meta.every * fs) : 0) || (meta.alt === 2 ? Math.round(d / 2) : d);
+  if (meta.alt !== 2) return { E, list: marks.map(F => [F, undefined]) };
+  if (Math.abs(d - 2 * E) < Math.abs(d - E)) { const list = []; for (const F of marks) list.push([F, 0], [F + E, 1]); return { E, list }; }
+  return { E, list: marks.map((F, i) => [F, i % 2]) };
+}
+
 // ---------------- live engine: one echo profile per beep ----------------
 class Live {
   constructor(o) {
     this.fs = o.fs; this.f0 = o.f0; this.f1 = o.f1; this.every = o.every || 0.3; this.maxRange = o.maxRange || 3; this.gap = o.gapM || 0; this.windowS = o.windowS || 60; this.c = 343;
     const fs = this.fs; this.E = Math.round(this.every * fs); this.continuous = !!o.sweep;
     this.ch = this.continuous ? makeSweep(fs, this.f0, this.f1, this.E) : makeChirp(fs, this.f0, this.f1, 10); this.M = this.ch.M; this.f0 = this.ch.f0; this.f1 = this.ch.f1;
+    // alternating beeps (test): rising, falling, rising… Each beep is heard only through its own pattern, so the late echo of the previous beep
+    // (something 7 m away arriving in this beep's window, posing as an echo ~15 cm away) comes out ~10 dB weaker and smeared over ~1.25 m.
+    // Both patterns have the same spectrum, so they read a still scene identically (checked: < 0.06 rad apart) – no per-pattern correction.
+    this.alt = !this.continuous && o.alt ? 2 : 1; this.chs = this.alt === 2 ? [this.ch, makeChirp(fs, this.f1, this.f0, 10)] : [this.ch]; this.altF0 = null;
     this.fc = (this.f0 + this.f1) / 2; this.wc = TAU * this.fc / fs; this.lambda = this.c / this.fc;
     this.lagMax = Math.floor((2 * this.maxRange - this.gap) / this.c * fs); this.lagMin = Math.max(1, Math.ceil((2 * 0.15 - this.gap) / this.c * fs)); this.K = this.lagMax + 1;
     this.pre = Math.round(0.015 * fs); this.w10 = Math.round(0.010 * fs); this.segLen = this.pre + this.E + this.lagMax + 2 * this.M + 4;
     this.R = Math.max(4 * fs, 2 * this.segLen); this.ring = new Float32Array(this.R); this.now = null;
-    this.beeps = []; this.offs = []; this.off = null; this.hist = []; this.index = 0; this.lastAnaT = -1e9;
+    this.beeps = []; this.bcode = []; this.offs = []; this.off = null; this.hist = []; this.index = 0; this.lastAnaT = -1e9;
     // beep positions inside the phone's audio blocks (1024 samples, 20 ms bursts): 1 for the standard aligned interval, more for faster beeps
     { this.P = patternP(fs, this.E); this.F0 = null; this.pat = null; }
     // mode: 'room' = whole room up to max range, up to 3 people; 'near' = only 15–80 cm, one person (the nearest breather),
@@ -250,7 +264,7 @@ class Live {
   }
   dist(k) { return (this.c * k / this.fs + this.gap) / 2; }
   lagOf(d) { return (2 * d - this.gap) / this.c * this.fs; }
-  addBeep(F) { this.beeps.push(F); }
+  addBeep(F, code) { this.beeps.push(F); this.bcode.push(code ?? null); }   // code: which pattern this beep used (alternating); none = from its position
   feed(x, frame) {
     if (this.now === null) this.now = frame !== undefined ? frame : 0;
     if (frame !== undefined && frame !== this.now) {
@@ -260,7 +274,7 @@ class Live {
     for (let i = 0; i < x.length; i++) this.ring[(this.now + i) % this.R] = x[i];
     this.now += x.length;
     while (this.beeps.length && this.now >= this.beeps[0] - this.pre + this.segLen) {
-      const F = this.beeps.shift(); if (F - this.pre < this.now - this.R) continue; this._cycle(F);
+      const F = this.beeps.shift(), c = this.bcode.shift(); if (F - this.pre < this.now - this.R) continue; this._cycle(F, c);
     }
   }
   _zAt(yr, yi, t, out) {
@@ -268,10 +282,11 @@ class Live {
     const r0 = yr[n] * ca - yi[n] * sa, i0 = yr[n] * sa + yi[n] * ca, r1 = yr[n + 1] * cb - yi[n + 1] * sb, i1 = yr[n + 1] * sb + yi[n + 1] * cb;
     out[0] = r0 + f * (r1 - r0); out[1] = i0 + f * (i1 - i0); return out;
   }
-  _cycle(F) {
+  _cycle(F, c) {
     const fs = this.fs, seg = new Float32Array(this.segLen), s0 = F - this.pre;
     for (let i = 0; i < this.segLen; i++) { const fr = s0 + i; seg[i] = fr >= 0 ? this.ring[fr % this.R] : 0; }
-    const { yr, yi } = matchedFilter(seg, this.ch, this.continuous ? 4096 : 8192), P2 = n => yr[n] * yr[n] + yi[n] * yi[n];   // continuous: short segments, a smaller FFT does
+    let code = 0; if (this.alt === 2) { if (this.altF0 === null) this.altF0 = F; code = c ?? ((Math.round((F - this.altF0) / this.E) % 2) + 2) % 2; }
+    const { yr, yi } = matchedFilter(seg, this.chs[code], this.continuous ? 4096 : 8192), P2 = n => yr[n] * yr[n] + yi[n] * yi[n];   // continuous: short segments, a smaller FFT does
     const smp = []; for (let n = 0; n < this.segLen - this.M; n += 5) smp.push(P2(n)); const floor = Math.max(median(smp), 1e-20);
     // direct path: the strongest matched-filter peak in this beep's interval (it is 50–75 dB above noise, nothing else comes close).
     // The playback→mic delay may jump (Android audio buffers: steps of a few ms); echoes are measured relative to it, so that's harmless.
@@ -293,7 +308,7 @@ class Live {
     const K = this.K, pr = new Float32Array(K), pi = new Float32Array(K), mag = new Float32Array(K), z = [0, 0];
     for (let k = 0; k < K; k++) { this._zAt(yr, yi, t0 + k, z); pr[k] = (z[0] * zd[0] + z[1] * zd[1]) * inv; pi[k] = (z[1] * zd[0] - z[0] * zd[1]) * inv; mag[k] = Math.hypot(pr[k], pi[k]); }
     if (this.P > 1 && !bad) this._unPattern(F, pr, pi, mag);
-    const res = { index: this.index++, F, t: F / fs, A0, snr, nRel: Math.sqrt(floor) / A0, bad, latencyMs: (offset / fs) * 1000, pr, pi, mag, warn: [] };
+    const res = { index: this.index++, F, t: F / fs, A0, snr, nRel: Math.sqrt(floor) / A0, bad, latencyMs: (offset / fs) * 1000, pr, pi, mag, warn: [], code };
     if (bad) res.warn.push(snr < 20 ? 'weak beep' : 'beep masked by noise');
     // phone movement (motion sensors only)
     const mq = this.motionQuery ? this.motionQuery() : null; res.motion = mq;
@@ -696,7 +711,7 @@ class Tracker {
   }
 }
 
-return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, breathTimeline, makeChirp, makeSweep, patternP, fastInterval, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
+return { Live, Contact, Tracker, analyzeBreathing, analyzeContact, breathTimeline, makeChirp, makeSweep, patternP, fastInterval, beepList, matchedFilter, parseWav, makeWav, median, bandpass, rhythm, alignedInterval, beepPattern };
 })();
 if (typeof module !== 'undefined') module.exports = Sonar;
 
