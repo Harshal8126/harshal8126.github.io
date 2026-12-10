@@ -221,6 +221,8 @@ const CFG = {
   fadeFollow: true,
   bodyMove: true,    // echoes 6–25 cm beyond the followed one moving on their own (head, shoulders) = movement (see _bodyMove)
   bodyMoveDb: 6,     // dB above their own last 30 s
+  searchMovers: false,  // test: the search also watches where the echo moves most with the breath (10 Dec replays: found at 36 s instead of 62 s,
+                        // but on the 8 Dec 10/s test it took a worse echo – 57% rate shown instead of 77%; off until more recordings say)
   velSpan: 0.25,     // s: above 10 beeps/s the 'moving ≥ 4× faster than breathing' check compares the curve over at least this long   // move to a stronger neighbour (within ~3 cm) when the followed echo fades ≥ 6 dB for 2 s
   holdEcho: true,  // keep the followed echo through the sonar page's peak hops; take its pick only once it stays ~3 s (off: follow every hop quietly)
   groupCarry: false, // …and let them carry beeps where the followed echo itself is disturbed (off: in simulation it let typing into the breaths)
@@ -425,6 +427,12 @@ class Coach {
         const lg = this.lastGood && t - this.lastGood.t < 300 ? this.lastGood : null, near = q => lg ? Math.abs(q.distCm - lg.distCm) : 0;
         const slots = ((live.result && live.result.slots) || []).filter(q => q.distCm >= 15 && q.distCm <= 80 && q.snrDb >= 20 && !(t - (this.tried[q.k] ?? -1e9) < 120)).sort((a, b) => near(a) - near(b) || a.distCm - b.distCm).slice(0, 6);
         for (const q of slots) if (!this.cands.has(q.k)) this.cands.set(q.k, { k: q.k, distCm: q.distCm, track: new EchoTrack(q.k), seen: t, since: t }); else this.cands.get(q.k).seen = t;
+        // also where things move with the breath, not only the loudest echoes: the chest can sit on the shoulder of a louder still echo and never
+        // be a peak of its own (10 Dec: the most breathing motion was at 26–28 cm for a minute while the search watched only 32–33 cm; found at 62–82 s)
+        if (CFG.searchMovers) for (const q of this._movers(live)) {
+          const near = [...this.cands.values()].find(c => Math.abs(c.k - q.k) <= 2);
+          if (near) near.seen = t; else if (!(t - (this.tried[q.k] ?? -1e9) < 120)) this.cands.set(q.k, { k: q.k, distCm: q.distCm, track: new EchoTrack(q.k), seen: t, since: t, mover: true });
+        }
         let best = null;
         for (const c of this.cands.values()) {
           if (t - c.seen > 10) { this.cands.delete(c.k); continue; }
@@ -471,6 +479,24 @@ class Coach {
     }
     if (p) { this._follow(p, t, live); this.trkState = p.state; } else if (this.lockId !== 'own') this.trkState = null;
     if (this.lockId !== null && CFG.fadeFollow) this._fadeFollow(t, live);
+  }
+  // up to 3 distances (15–80 cm, ≥ 1 cm apart) where the echo moved most over the last 10 s, slowly (breathing band: the 1-s average of its
+  // change; beep noise averages out)
+  _movers(live) {
+    const H = live.hist, n = H.length; if (live.mode !== 'near' || n < 50) return [];
+    const tEnd = H[n - 1].t, step = Math.max(1, Math.round(0.1 / live.every)), S = [];
+    for (let i = n - 1; i >= 0 && H[i].t > tEnd - 10; i -= step) if (!H[i].bad && !H[i].fill && H[i].pr) S.push(H[i]);
+    if (S.length < 60) return [];
+    S.reverse(); const lo = Math.max(live.lagMin || 0, Math.ceil(live.lagOf(0.15))), hi = Math.min(live.K - 1, Math.floor(live.lagOf(0.80))), W = 10, mv = [];
+    for (let k = lo; k <= hi; k++) {
+      let mr = 0, mi = 0; for (const h of S) { mr += h.pr[k]; mi += h.pi[k]; } mr /= S.length; mi /= S.length;
+      let ar = 0, ai = 0, e = 0, c = 0; const qr = [], qi = [];
+      for (let j = 0; j < S.length; j++) { const dr = S[j].pr[k] - mr, di = S[j].pi[k] - mi; qr.push(dr); qi.push(di); ar += dr; ai += di;
+        if (j >= W) { ar -= qr[j - W]; ai -= qi[j - W]; } if (j >= W - 1) { e += (ar / W) ** 2 + (ai / W) ** 2; c++; } }
+      mv.push({ k, m: Math.sqrt(e / Math.max(1, c)) });
+    }
+    const out = []; for (const q of mv.sort((a, b) => b.m - a.m)) { if (out.length >= 3) break; if (out.every(o => Math.abs(o.k - q.k) >= 3)) out.push({ k: q.k, distCm: live.dist(q.k) * 100 }); }
+    return out;
   }
   // The followed echo faded (8 Dec rhythm test: twice 10–13 dB for 10–15 s while the body drifted 40 → 44 cm; the weak echo read as noise,
   // 34 s without a whole breath each time). When it has been ≥ 6 dB below its own last 20 s for 2 s and a neighbour within ~3 cm is still
