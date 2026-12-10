@@ -19,7 +19,7 @@
     for (let i = 0; i < n; i++) { const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half); while (b < hi) s += x[++b]; while (a < lo) s -= x[a++]; o[i] = s / (hi - lo + 1); } return o; }
 
   const FS = 60;   // the frames (≈30 a second, uneven) are put on an even 60 Hz grid
-  const isFinger = (r, g) => r > 40 && g < 0.75 * r && r < 254.5;   // a lit fingertip: strongly red, not black, not clipped white
+  const isFinger = (r, g) => r > 40 && g < 0.85 * r && r < 254.5;   // a lit fingertip: red, not black, not clipped white (10 Dec: a camera's white balance had already made it only ~0.72 green/red)
 
   // one continuous stretch of frames → even grid, pulse wave (up = more blood), its rise rate
   function wave(T, R) {
@@ -27,10 +27,27 @@
     const x = new Float64Array(n); let j = 0;
     for (let i = 0; i < n; i++) { const t = t0 + i * 1000 / FS; while (j < T.length - 2 && T[j + 1] < t) j++; const u = Math.max(0, Math.min(1, (t - T[j]) / Math.max(1e-6, T[j + 1] - T[j]))); x[i] = R[j] + u * (R[j + 1] - R[j]); }
     const base = movAvg(x, Math.round(0.75 * FS)), p = Float64Array.from(x, (v, i) => -(v / Math.max(1, base[i]) - 1));   // relative dip in red; slow exposure drift removed
-    const y = filtfilt(p, [biquad('hp', 0.5, FS), biquad('lp', 4, FS), biquad('lp', 4, FS)]), d = new Float64Array(n);
+    // orientation from 0.5–8 Hz (the beat's fast phase, ~0.1 s, needs the higher harmonics – at 4 Hz it became a symmetric bump);
+    // beats are then timed on 0.5–5 Hz (less noise)
+    const y8 = filtfilt(p, [biquad('hp', 0.5, FS), biquad('lp', 8, FS)]), d = new Float64Array(n);
+    for (let i = 1; i < n - 1; i++) d[i] = (y8[i + 1] - y8[i - 1]) * FS / 2;
+    // which way is the beat? Each beat has a fast phase (the blood arriving, ~0.1 s) and a slow one: the steepest slopes belong to the fast
+    // phase. Textbook: the light dips fast. A camera's own exposure/colour control can turn that round (10 Dec: the red rose fast and fell
+    // slowly – read the wrong way up, the beats were timed on the slow phase: 41% clean, 103/min for ~100). Turn the wave so the fast phase rises.
+    const U = [], D = []; for (let a = 0; a + FS <= n; a += FS / 2) { let mx = -Infinity, mn = Infinity; for (let i = a; i < a + FS; i++) { if (d[i] > mx) mx = d[i]; if (d[i] < mn) mn = d[i]; } U.push(mx); D.push(-mn); }
+    const up = med(U), down = med(D);   // the steepest rise vs the steepest fall in each second, typical over the stretch (a few jolts can't decide it)
+    const flipped = down > 1.15 * up, skew = up / Math.max(1e-30, down);   // skew > 1: the fast phase rises (as analysed)
+    let y = filtfilt(p, [biquad('hp', 0.5, FS), biquad('lp', 5, FS), biquad('lp', 5, FS)]); if (flipped) y = y.map(v => -v);
     for (let i = 1; i < n - 1; i++) d[i] = (y[i + 1] - y[i - 1]) * FS / 2;
-    return { t0, y, d };
+    // how clearly it repeats at a heart-like interval (0.33–1.5 s): picks the colour that carries the pulse, not just the bigger wiggle
+    const step = 2, v = []; for (let i = 0; i < n; i += step) v.push(y[i]); const vm = v.reduce((a, q) => a + q, 0) / v.length; for (let i = 0; i < v.length; i++) v[i] -= vm;
+    const e0 = v.reduce((a, q) => a + q * q, 0) || 1e-30; let rep = 0;
+    for (let L = Math.round(0.33 * FS / step); L <= Math.min(Math.round(1.5 * FS / step), v.length >> 1); L++) { let sm = 0; for (let i = 0; i + L < v.length; i++) sm += v[i] * v[i + L]; rep = Math.max(rep, sm / e0); }
+    return { t0, y, d, flipped, skew, rep };
   }
+  // the clearer of the two colours: through the finger the torch's red usually carries the pulse; when the camera has balanced the colours
+  // (10 Dec: green/red 0.72), green can carry twice as much. 'Clearer' = repeats more clearly at a heart-like interval.
+  const bestWave = (T, R, G) => { const a = wave(T, R), b = G ? wave(T, G) : null; if (a) a.ch = 'red'; if (b) b.ch = 'green'; return !b || (a && a.rep >= b.rep) ? a : b; };
   // beats in one stretch: each heartbeat's steepest rise (local max of the slope, ≥ 0.33 s apart, tall enough against the last 3 s)
   function beatsIn(w) {
     const { t0, d } = w, n = d.length, out = [], gap = Math.round(0.33 * FS), half = Math.round(1.5 * FS);
@@ -79,8 +96,8 @@
       const out = []; let cur = null;
       for (let i = 0; i < this.T.length; i++) {
         const t = this.T[i]; if (!this.F[i] || (cur && t - cur.T[cur.T.length - 1] > 500)) { if (cur) out.push(cur); cur = null; if (!this.F[i]) continue; }
-        if (!cur) cur = { start: t, T: [], R: [] };
-        if (t - cur.start >= this.settle * 1000) { cur.T.push(t); cur.R.push(this.R[i]); }
+        if (!cur) cur = { start: t, T: [], R: [], G: [] };
+        if (t - cur.start >= this.settle * 1000) { cur.T.push(t); cur.R.push(this.R[i]); cur.G.push(this.G[i]); }
       }
       if (cur) out.push(cur); return out.filter(s => s.T.length > 10);
     }
@@ -90,19 +107,20 @@
       const o = { finger: f, bright: r, clipped: r >= 254.5, dark: r < 40, notRed: r >= 40 && g >= 0.75 * r, good: this.goodSeconds(), need: this.need, settling: f && this.onSince !== null && n && this.T[n - 1] - this.onSince < this.settle * 1000 };
       o.done = o.good >= this.need;
       const S = this.stretches(), s = S[S.length - 1];
-      if (s && f) { const k0 = Math.max(0, s.T.findIndex(t => t >= s.T[s.T.length - 1] - 12000)), w = wave(s.T.slice(k0), s.R.slice(k0));
+      if (s && f) { const k0 = Math.max(0, s.T.findIndex(t => t >= s.T[s.T.length - 1] - 12000)), w = bestWave(s.T.slice(k0), s.R.slice(k0), s.G.slice(k0));
         if (w) { const b = beatsIn(w).filter(q => q.r > 0.6).map(q => q.t), rr = []; for (let i = 1; i < b.length; i++) rr.push(b[i] - b[i - 1]); const m = med(rr.filter(v => v > 333 && v < 1500)); if (rr.length >= 4 && m) o.hr = 60000 / m;
           const k = Math.max(0, w.y.length - 5 * FS); o.wave = Array.from(w.y.slice(k)); o.waveBeats = b.filter(t => t >= w.t0 + k * 1000 / FS).map(t => (t - w.t0) / 1000 - k / FS); } }
       return o;
     }
     result() {
       const S = this.stretches(), beats = [], rr = [];   // rr: { t, ms, ok }
-      for (const s of S) { const w = wave(s.T, s.R); if (!w) continue; const b = beatsIn(w);
+      const how = [];   // per stretch: which colour, and whether the wave was turned round
+      for (const s of S) { const w = bestWave(s.T, s.R, s.G); if (!w) continue; how.push(w.ch + (w.flipped ? ' (turned)' : '')); const b = beatsIn(w);
         for (let i = 0; i < b.length; i++) { beats.push(b[i].t); if (i) rr.push({ t: b[i].t, ms: b[i].t - b[i - 1].t, shape: Math.min(b[i].r, b[i - 1].r) }); } }
-      const good = this.goodSeconds(), o = { seconds: good, beats, rr, n: rr.length, frames: this.T.map((t, i) => [t, this.R[i], this.G[i]]) };
+      const good = this.goodSeconds(), o = { seconds: good, beats, rr, n: rr.length, how: how.join(' '), frames: this.T.map((t, i) => [t, this.R[i], this.G[i]]) };
       if (rr.length < 8) { o.quality = 'unclear'; return o; }
       // clean intervals: a plausible length and within 20% of the median of their neighbours (a missed or extra beat breaks that)
-      for (let i = 0; i < rr.length; i++) { const nb = rr.slice(Math.max(0, i - 4), i + 5).map(q => q.ms), m = med(nb); rr[i].ok = rr[i].ms > 333 && rr[i].ms < 1500 && Math.abs(rr[i].ms - m) < 0.2 * m && rr[i].shape > 0.7; }   // both beats shaped like a beat
+      for (let i = 0; i < rr.length; i++) { const nb = rr.slice(Math.max(0, i - 4), i + 5).map(q => q.ms), m = med(nb); rr[i].ok = rr[i].ms > 333 && rr[i].ms < 1500 && Math.abs(rr[i].ms - m) < 0.2 * m && rr[i].shape > 0.6; }   // both beats shaped like a beat (real beats vary more than synthetic ones: 0.6)
       const ok = rr.filter(q => q.ok); o.clean = ok.length / rr.length;
       if (ok.length < 8) { o.quality = 'unclear'; return o; }
       o.hr = 60000 / med(ok.map(q => q.ms));
@@ -110,7 +128,7 @@
       const dd = []; for (let i = 1; i < rr.length; i++) if (rr[i].ok && rr[i - 1].ok && rr[i].t - rr[i].ms === rr[i - 1].t) dd.push(rr[i].ms - rr[i - 1].ms);
       if (dd.length >= 6) o.rmssd = Math.sqrt(mean(dd.map(v => v * v)));
       o.shape = med(rr.map(q => q.shape));   // typical match to the average beat: low = noisy pulse, the variability is then overstated
-      o.quality = ok.length >= 20 && o.clean >= 0.8 && o.shape >= 0.85 ? 'good' : ok.length >= 12 && o.clean >= 0.6 ? 'rough' : 'unclear';
+      o.quality = ok.length >= 20 && o.clean >= 0.8 && o.shape >= 0.8 ? 'good' : ok.length >= 12 && o.clean >= 0.5 ? 'rough' : 'unclear';
       // breathing from the pulse (experimental): the heart speeds up on each breath in and slows on each breath out, so the beat-to-beat
       // rate swings at the breathing rate. Rough over 40 s; kept to compare with the sonar.
       const tt = ok.map(q => q.t), hrs = ok.map(q => 60000 / q.ms);

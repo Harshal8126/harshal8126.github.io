@@ -462,7 +462,8 @@ class Coach {
         this.lockId = 'own'; this.lockK = best.k; this.lockDist = best.distCm; this.lockT = t; this.trkState = null; this._resetSignal();
         this.probation = t; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null; this.chal.clear(); this.chalGood = {}; this.chalAfter = t + 60;
         if (this.base && (this.phase === P.LISTEN || this.phase === P.MIRROR)) { this.base = null; this.phase = P.LISTEN; }
-        this.ev(t, `a clearer breathing echo at ${best.distCm.toFixed(0)} cm (rhythm ${Math.round(100 * best.r.conf)}% clear, was ${Math.round(100 * curConf)}% at ${from.toFixed(0)} cm) – following it instead`); }
+        this.ev(t, `a clearer breathing echo at ${best.distCm.toFixed(0)} cm (rhythm ${Math.round(100 * best.r.conf)}% clear, was ${Math.round(100 * curConf)}% at ${from.toFixed(0)} cm) – following it instead`);
+        p = null; }   // the old person must not pull the echo back below (10 Dec: 'following 18 cm' – but _follow put it back on 55 cm at once)
     }
     if (p && (this.phase === P.OPEN || this.phase === P.LISTEN || this.phase === P.MIRROR) && this.breaths.length >= 5 && !this._steady()) {
       const c = ppl.filter(q => q.id !== p.id && q.state === 'breathing' && q.R * q.ppMm > 1.5 * (p.R || 0) * (p.ppMm || 0))[0];
