@@ -73,8 +73,9 @@ the single echo cannot tell the phone's own movement from breathing. That needs 
 or still echoes at other distances, which move only when the phone moves).
 
 **Your real travel test:**
-1. Record sessions while travelling, phone near you. Note roughly how fast you breathe (e.g. 16).
-2. `node dump.js trip.jsonl --rate 16 trip*.csv` (one rate per command; run it again for sessions at another rate).
+1. In the app, type your usual rate in **Your usual breath rate** (e.g. 16) before starting, and record while travelling with the
+   phone near you. The live panel shows whether the model agrees (within 20%) and how often so far; **Save CSV** keeps the rate.
+2. `node dump.js trip.jsonl trip*.csv` – CSVs with a typed rate are labelled with it automatically (`--rate 16` overrides, or labels older CSVs).
 3. `python3 score.py trip.jsonl` – how often the model shows a rate and agrees with yours.
 4. With several trips: `python3 gen.py syn 0 1000 && node dump.js syn.jsonl syn/*.json` (and travel ones: `gen.py trav 7000 7200 --travel`,
    `cat` the dumps together), then `python3 finetune.py trip.jsonl --syn syn.jsonl` and copy `breath-model-ft.json` only if the verdict

@@ -19,10 +19,12 @@ function load(f) {
     const first = {}; rows.forEach((r, e) => { if (r && r.ph === 'guiding' && first[r.c] === undefined) first[r.c] = e; });
     truth = rows.map((r, e) => { if (!r || r.ph !== 'guiding' || e - first[r.c] < 42) return null; for (let q = e - 31; q <= e; q++) if (!rows[q] || rows[q].ph !== 'guiding' || rows[q].c !== r.c) return null; return r.g > 0 ? r.g : null; });
   }
-  return { beeps, truth, app };
+  // a usual rate typed in the app before the session ('# rough rate: 16/min'): a rough label for every window, unless calibration gave real ones
+  const rl = L.find(l => l.startsWith('# rough rate:')), rm = rl && rl.match(/([\d.]+)\/min/), rough = rm ? +rm[1] : null;
+  return { beeps, truth, app, rough };
 }
 function run(f, every = 2) {
-  const { beeps, truth, app, meta } = load(f), lambda = 0.0185, k2mm = -lambda / (4 * Math.PI) * 1000;
+  const { beeps, truth, app, meta, rough } = load(f), lambda = 0.0185, k2mm = -lambda / (4 * Math.PI) * 1000;
   const coach = new CoachM.Coach({ lengthS: 720, targetRate: 6 }), live = { lambda, every: 0.32, mode: 'near', tracker: { people: [] }, result: { slots: [] }, dist: k => k * 0.0036 };   // dist: metres per distance step, as the sonar page (the coach's movement checks ask for it)
   let lastS = -1, nextDump = 30; const rows = [];
   for (const b of beeps) {
@@ -32,11 +34,12 @@ function run(f, every = 2) {
     coach.onCycle({ t: b.t, pr, pi }, live);
     if (Math.floor(b.t) !== lastS) { lastS = Math.floor(b.t); const st = coach.tick(b.t);
       if (lastS >= nextDump) { nextDump = lastS + every;
-        rows.push({ e: lastS, x: mlFeatures(coach.sig, coach.ampSig, b.t).map(v => +v.toFixed(4)), rn: st.rateNow, rc: st.rateConf || 0, why: st.rateWhy || '', y: truth ? truth[lastS] : undefined, app: app ? app[lastS] : undefined }); } }
+        rows.push({ e: lastS, x: mlFeatures(coach.sig, coach.ampSig, b.t).map(v => +v.toFixed(4)), rn: st.rateNow, rc: st.rateConf || 0, why: st.rateWhy || '', y: truth ? truth[lastS] : (rough || undefined), ...(!truth && rough ? { ys: 'rough' } : {}), app: app ? app[lastS] : undefined }); } }
   }
   return { rows, meta };
 }
 // node dump.js out.jsonl session*.csv                    features (+ calibration labels, if any)
+// CSVs saved with "Your usual breath rate" filled in carry that rate already and are labelled with it (ys: 'rough').
 // node dump.js out.jsonl --rate 16 session*.csv          rough-rate labels: you breathed at about 16/min in these sessions
 //   (your usual rate while still is fine; every window gets y=16, ys='rough', and finetune.py treats it as a loose label)
 if (require.main === module) { const a = process.argv.slice(2), out = a.shift(); let rough = null; const ri = a.indexOf('--rate');

@@ -83,6 +83,7 @@
       <label>Voice prompts <select id="voice"><option value="en" selected>English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option><option value="off">Chime only</option></select></label>
     </div>
     <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="showLive" checked> show live breathing on the session screen – rate every second and the breath wave (for testing)</label>
+    <label class="muted" style="display:block;margin:4px 0">Your usual breath rate <input id="roughRate" type="number" inputmode="numeric" min="3" max="42" step="1" placeholder="e.g. 16" style="width:4.5em"> /min – optional, for testing the model: the live panel shows whether it agrees with you (within 20%), and Save CSV keeps the rate as a rough label for training. Leave empty if you don't know it.</label>
     <details><summary>Sonar settings</summary>
       <div class="row">
         <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option></select></label>
@@ -1550,6 +1551,9 @@ document.addEventListener('visibilitychange', () => { if (running && document.vi
 
 try { const v = localStorage.getItem('breathe.showLive'); if (v !== null) $('showLive').checked = v === '1'; } catch (e) { }
 $('showLive').addEventListener('change', () => { try { localStorage.setItem('breathe.showLive', $('showLive').checked ? '1' : '0'); } catch (e) { } });
+try { const v = localStorage.getItem('breathe.roughRate'); if (v) $('roughRate').value = v; } catch (e) { }
+$('roughRate').addEventListener('change', () => { try { localStorage.setItem('breathe.roughRate', $('roughRate').value); } catch (e) { } });
+function roughRate() { const v = +$('roughRate').value; return $('roughRate').value !== '' && v >= 3 && v <= 42 ? v : null; }   // the rate the user typed, or null
 function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; $('pulse').style.display = 'none'; }
 const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (performance.now() < duckUntil ? 0.35 : 1);   // quieter while a prompt is spoken   // with the beep (0.62) the speaker stays below full scale
 
@@ -1652,7 +1656,7 @@ async function start(calib = false, plan = null) {
   volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; quietSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
-  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
+  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; ROUGH = roughRate(); roughTally = { at: -1, shown: 0, agree: 0 }; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   paramTimer = setInterval(step, 100);
 }
@@ -1810,6 +1814,7 @@ const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(
 const LIVE_LIGHT = { ml: '#f47230', line: '#257de0', rate: [37, 125, 224], guide: '#00b894', dots: '#8a8a8a', grid: '#ececec', text: '#666', br: 'rgba(37,125,224,0.12)', mv: 'rgba(244,114,48,0.20)', bz: 'rgba(244,114,48,0.8)', q: 'rgba(120,120,120,0.12)' };
 const STATE_WORD = { breathing: 'breathing', still: 'no breathing movement', moving: 'moving – measuring paused', settling: 'settling after movement', lost: 'echo lost', busy: 'moving a little – measuring through it', 'followed directly': 'followed directly', unclear: 'rhythm unclear', none: 'not found yet' };
 let liveRateAt = -1;
+let ROUGH = null, roughTally = { at: -1, shown: 0, agree: 0 };   // the usual rate typed before the session, and how often the model agreed with it
 function cvPrep(cv) {
   if (!cv) return null; const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return null;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
@@ -1874,6 +1879,9 @@ function liveBox(st) {
   const q = st.locked ? c._quality() : Infinity; if (Number.isFinite(q)) sub.push(q < CFG_Q ? `breaths only ${q.toFixed(1)}× the noise – weak: phone closer to your chest helps` : `breaths ${q.toFixed(1)}× the noise`);
   if (st.pacerRate && (st.phase === 'guiding' || st.phase === 'releasing')) sub.push(`guide ${st.pacerRate.toFixed(1)}/min`);
   if (st.ml) sub.push(st.ml.shown ? `model (test) ${st.ml.rate.toFixed(1)}/min, ${Math.round(100 * st.ml.conf)}% sure` : `model (test): not sure`);
+  if (ROUGH && st.ml) { const e = Math.floor(st.e), ok = st.ml.shown && Math.abs(st.ml.rate / ROUGH - 1) <= 0.2;
+    if (e !== roughTally.at) { roughTally.at = e; if (st.ml.shown) { roughTally.shown++; if (ok) roughTally.agree++; } }
+    sub.push(`your ${ROUGH}/min: ${st.ml.shown ? (ok ? 'model agrees' : 'model differs') : 'model quiet'}${roughTally.shown ? ` (agreed ${Math.round(100 * roughTally.agree / roughTally.shown)}% of ${roughTally.shown} s shown)` : ''}`); }
   $('liveSub').textContent = sub.join(' · ');
   $('liveSonar').textContent = sonarView;
   drawWave($('liveWave'), c, LIVE_DARK);
@@ -2140,6 +2148,7 @@ $('csvBtn').onclick = () => {
   if (!coach) return; const L = [], s = coach.summary || {};
   L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ` (sonar; depths in mm; a beep every ${(live && live.every ? live.every : coach.every).toFixed(3)} s${coach.every < 0.3 ? ' – faster test option' : ''}${live && live.alt === 2 ? ' – alternating rising/falling beeps' : ''})`}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);
   if (coach.calib) L.push(`# calibration plan: ${coach.calib.map(q => `${q.silent ? (q.rate ? `on your own at ${q.rate}/min` : 'breathe naturally') : `${q.rate}/min`} for ${q.s} s`).join(', ')} – guide_rate is the pace followed (labels for the breathing model; empty while the guide is quiet)`);
+  if (ROUGH) L.push(`# rough rate: ${ROUGH}/min (typed before the session; tools/breath-model/dump.js uses it as a rough label)` + (roughTally.shown ? `; model agreed within 20% on ${roughTally.agree} of ${roughTally.shown} seconds shown` : ''));
   if (RHYTHM) { const R = coach.rhythmReport() || [], f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d);
     L.push('# rhythm test (regularity 0–100: how alike the breaths are in length, depth and shape, and how clear the rhythm is; kind: free = no guide, guided, hold = guide quiet, keep its pace)', 'step,kind,pace,seconds,breaths,rate,rate_lo,rate_hi,length_cv,depth_cv,shape,clarity,regularity,at_pace,wave_rhythm_rate,model_rate,dist_cm,too_few_breaths,small_movement_share');
     for (const o of R) L.push([o.step, o.kind, o.pace ?? '', o.s, o.n, f(o.rate), f(o.lo), f(o.hi), f(o.cvT, 3), f(o.cvD, 3), f(o.shape, 3), f(o.clarity, 3), o.lock ?? '', f(o.atPace, 3), f(o.rnRate), f(o.mlRate), f(o.dist, 0), o.few ? 1 : 0, f(o.busy)].join(',')); }
