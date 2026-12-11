@@ -6,7 +6,9 @@ const CoachM = grab('breathe.html', 'coach'), { mlFeatures } = CoachM;   // the 
 function load(f) {
   if (f.endsWith('.json')) { const j = JSON.parse(fs.readFileSync(f, 'utf8')); return { beeps: j.t.map((t, i) => ({ t, raw: j.raw[i], db: j.db[i], k: 80 })), truth: j.truth, meta: j.meta }; }
   const L = fs.readFileSync(f, 'utf8').split('\n'), i = L.findIndex(l => l.startsWith('# breathing echo, each beep')); const beeps = [];
-  if (i >= 0) for (const l of L.slice(i + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','); beeps.push({ t: +p[0], raw: +p[1], db: +p[9], k: +p[10] }); }
+  if (i >= 0) for (const l of L.slice(i + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(',');
+    // the live app follows the averaged body echoes (group_mm), not the single echo (raw_mm): replay that, so training sees what the app sees
+    const g = p[11] !== undefined && p[11] !== '' ? +p[11] : null; beeps.push({ t: +p[0], raw: g !== null && isFinite(g) ? g : +p[1], db: +p[9], k: +p[10] }); }
   // the app's own live rate at the time (from the per-second log), for reference
   const j = L.findIndex(l => l.startsWith('# each second')), hdr = L[j + 1].split(','), app = {};
   for (const l of L.slice(j + 2)) { if (!l.trim() || l.startsWith('#')) break; const p = l.split(','), r = Object.fromEntries(hdr.map((h, k) => [h, p[k]])); app[+r.time_s] = r.rate_now ? +r.rate_now : null; }
@@ -21,12 +23,12 @@ function load(f) {
 }
 function run(f, every = 2) {
   const { beeps, truth, app, meta } = load(f), lambda = 0.0185, k2mm = -lambda / (4 * Math.PI) * 1000;
-  const coach = new CoachM.Coach({ lengthS: 720, targetRate: 6 }), live = { lambda, every: 0.32, mode: 'near', tracker: { people: [] }, result: { slots: [] } };
+  const coach = new CoachM.Coach({ lengthS: 720, targetRate: 6 }), live = { lambda, every: 0.32, mode: 'near', tracker: { people: [] }, result: { slots: [] }, dist: k => k * 0.0036 };   // dist: metres per distance step, as the sonar page (the coach's movement checks ask for it)
   let lastS = -1, nextDump = 30; const rows = [];
   for (const b of beeps) {
     if (lastS < 0) coach.tick(0);
     coach.lockId = 'own'; coach.lockK = b.k; coach.lockDist = b.k * 0.36;
-    const a = b.raw / k2mm, m = Math.pow(10, b.db / 20), pr = {}, pi = {}; pr[b.k] = m * Math.cos(a); pi[b.k] = m * Math.sin(a);
+    const a = b.raw / k2mm, m = Math.pow(10, b.db / 20), pr = [], pi = []; pr[b.k] = m * Math.cos(a); pi[b.k] = m * Math.sin(a);   // arrays like the live engine's (only the followed step is filled)
     coach.onCycle({ t: b.t, pr, pi }, live);
     if (Math.floor(b.t) !== lastS) { lastS = Math.floor(b.t); const st = coach.tick(b.t);
       if (lastS >= nextDump) { nextDump = lastS + every;
