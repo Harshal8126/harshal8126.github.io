@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiet the ringing</title>
+<script src="theme.js"></script>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --accent: #1a7f37; --line: #dddddd;
+          --btn: #ffffff; --btnLine: #888888; --track: #e6e8eb; --link: #1a5fb4; }
+  :root[data-theme=dark] { color-scheme: dark; --surface: #1b1e22; --bg: #111316; --text: #e4e7ea; --text2: #9aa4ae; --accent: #238636; --line: #2d3238;
+          --btn: #24282d; --btnLine: #4b535c; --track: #2d3238; --link: #79b8ff; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-size: 17px; max-width: 640px; }
+  a { color: var(--link); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .top select { font-size: 13px; padding: 2px; color: var(--text2); background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+  h1 { font-size: 21px; margin: 4px 0 8px; }
+  h2 { font-size: 19px; margin: 6px 0 10px; }
+  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin: 10px 0; }
+  .muted { color: var(--text2); font-size: 14px; }
+  button { font-size: 18px; padding: 14px 16px; border: 1px solid var(--btnLine); border-radius: 12px; background: var(--btn); color: var(--text); width: 100%; margin: 6px 0; }
+  button.main { background: var(--accent); color: #fff; border: none; font-weight: 600; font-size: 20px; padding: 18px; }
+  button.small { width: auto; font-size: 15px; padding: 8px 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .grid2 button { margin: 0; }
+  input[type=range] { width: 100%; height: 36px; }
+  .scale { display: flex; justify-content: space-between; font-size: 13px; color: var(--text2); }
+  .big { font-size: 44px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; margin: 8px 0; }
+  .bar { height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; margin: 10px 0; } .bar div { height: 100%; width: 0; background: var(--accent); }
+  #orb { width: 160px; height: 160px; margin: 16px auto; border-radius: 50%; background: radial-gradient(circle, rgba(90,160,230,0.75) 0%, rgba(60,110,170,0.3) 50%, rgba(20,40,70,0) 72%);
+         transform: scale(0.55); transition: transform 0.25s linear; }
+  #say { text-align: center; font-size: 22px; font-weight: 600; min-height: 1.3em; }
+  label.opt { display: flex; gap: 10px; align-items: center; margin: 8px 0; font-size: 16px; }
+  label.opt input { width: 22px; height: 22px; flex: none; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; } td { padding: 4px 6px 4px 0; border-bottom: 1px solid var(--line); }
+  .scr { display: none; }
+</style>
+</head>
+<body>
+<div class="top"><h1>Quiet the ringing</h1><select id="themeSel" aria-label="Light or dark"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
+
+<!-- HOME -->
+<div id="home" class="scr">
+  <div class="box">
+    <div>One minute of soft sound can leave your ringing quieter for a while afterwards – often a minute or two, sometimes longer.</div>
+    <div class="muted" style="margin-top:6px">You never have to guess the pitch of your ringing. Each time, the app plays a slightly different sound and measures how long the quiet lasts. After a few sessions it knows which sound works best for you.</div>
+    <div id="learnLine" style="margin-top:8px;font-weight:600"></div>
+    <button class="main" id="goRelief">Quiet my ringing · about 2 min</button>
+  </div>
+  <div class="box" id="histBox" style="display:none"><b>Your last sessions</b><table id="hist"></table></div>
+  <div class="muted" style="margin:10px 2px">Keep the sound comfortable – never louder than you like. Stop if it hurts or the ringing gets louder. If ringing is new, only in one ear, beats with your pulse, or came with sudden hearing loss or dizziness, see a doctor. A relaxation experiment, not a medical device.</div>
+  <div class="muted" style="margin:10px 2px"><a href="breathe.html">← Breathe with sound</a> · <a href="#" id="resetLink">Start learning again</a></div>
+</div>
+
+<!-- BEFORE -->
+<div id="before" class="scr">
+  <div class="box"><h2>How loud is your ringing now?</h2>
+    <div class="big" id="befVal">5</div>
+    <input id="bef" type="range" min="0" max="10" value="5">
+    <div class="scale"><span>0 · silent</span><span>10 · very loud</span></div>
+  </div>
+  <div class="box">
+    <label class="opt"><input type="checkbox" id="breathOn" checked> Breathe with it – slow, the sound swells on each breath out</label>
+    <label class="opt" id="buzzOpt"><input type="checkbox" id="buzzOn"> Hold the phone – it buzzes gently with the sound</label>
+  </div>
+  <button class="main" id="startRelief">Start · 1 minute of sound</button>
+  <button id="beforeBack" class="small">Back</button>
+</div>
+
+<!-- PLAYING -->
+<div id="play" class="scr">
+  <div class="box">
+    <div id="orb"></div>
+    <div id="say">Listen</div>
+    <div class="bar"><div id="playBar"></div></div>
+    <div style="margin-top:10px">Volume – keep it comfortable</div>
+    <input id="vol" type="range" min="5" max="100" value="45">
+    <div class="scale"><span>softer</span><span>louder</span></div>
+    <div class="muted" style="text-align:center">The sound stops by itself after 1 minute.</div>
+    <button id="playStop" class="small">Stop</button>
+  </div>
+</div>
+
+<!-- QUIET TIMER -->
+<div id="quiet" class="scr">
+  <div class="box"><h2>Sit quietly and listen</h2>
+    <div>Is your ringing softer? Tap the button when it is <b>back to how it was</b>.</div>
+    <div class="big" id="quietClock">0:00</div>
+    <button class="main" id="quietBack">It's back</button>
+    <button id="quietNone">It didn't change</button>
+  </div>
+</div>
+
+<!-- AFTER -->
+<div id="after" class="scr">
+  <div class="box"><h2>How loud is your ringing now?</h2>
+    <div class="big" id="aftVal">5</div>
+    <input id="aft" type="range" min="0" max="10" value="5">
+    <div class="scale"><span>0 · silent</span><span>10 · very loud</span></div>
+    <button class="main" id="aftOk">Save</button>
+  </div>
+</div>
+
+<!-- RESULT + SOFT COVER SOUND -->
+<div id="result" class="scr">
+  <div class="box"><h2 id="resTitle"></h2><div id="resMsg"></div></div>
+  <div class="box"><b>Keep a soft sound on?</b>
+    <div class="muted">Softer than your ringing, so you still hear a little of it. Pick what feels best – people differ a lot here.</div>
+    <div class="grid2" style="margin-top:8px"><button id="coverRain">Soft rain</button><button id="coverHiss">Soft hiss</button></div>
+    <div id="coverCtl" style="display:none">
+      <input id="coverVol" type="range" min="1" max="100" value="50">
+      <div class="scale"><span>softer</span><span>louder</span></div>
+      <button id="coverStop">Stop the sound</button>
+    </div>
+  </div>
+  <button class="main" id="resAgain">Another minute of sound</button>
+  <button id="resHome">Done</button>
+</div>
+
+<script>
+Theme.picker(document.getElementById('themeSel'));
+const $ = id => document.getElementById(id);
+const KEY = 'tinnitus.v1';
+const MAX_GAIN = 0.5;   // hard cap on any sound's gain, before the limiter
+// The sounds the app learns between, by effect only – the person is never asked about pitch.
+// 0 = a broad hiss (1.5–9 kHz), which covers most people's ringing; the others are third-octave bands.
+const ARMS = [0, 4000, 6000, 8000, 2000];
+const TRIES = 2;   // tries of each sound before the app settles on the best
+let P = load();    // { vol 0..1, hist: [{t, hz, before, after, quiet, breath, buzz}] }
+
+function load() { try { return Object.assign({ hist: [], vol: 0.45 }, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { return { hist: [], vol: 0.45 }; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) { } }
+function show(id) { for (const el of document.querySelectorAll('.scr')) el.style.display = el.id === id ? 'block' : 'none'; window.scrollTo(0, 0); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const hzText = hz => !hz ? 'broad hiss' : (hz / 1000) + ' kHz hiss';
+const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+// ---------- learning which sound works, from what each session did ----------
+// score of one session: seconds of quiet afterwards, plus 15 s for each point the ringing dropped
+const scoreOf = h => (h.quiet || 0) + 15 * ((h.before ?? 0) - (h.after ?? 0));
+function armStats() {
+  return ARMS.map(hz => { const H = P.hist.filter(h => h.hz === hz); return { hz, n: H.length, mean: H.length ? H.reduce((s, h) => s + scoreOf(h), 0) / H.length : -Infinity }; });
+}
+function nextArm() {
+  const S = armStats(), learning = S.filter(s => s.n < TRIES).sort((a, b) => a.n - b.n);
+  if (learning.length) return learning[0].hz;           // still learning: each sound in turn, round after round
+  const best = S.slice().sort((a, b) => b.mean - a.mean);
+  return Math.random() < 0.2 ? best[1].hz : best[0].hz;  // mostly the best; now and then the runner-up, in case things change
+}
+function bestArm() { const S = armStats().filter(s => s.n >= TRIES); return S.length === ARMS.length ? S.sort((a, b) => b.mean - a.mean)[0] : null; }
+
+// ---------- audio ----------
+let ac = null, out = null, whiteBuf = null, pinkBuf = null;
+async function audio() {
+  if (!ac) {
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    const lim = ac.createDynamicsCompressor();   // safety limiter: nothing gets through loud
+    lim.threshold.value = -12; lim.knee.value = 6; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.2;
+    out = ac.createGain(); out.gain.value = 1; out.connect(lim); lim.connect(ac.destination);
+    const n = ac.sampleRate * 4;
+    whiteBuf = ac.createBuffer(1, n, ac.sampleRate); pinkBuf = ac.createBuffer(1, n, ac.sampleRate);
+    const w = whiteBuf.getChannelData(0), p = pinkBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < n; i++) {
+      const x = Math.random() * 2 - 1; w[i] = x * 0.5;
+      b0 = 0.99765 * b0 + x * 0.0990460; b1 = 0.96300 * b1 + x * 0.2965164; b2 = 0.57000 * b2 + x * 1.0526913;
+      p[i] = (b0 + b1 + b2 + x * 0.1848) * 0.11;
+    }
+  }
+  if (ac.state !== 'running') await ac.resume();
+  return ac;
+}
+function voice(nodes, g) {
+  return {
+    set(v, t = 0.3) { const now = ac.currentTime; g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.linearRampToValueAtTime(Math.min(MAX_GAIN, Math.max(0, v)), now + t); },
+    stop(t = 0.6) { this.set(0, t); setTimeout(() => { for (const n of nodes) { try { if (n.stop) n.stop(); } catch (e) { } try { n.disconnect(); } catch (e) { } } }, t * 1000 + 100); },
+  };
+}
+// a hiss: a third-octave band around hz, or (hz 0) a broad hiss from 1.5 to 9 kHz
+function hiss(hz, level, fade = 1.5) {
+  const src = ac.createBufferSource(); src.buffer = whiteBuf; src.loop = true;
+  const nodes = [src]; let last = src;
+  if (hz) { const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = hz; bp.Q.value = 4.3; last.connect(bp); last = bp; nodes.push(bp); }
+  else { const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1500; const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000; last.connect(hp); hp.connect(lp); last = lp; nodes.push(hp, lp); }
+  const boost = ac.createGain(); boost.gain.value = hz ? 3 : 1;   // a narrow band keeps less of the noise's power
+  const g = ac.createGain(); g.gain.value = 0; last.connect(boost); boost.connect(g); g.connect(out); nodes.push(boost, g);
+  src.start(); const v = voice(nodes, g); v.set(level, fade); return v;
+}
+function rain(level) {
+  const src = ac.createBufferSource(); src.buffer = pinkBuf; src.loop = true;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5000;
+  const g = ac.createGain(); g.gain.value = 0; src.connect(lp); lp.connect(g); g.connect(out); src.start();
+  const v = voice([src, lp, g], g); v.set(level, 2); return v;
+}
+const volGain = x => MAX_GAIN * x * x;   // slider 0..1 → gain (squared: finer control at the soft end)
+let live = [];
+function stopAll() { for (const v of live) v.stop(0.4); live = []; if (navigator.vibrate) navigator.vibrate(0); }
+
+// ---------- home ----------
+function home() {
+  stopAll();
+  const S = armStats(), tried = S.reduce((s, a) => s + Math.min(a.n, TRIES), 0), need = ARMS.length * TRIES, b = bestArm();
+  $('learnLine').textContent = b ? 'Your best sound so far: ' + hzText(b.hz) + '.' : P.hist.length ? 'Learning your sound: ' + tried + ' of ' + need + ' sessions.' : '';
+  const H = P.hist.slice(-6).reverse();
+  $('histBox').style.display = H.length ? '' : 'none';
+  $('hist').innerHTML = '<tr><td class="muted">When</td><td class="muted">Sound</td><td class="muted">Quiet for</td><td class="muted">Ringing</td></tr>' + H.map(h => {
+    const d = new Date(h.t);
+    return `<tr><td>${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</td><td>${hzText(h.hz)}</td><td>${h.quiet ? mmss(h.quiet) : '–'}</td><td>${h.before} → ${h.after}</td></tr>`;
+  }).join('');
+  show('home');
+}
+$('resetLink').onclick = e => { e.preventDefault(); if (confirm('Forget what the app learned and start again?')) { P.hist = []; save(); home(); } };
+
+// ---------- one session: 1 minute of sound, then measure the quiet ----------
+const RELIEF_SEC = 60, IN = 4, OUTB = 6;   // breath guide: 6 breaths a minute (4 s in, 6 s out)
+let run = null;
+$('goRelief').onclick = () => beforeScreen();
+$('buzzOpt').style.display = navigator.vibrate ? '' : 'none';
+$('bef').oninput = () => $('befVal').textContent = $('bef').value;
+$('aft').oninput = () => $('aftVal').textContent = $('aft').value;
+$('beforeBack').onclick = () => home();
+function beforeScreen() { stopAll(); $('befVal').textContent = $('bef').value; show('before'); }
+const pulses = sec => Array(Math.round(sec * 10)).fill(0).map((_, i) => i % 2 ? 60 : 40);   // 10 soft buzzes a second
+
+$('startRelief').onclick = async () => {
+  await audio(); stopAll();
+  const breath = $('breathOn').checked, buzz = $('buzzOn').checked && !!navigator.vibrate, hz = nextArm();
+  $('vol').value = Math.round(P.vol * 100);
+  const peak = () => Math.min(MAX_GAIN, volGain(P.vol));
+  const v = hiss(hz, peak()); live.push(v);
+  run = { t: Date.now(), hz, before: +$('bef').value, breath, buzz, stopped: false, phase: '' };
+  $('vol').oninput = () => { P.vol = $('vol').value / 100; save(); v.set(run.phase === 'in' ? peak() * 0.6 : peak(), 0.15); };
+  show('play');
+  $('say').textContent = breath ? '' : 'Listen';
+  if (!breath && buzz) navigator.vibrate(pulses(RELIEF_SEC));
+  const t0 = performance.now();
+  while (!run.stopped) {
+    const t = (performance.now() - t0) / 1000; if (t >= RELIEF_SEC) break;
+    $('playBar').style.width = (100 * t / RELIEF_SEC) + '%';
+    if (breath && t > 1.5) {
+      const c = (t - 1.5) % (IN + OUTB), phase = c < IN ? 'in' : 'out';
+      const full = phase === 'in' ? c / IN : 1 - (c - IN) / OUTB;   // 0..1, for the orb
+      $('orb').style.transform = 'scale(' + (0.55 + 0.45 * full) + ')';
+      if (phase !== run.phase) {
+        run.phase = phase;
+        $('say').textContent = phase === 'in' ? 'Breathe in…' : 'Breathe out, slowly…';
+        v.set(phase === 'in' ? peak() * 0.6 : peak(), phase === 'in' ? IN * 0.8 : 1.2);   // the sound swells on the breath out
+        if (buzz) navigator.vibrate(phase === 'out' ? pulses(OUTB) : 0);
+      }
+    }
+    await sleep(100);
+  }
+  stopAll(); $('orb').style.transform = 'scale(0.55)';
+  if (run.stopped) { home(); return; }
+  quietTimer();
+};
+$('playStop').onclick = () => { if (run) run.stopped = true; };
+
+let qTimer = null;
+function quietTimer() {
+  const t0 = Date.now(); show('quiet'); $('quietClock').textContent = '0:00';
+  const done = q => { clearInterval(qTimer); run.quiet = q; $('aft').value = Math.max(0, run.before - (q ? 2 : 0)); $('aftVal').textContent = $('aft').value; show('after'); };
+  qTimer = setInterval(() => { const s = (Date.now() - t0) / 1000; $('quietClock').textContent = mmss(s); if (s >= 600) done(600); }, 250);
+  $('quietBack').onclick = () => done(Math.round((Date.now() - t0) / 1000));
+  $('quietNone').onclick = () => done(0);
+}
+$('aftOk').onclick = () => {
+  run.after = +$('aft').value;
+  P.hist = P.hist.concat([{ t: run.t, hz: run.hz, before: run.before, after: run.after, quiet: run.quiet, breath: run.breath, buzz: run.buzz }]).slice(-80);
+  save();
+  $('resTitle').textContent = run.quiet ? 'Quieter for ' + mmss(run.quiet) : 'No quiet spell this time';
+  const b = bestArm();
+  $('resMsg').textContent = 'Ringing ' + run.before + ' → ' + run.after + ' (out of 10). ' +
+    (b ? 'Your best sound so far is the ' + hzText(b.hz) + '.' : run.quiet ? 'The app is still learning which sound suits you best.' : 'That happens with some sounds – next time the app tries a different one.');
+  $('coverCtl').style.display = 'none';
+  show('result');
+};
+
+// ---------- soft cover sound (partial masking, the person's own pick) ----------
+function cover(kind) {
+  stopAll(); $('coverCtl').style.display = '';
+  const b = bestArm(), hz = b ? b.hz : 0;
+  const g = () => Math.min(MAX_GAIN, volGain(P.vol) * 0.6 * ($('coverVol').value / 50));   // softer than the 1-minute sound
+  live.push(kind === 'rain' ? rain(g() * 1.6) : hiss(hz, g(), 2));
+  $('coverVol').oninput = () => { if (live[0]) live[0].set(kind === 'rain' ? g() * 1.6 : g(), 0.2); };
+}
+$('coverRain').onclick = async () => { await audio(); cover('rain'); };
+$('coverHiss').onclick = async () => { await audio(); cover('hiss'); };
+$('coverStop').onclick = () => { stopAll(); $('coverCtl').style.display = 'none'; };
+$('resAgain').onclick = () => beforeScreen();
+$('resHome').onclick = () => home();
+
+home();
+</script>
+</body>
+</html>
