@@ -347,7 +347,7 @@ function acAt(S, lag) {
 // buffers counted in beeps were sized for one beep every 0.32 s; with faster beeps (test option) they keep the same length in seconds
 let BEEPS_K = 1; const nB = n => Math.round(n * BEEPS_K);
 class EchoTrack {
-  constructor(k) { this.k = k; this.prevA = null; this.off = 0; this.rawPrev = null; this.rep = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.steps = []; this.rolls = []; this.clean = []; this.bigUntil = -1e9; this.rhythm = null; }
+  constructor(k) { this.k = k; this.prevA = null; this.off = 0; this.rawPrev = null; this.rep = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.amp = []; this.steps = []; this.rolls = []; this.clean = []; this.bigUntil = -1e9; this.rhythm = null; }
   push(t, re, im, lmm, k2mm) {
     const a = Math.atan2(im, re); if (this.prevA === null) { this.prevA = a; this.off = 0; }
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
@@ -362,6 +362,7 @@ class EchoTrack {
     const dt = this.lastT === null ? 0.32 : Math.max(1e-3, t - this.lastT); this.lastT = t;
     this.slow += (1 - Math.exp(-dt / CFG.hpTau)) * (this.rep - this.slow); this.lpv += (1 - Math.exp(-dt / CFG.lpTau)) * ((this.rep - this.slow) - this.lpv);
     this.sig.push({ t, v: this.lpv, m: t < this.bigUntil }); while (this.sig.length && this.sig[0].t < t - 45) this.sig.shift();
+    this.amp.push({ t, v: 20 * Math.log10(Math.hypot(re, im) + 1e-12), m: t < this.bigUntil }); while (this.amp.length && this.amp[0].t < t - 45) this.amp.shift();   // echo strength, for the breathing-rate model
     return { raw, step, roll, thr, jumped, busy, big };
   }
 }
@@ -406,14 +407,21 @@ class Coach {
     }
     const lastEnd = this.breaths.length ? this.breaths[this.breaths.length - 1].t + this.breaths[this.breaths.length - 1].T : this.lockT ?? t;
     const rhythmOk = this.rn && this.rn.rate !== null && this.rn.conf >= 0.45 && t - (this.rnAt ?? -1e9) < 3;
-    if (rhythmOk) this.lastRhythmT = t;
+    const mlOk = this.ml && this.ml.shown && t - (this.rnAt ?? -1e9) < 3;   // the model reading this echo surely also counts as a breathing rhythm (keeps an echo it found)
+    if (rhythmOk || mlOk) this.lastRhythmT = t;
+    if (rhythmOk) this.lastScriptT = t;
+    if (this.probation && this.lockBy === 'model' && t - (this.mlTallyAt ?? -1e9) >= 1 && this.sig.length && t - this.sig[0].t >= 25) {   // once the model has a full window of this echo
+      this.mlTallyAt = t; this.mlTally.n++; if (mlOk) this.mlTally.shown++; }
     if (rhythmOk && this.lockId !== null) this.lastGood = { distCm: this.lockDist, rate: this.rn.rate, t };
-    const drop = why => { this.ev(t, why); if (this.lockK !== null) this.tried[this.lockK] = t; this.lockId = null; this.lockK = null; this.state = 'none'; this.probation = null; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null; this.rn = null; this._resetSignal(); };
+    const drop = why => { this.ev(t, why); this.lockBy = null; if (this.lockK !== null) this.tried[this.lockK] = t; this.lockId = null; this.lockK = null; this.state = 'none'; this.probation = null; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null; this.rn = null; this._resetSignal(); };
     if (this.lockId !== null && this.weakSince !== null && this.weakSince !== undefined && t - this.weakSince > 10) drop('your echo went faint – you may have moved away');
     if (this.lockId === 'own') {
       const same = ppl.find(q => this.lockK !== null && Math.abs(q.k - this.lockK) <= 3);
       if (same) { this.lockId = same.id; p = same; this.probation = null; }   // the sonar sees them again at the same distance
-      else if (this.probation && t - this.probation > 60) { if (t - (this.lastRhythmT ?? -1e9) < 40) this.probation = null; else drop('that echo had no steady breathing rhythm – looking again'); }
+      else if (this.probation && t - this.probation > 60) {
+        // an echo the model found must keep reading as breathing: at least 40% of the first minute (made-up scenes: a fidgeting hand 17%, the chest 77%), or the rhythm check agreeing
+        const keep = this.lockBy === 'model' ? this.mlTally.n > 0 && this.mlTally.shown / this.mlTally.n >= 0.4 || t - (this.lastScriptT ?? -1e9) < 40 : t - (this.lastRhythmT ?? -1e9) < 40;
+        if (keep) this.probation = null; else drop(this.lockBy === 'model' ? 'the model stopped reading breathing on that echo – looking again' : 'that echo had no steady breathing rhythm – looking again'); }
       else if (!this.probation && t - lastEnd > 40 && t - (this.lastRhythmT ?? Math.max(this.lockT ?? t, t - 30)) > 30) drop('lost the breathing echo');
     }
     if (this.lockId === null) {
@@ -439,15 +447,22 @@ class Coach {
         for (const c of this.cands.values()) {
           if (t - c.seen > 10) { this.cands.delete(c.k); continue; }
           if (t - c.since < 20) continue;
-          const r = rhythmOf(c.track.sig, 5); c.r = r; const ok = r.rate !== null && r.conf >= 0.5 && r.rate >= 4 && r.rate <= 30 && r.sd >= 0.15;   // a real rhythm, and it moves like a chest
+          const r = rhythmOf(c.track.sig, 5); c.r = r; const rOk = r.rate !== null && r.conf >= 0.5 && r.rate >= 4 && r.rate <= 30 && r.sd >= 0.15;   // a real rhythm, and it moves like a chest
+          // the breathing-rate model reads each echo too: it can hear breathing under movement the rhythm check rejects (11 Dec: the script needs a still scene)
+          c.ml = null; if (this.mlModel && this.unit !== '°' && c.track.sig.length >= 20 && (c.track.amp || []).length >= 20) { try { const o = mlPredict(this.mlModel, mlFeatures(c.track.sig, c.track.amp, t)), sd = mlGrid(c.track.sig, t).sd || 0;
+            c.ml = { ...o, sd, shown: o.conf >= 0.6 && o.none < 0.5 && o.rate !== null && o.rate >= 4 && o.rate <= 30 && sd >= 0.1 }; } catch (e) { c.ml = null; } }
+          // a steady pace, check after check: drifting hands or curtains can look sure for a moment, but their 'rate' wanders
+          const mSure = !!(c.ml && c.ml.shown), mOk = mSure && c.mlPrev != null && Math.abs(Math.log(c.ml.rate / c.mlPrev)) < Math.log(1.15); c.mlPrev = mSure ? c.ml.rate : null;
+          const ok = rOk || mOk, rate = mOk && (!rOk || c.ml.conf >= r.conf) ? c.ml.rate : rOk ? r.rate : null; c.by = !ok ? null : rate === r.rate && rOk ? 'rhythm' : 'model'; c.rate = rate;
           this.candGood[c.k] = ok ? (this.candGood[c.k] || 0) + 1 : 0;
-          c.score = !ok ? 0 : r.conf * (lg && Math.abs(c.distCm - lg.distCm) <= 12 ? 1.3 : 1) * (lg && Math.abs(Math.log(r.rate / lg.rate)) < Math.log(1.4) ? 1.2 : 1);
+          const ur = this.usualRate, nearUsual = ur && rate ? Math.abs(Math.log(rate / ur)) : null;   // the usual rate typed before the session: breaks ties, never decides alone
+          c.score = !ok ? 0 : Math.max(rOk ? r.conf : 0, mOk ? c.ml.conf : 0) * (lg && Math.abs(c.distCm - lg.distCm) <= 12 ? 1.3 : 1) * (lg && Math.abs(Math.log(rate / lg.rate)) < Math.log(1.4) ? 1.2 : 1) * (nearUsual === null ? 1 : nearUsual < Math.log(1.2) ? 1.25 : nearUsual > Math.log(1.5) ? 0.8 : 1);
           if (ok && this.candGood[c.k] >= 3 && (!best || c.score > best.score)) best = c;
         }
-        if (best) { this.lockId = 'own'; this.lockK = best.k; this.lockDist = best.distCm; this.lockT = t; this.noLockSince = null; this.trkState = null; this._resetSignal();
+        if (best) { this.lockId = 'own'; this.lockK = best.k; this.lockDist = best.distCm; this.lockT = t; this.noLockSince = null; this.trkState = null; this._resetSignal(); this.lockBy = best.by; this.mlTally = { n: 0, shown: 0 };
           this.cands.clear(); this.candGood = {}; this.probation = t; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null;
           if (this.base && (this.phase === P.LISTEN || this.phase === P.MIRROR)) { this.base = null; this.phase = P.LISTEN; }
-          this.ev(t, `found your breathing at ${best.distCm.toFixed(0)} cm while you move (${best.r.rate.toFixed(0)}/min, rhythm ${Math.round(100 * best.r.conf)}% clear)`); }
+          this.ev(t, best.by === 'model' ? `found your breathing at ${best.distCm.toFixed(0)} cm by the model (${best.rate.toFixed(0)}/min, ${Math.round(100 * best.ml.conf)}% sure)` : `found your breathing at ${best.distCm.toFixed(0)} cm while you move (${best.r.rate.toFixed(0)}/min, rhythm ${Math.round(100 * best.r.conf)}% clear)`); }
       }
     } else { this.noLockSince = null; if (this.cands.size) { this.cands.clear(); this.candGood = {}; } }
     // a clearer echo elsewhere? The first echo found is often not the best one: found while someone was still settling, or a farther path to the upper
@@ -470,7 +485,7 @@ class Coach {
       }
       if (best) { const from = this.lockDist;
         this.lockId = 'own'; this.lockK = best.k; this.lockDist = best.distCm; this.lockT = t; this.trkState = null; this._resetSignal();
-        this.probation = t; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null; this.chal.clear(); this.chalGood = {}; this.chalAfter = t + 60;
+        this.probation = t; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null; this.chal.clear(); this.chalGood = {}; this.chalAfter = t + 60; this.lockBy = 'rhythm';
         if (this.base && (this.phase === P.LISTEN || this.phase === P.MIRROR)) { this.base = null; this.phase = P.LISTEN; }
         this.ev(t, `a clearer breathing echo at ${best.distCm.toFixed(0)} cm (rhythm ${Math.round(100 * best.r.conf)}% clear, was ${Math.round(100 * curConf)}% at ${from.toFixed(0)} cm) – following it instead`);
         p = null; }   // the old person must not pull the echo back below (10 Dec: 'following 18 cm' – but _follow put it back on 55 cm at once)
@@ -1602,7 +1617,7 @@ async function start(calib = false, plan = null) {
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode, alt });
   sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs, CALIB ? len + 60 : 125);
   live.motionQuery = motionQuery;
-  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, every, ...coachOpts }); coach.mlModel = ML_MODEL;   // breathing-rate model, test mode: shown and logged only
+  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, every, ...coachOpts }); coach.mlModel = ML_MODEL; coach.usualRate = roughRate();   // breathing-rate model: shown and logged, and it helps search nearby echoes for you (usual rate breaks ties)
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
     if (beepLog.length > 6000 * Math.max(1, 0.32 / every)) beepLog.shift();

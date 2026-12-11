@@ -81,5 +81,20 @@ or still echoes at other distances, which move only when the phone moves).
    `cat` the dumps together), then `python3 finetune.py trip.jsonl --syn syn.jsonl` and copy `breath-model-ft.json` only if the verdict
    and another trip agree.
 
+**The model helps find you** (11 Dec 2026): when the sonar page finds no one breathing (it needs a still scene), the coach already
+follows up to 6 strong echoes at 15–80 cm. Each one is now read by the model every second as well as by the rhythm check; an echo counts
+when the model reads it surely (shown, 4–30/min, moving ≥ 0.1 mm) at a steady pace (within 15% of the last second's), three checks in a
+row. The surest echo wins; the usual rate typed before the session only breaks ties (×1.25 within 20%, ×0.8 beyond 50%). An echo the
+model found must read as breathing in ≥ 40% of its first minute (or the rhythm check must agree), else it is dropped.
+`search_test.js` replays made-up scenes (a person from `gen.py`, a fidgeting hand, a still wall), 100 sessions:
+
+| | first echo picked is you | time on you | time on the hand | first pick (median) |
+|---|---|---|---|---|
+| rhythm check only | 42% | 48% | 23% | 36 s |
+| with the model | 70% | 60% | 24% | 32 s |
+
+Per second, the model reads the person 63% of the time (rhythm check 31%) and the fake hand 14% (17%). The hand is made up: the coach's
+own filtering makes it look much like breathing, so real hands may fool it less or more. Your phone is the real test.
+
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
 → copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on hand-labelled real windows; `cal_eval.py <dump.jsonl> [session CSVs]` scores calibration sessions (with the CSVs: only windows where the person was following). Fine-tuning: add new labelled sessions to the dump and retrain.
