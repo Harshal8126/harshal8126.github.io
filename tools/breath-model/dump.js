@@ -25,7 +25,9 @@ function load(f) {
 }
 function run(f, every = 2) {
   const { beeps, truth, app, meta, rough } = load(f), lambda = 0.0185, k2mm = -lambda / (4 * Math.PI) * 1000;
-  const coach = new CoachM.Coach({ lengthS: 720, targetRate: 6 }), live = { lambda, every: 0.32, mode: 'near', tracker: { people: [] }, result: { slots: [] }, dist: k => k * 0.0036 };   // dist: metres per distance step, as the sonar page (the coach's movement checks ask for it)
+  // beep spacing from the beeps themselves (0.32 s standard, 0.04 s = 25 a second): the coach sizes its buffers by it, as in the app
+  const dts = beeps.slice(1, 400).map((b, i) => b.t - beeps[i].t).sort((p, q) => p - q), beepEvery = dts.length ? Math.max(0.02, Math.round(dts[dts.length >> 1] * 1000) / 1000) : 0.32;
+  const coach = new CoachM.Coach({ lengthS: 720, targetRate: 6, every: beepEvery }), live = { lambda, every: beepEvery, mode: 'near', tracker: { people: [] }, result: { slots: [] }, dist: k => k * 0.0036 };   // dist: metres per distance step, as the sonar page (the coach's movement checks ask for it)
   let lastS = -1, nextDump = 30; const rows = [];
   for (const b of beeps) {
     if (lastS < 0) coach.tick(0);

@@ -1749,11 +1749,14 @@ function checkAndAsk(st, e) {
       return;
     } else if (deafSince !== null) { deafSince = null; if ((promptN.deaf || 0) + (promptN.deafVol || 0)) { chime(true); $('prompt').textContent = ''; coach.ev(coach.lastTickT, 'the sonar hears itself again'); } }
     // heard, but quietly: at about 40 dB few echoes rise above the noise and the chest is often missed (6 Dec: 40–42 dB, found late or never) – usually the speaker's own volume
-    if (sig < 50 && e > 8) {
+    // the bar depends on the beep speed: faster beeps overlap the room's echoes of the previous beep, so 'above noise' reads lower at the same
+    // loudness (11 Dec, full volume: 57–70 dB with a beep every 0.32 s, 35–42 dB every 0.04 s – breathing found at 34 s). 50 dB at 0.32 s → 28 at 0.04 s
+    const ev_ = live && live.every ? live.every : 0.32, fast = ev_ < 0.3, quietBar = fast ? 50 - 22 * Math.log(0.32 / ev_) / Math.log(8) : 50, worked = fast && ev_ <= 0.05 ? '35–42 at full volume with 25 beeps a second' : fast ? `${Math.round(quietBar + 7)}+ at this beep speed` : '57–70';
+    if (sig < quietBar && e > 8) {
       if (quietSince === null) quietSince = e;
       if (e - quietSince >= 6 && e - (promptLast.quiet ?? promptLast.quietHp ?? -1e9) > 90 && (promptN.quiet || 0) + (promptN.quietHp || 0) < 2) {
         const ai = nativeAudioInfo(), hp = !!(ai && ai.connected && ai.connected.length); say(hp ? 'quietHp' : 'quiet');
-        coach.ev(coach.lastTickT, `beeps quiet: the phone hears them at ${sig.toFixed(0)} dB (sessions that worked: 57–70)${hp ? ' – headphones connected, so the volume buttons only reach the headphones' : ''}`);
+        coach.ev(coach.lastTickT, `beeps quiet: the phone hears them at ${sig.toFixed(0)} dB (sessions that worked: ${worked})${hp ? ' – headphones connected, so the volume buttons only reach the headphones' : ''}`);
       }
     } else if (quietSince !== null) { quietSince = null; if ((promptN.quiet || 0) + (promptN.quietHp || 0)) coach.ev(coach.lastTickT, `beeps loud enough again (${sig.toFixed(0)} dB)`); }
   }

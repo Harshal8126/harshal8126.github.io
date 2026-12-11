@@ -96,5 +96,18 @@ model found must read as breathing in ≥ 40% of its first minute (or the rhythm
 Per second, the model reads the person 63% of the time (rhythm check 31%) and the fake hand 14% (17%). The hand is made up: the coach's
 own filtering makes it look much like breathing, so real hands may fool it less or more. Your phone is the real test.
 
+**25 beeps a second** (11 Dec 2026): `python3 gen.py fast 0 300 --every 0.04` makes sessions at the app's fastest beep option; `dump.js` now
+takes the beep spacing from the beeps themselves (it always assumed 0.32 s before, which sized the coach's buffers wrongly for fast CSVs).
+`breath-model.json` is now fine-tuned on 300 such sessions (`finetune.py fast.jsonl --syn syn.jsonl`, 10 epochs, lr 1e-4). 100 test sessions each:
+
+| | 25 a second: shown / within 20% / wrong but shown | standard: shown / within 20% / wrong but shown |
+|---|---|---|
+| before | 65% / 91.2% / 5.7% | 80% / 93.3% / 5.4% |
+| after | 66% / 93.5% / 4.3% | 81% / 94.5% / 4.4% |
+
+At 25 a second more beeps are left out as movement (window 75% usable vs 84%), so the model shows a reading less often.
+The app's 'beeps quiet' warning follows the beep speed too: 50 dB at 0.32 s, 28 dB at 0.04 s (faster beeps overlap the room's echoes of the
+last beep, so 'above noise' reads ~20 dB lower at the same loudness).
+
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
 → copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on hand-labelled real windows; `cal_eval.py <dump.jsonl> [session CSVs]` scores calibration sessions (with the CSVs: only windows where the person was following). Fine-tuning: add new labelled sessions to the dump and retrain.

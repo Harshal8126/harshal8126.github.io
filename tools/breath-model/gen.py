@@ -102,13 +102,15 @@ def session(seed, dur=300.0, travel=False):
         m = (ends > e - 30) & (ends <= e)
         away = any(a <= e and e - 30 < b for a, b in aspans)
         truth.append(None if away or m.sum() < 3 else float(60 / np.median(per[m])))
-    meta = dict(seed=seed, r0=r0, r1=r1, cv=cv, depth=depth, S=S, snr=snr_db, talk=talk, moves=len(mspans), busy=len(bspans), away=aspans, holds=len(holds), travel=tmeta)
+    meta = dict(every=DT, seed=seed, r0=r0, r1=r1, cv=cv, depth=depth, S=S, snr=snr_db, talk=talk, moves=len(mspans), busy=len(bspans), away=aspans, holds=len(holds), travel=tmeta)
     return dict(t=tb.round(3).tolist(), raw=raw.round(4).tolist(), db=db.round(2).tolist(), truth=truth, meta=meta)
 
 if __name__ == '__main__':
     # python3 gen.py syn 0 1000            normal sessions
     # python3 gen.py trav 7000 7200 --travel   the same kinds of people, but the phone moves near them (hand, train, car)
+    # python3 gen.py fast 0 300 --every 0.04  beeps 25 a second (the app's fastest test option); default 0.32
     trav = '--travel' in sys.argv; args = [a for a in sys.argv if a != '--travel']
+    if '--every' in args: i = args.index('--every'); DT = float(args[i + 1]); del args[i:i + 2]
     out = args[1]; a, b = int(args[2]), int(args[3]); os.makedirs(out, exist_ok=True)
     for s in range(a, b):
         json.dump(session(s, travel=trav), open(f'{out}/s{s:04d}.json', 'w'))
