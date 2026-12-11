@@ -25,5 +25,14 @@ on real data than it should be. That is why it stays in test mode until real rec
 
 **Calibration sessions** (Calibration button in the app): the CSV says `# calibration plan`; `dump.js` then labels each window with the guide pace (whole window inside one pace, ≥10 s after it began) – real labels for testing and fine-tuning.
 
+**Clean-moment labels** (`clean_labels.js`, for real sessions with no reference sensor, e.g. busy rooms with people moving): breath rate
+changes slowly, so calm windows where the script and the model agree within 10% label themselves, and a noisy window between two calm
+windows (each at most 90 s away, agreeing within 15%) gets a rate between them. Everything else is left out – never labelled "nothing to read".
+`node clean_labels.js out.jsonl session*.csv` → rows with `y` and `ys` (`clean` / `bridge`) to add to the fine-tuning set.
+Check on the 100 held-out synthetic sessions (`node clean_labels.js --check out.jsonl syn/s09*.json`, 11 Dec 2026): 52% of windows labelled;
+calm labels 99% within 20% of the true rate, bridge labels 96% within 20% (84% within 10%); a third of the noisy windows get a bridge label;
+116 of 7,078 labels fall where the true rate is unknown. Caveat: on real data both readers can be wrong together (e.g. both doubled), so
+compare a few sessions against a calibration or contact-mode reference before trusting it fully.
+
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
 → copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on hand-labelled real windows; `cal_eval.py <dump.jsonl> [session CSVs]` scores calibration sessions (with the CSVs: only windows where the person was following). Fine-tuning: add new labelled sessions to the dump and retrain.
