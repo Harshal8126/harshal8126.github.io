@@ -1628,7 +1628,7 @@ async function start(calib = false, plan = null) {
   // therapy sound: layers → master → limiter (the app's own loudness ceiling) → two 7 kHz low-passes (keeps the sonar band clean)
   const lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter(); lp1.type = lp2.type = 'lowpass'; lp1.frequency.value = lp2.frequency.value = 7000; lp1.Q.value = lp2.Q.value = 0.7;
   const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -10; lim.knee.value = 3; lim.ratio.value = 12; lim.attack.value = 0.005; lim.release.value = 0.3;
-  master = ctx.createGain(); master.gain.value = CALIB ? 0 : therapyVol(); master.connect(lim);   // tests are silent: no bed, no music lim.connect(lp1); lp1.connect(lp2); lp2.connect(ctx.destination);
+  master = ctx.createGain(); master.gain.value = CALIB ? 0 : therapyVol(); master.connect(lim); lim.connect(lp1); lp1.connect(lp2); lp2.connect(ctx.destination);   // tests are silent: no bed, no music
   // the bed (breathes with you / the guide) → brightness filter → level → pan (rock and settle)
   const bedKind = $('bed').value, loop = buf => { const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(master); s.start(ctx.currentTime + 0.5); return { s, g }; };
   bedPan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain(); bedPan.connect(master);
