@@ -36,7 +36,12 @@ function run(f, every = 2) {
   }
   return { rows, meta };
 }
-if (require.main === module) { const [, , out, ...files] = process.argv; const o = fs.createWriteStream(out);
-  for (const f of files) { const { rows, meta } = run(f); for (const r of rows) o.write(JSON.stringify({ f: f.split('/').pop(), ...r }) + '\n'); }
+// node dump.js out.jsonl session*.csv                    features (+ calibration labels, if any)
+// node dump.js out.jsonl --rate 16 session*.csv          rough-rate labels: you breathed at about 16/min in these sessions
+//   (your usual rate while still is fine; every window gets y=16, ys='rough', and finetune.py treats it as a loose label)
+if (require.main === module) { const a = process.argv.slice(2), out = a.shift(); let rough = null; const ri = a.indexOf('--rate');
+  if (ri >= 0) { rough = +a[ri + 1]; a.splice(ri, 2); if (!(rough >= 3 && rough <= 42)) { console.error('--rate needs breaths per minute, 3-42'); process.exit(1); } }
+  const o = fs.createWriteStream(out);
+  for (const f of a) { const { rows, meta } = run(f); for (const r of rows) o.write(JSON.stringify({ f: f.split('/').pop(), ...r, ...(rough ? { y: rough, ys: 'rough' } : {}) }) + '\n'); }
   o.end(); }
 module.exports = { run, load };

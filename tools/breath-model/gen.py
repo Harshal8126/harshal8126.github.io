@@ -26,7 +26,25 @@ def breath_wave(rng, dur, r0, r1, cv, fin, pause, depth, sigh_p, hold_p, talk_sp
             h = rng.uniform(5, 15); holds.append((t, t + h)); t += h
     return d, breaths, holds
 
-def session(seed, dur=300.0):
+def travel_motion(seed, n, fs, dur):
+    """the phone moving near the person while travelling (mm, on the 50 Hz grid): hand drift, vehicle rocking,
+    engine/rail vibration and bumps. Its own random stream, so normal sessions stay exactly as before."""
+    rng = np.random.default_rng(seed + 1_000_000); tf = np.arange(n) / fs
+    sm = lambda x, s: np.convolve(x, np.ones(max(1, int(s * fs))) / max(1, int(s * fs)), 'same')
+    drift = sm(np.cumsum(rng.normal(0, 1, n)), 2.0); drift = (drift - sm(drift, 30)); drift *= np.exp(rng.uniform(np.log(0.1), np.log(8))) / (np.std(drift) + 1e-9)   # phone resting on a seat … held in a hand
+    rock = np.zeros(n)
+    for _ in range(rng.integers(1, 3)):          # train / car sway, can sit right inside the breathing band (0.2-0.7 Hz = 12-42/min)
+        f = rng.uniform(0.15, 1.2); env = 0.5 + np.abs(sm(rng.normal(0, 1, n), 10)) / 0.1
+        rock += np.exp(rng.uniform(np.log(0.05), np.log(4))) * np.clip(env / env.mean(), 0, 3) * np.sin(2 * np.pi * f * tf + rng.uniform(0, 6.3))
+    vib = rng.uniform(0.01, 0.3) * np.sin(2 * np.pi * rng.uniform(8, 24) * tf + rng.uniform(0, 6.3)) * (1 + 0.3 * rng.normal(0, 1, n))
+    bump = np.zeros(n); nb = rng.poisson(dur / 60 * rng.uniform(0.5, 6))
+    for _ in range(nb):
+        i0 = int(rng.uniform(0, dur - 3) * fs); k = np.arange(int(2.5 * fs)); i1 = min(n, i0 + len(k))
+        bump[i0:i1] += (np.exp(rng.uniform(np.log(0.3), np.log(12))) * np.exp(-k / (0.4 * fs)) * np.sin(2 * np.pi * rng.uniform(1.5, 5) * k / fs))[:i1 - i0]
+    tilt = sm(rng.normal(0, 1, n), 1.5); tilt *= rng.uniform(0.05, 0.3) / (np.std(tilt) + 1e-9)    # hand tilt changes how strong the echo is
+    return drift + rock + vib + bump, tilt, dict(drift_mm=float(np.std(drift)), rock_mm=float(np.std(rock)), bumps=int(nb))
+
+def session(seed, dur=300.0, travel=False):
     rng = np.random.default_rng(seed)
     # who and how
     r0 = float(np.clip(np.exp(rng.normal(np.log(14), 0.35)), 4, 32))
@@ -70,7 +88,10 @@ def session(seed, dur=300.0):
     Mt = M * np.exp(lp)
     tb = np.arange(rng.uniform(0, DT), dur, DT); tb = tb + rng.normal(0, 0.004, len(tb))
     tb = np.sort(np.clip(tb, 0, dur - 1e-3)); ib = np.minimum((tb * fs).astype(int), len(d) - 1)
-    z = present[ib] * Mt[ib] * np.exp(1j * (phi0 + 4 * np.pi * disp[ib] / LAM)) + S * np.exp(1j * th) + busy[ib]
+    if travel:   # the phone itself moves, so every echo it hears shifts together (the person's, the still one and busy hands)
+        pm, tilt, tmeta = travel_motion(seed, len(d), fs, dur); Mt = Mt * np.exp(tilt); turn = np.exp(1j * 4 * np.pi * pm[ib] / LAM)
+    else: turn, tmeta = 1, None
+    z = (present[ib] * Mt[ib] * np.exp(1j * (phi0 + 4 * np.pi * disp[ib] / LAM)) + S * np.exp(1j * th) + busy[ib]) * turn
     noise = (10 ** (-snr_db / 20)) * (rng.normal(size=len(tb)) + 1j * rng.normal(size=len(tb))) / np.sqrt(2)
     z = z + noise
     raw = np.unwrap(np.angle(z)) * K2MM; db = 20 * np.log10(np.abs(z) + 1e-9) - rng.uniform(22, 36)
@@ -81,11 +102,14 @@ def session(seed, dur=300.0):
         m = (ends > e - 30) & (ends <= e)
         away = any(a <= e and e - 30 < b for a, b in aspans)
         truth.append(None if away or m.sum() < 3 else float(60 / np.median(per[m])))
-    meta = dict(seed=seed, r0=r0, r1=r1, cv=cv, depth=depth, S=S, snr=snr_db, talk=talk, moves=len(mspans), busy=len(bspans), away=aspans, holds=len(holds))
+    meta = dict(seed=seed, r0=r0, r1=r1, cv=cv, depth=depth, S=S, snr=snr_db, talk=talk, moves=len(mspans), busy=len(bspans), away=aspans, holds=len(holds), travel=tmeta)
     return dict(t=tb.round(3).tolist(), raw=raw.round(4).tolist(), db=db.round(2).tolist(), truth=truth, meta=meta)
 
 if __name__ == '__main__':
-    out = sys.argv[1]; a, b = int(sys.argv[2]), int(sys.argv[3]); os.makedirs(out, exist_ok=True)
+    # python3 gen.py syn 0 1000            normal sessions
+    # python3 gen.py trav 7000 7200 --travel   the same kinds of people, but the phone moves near them (hand, train, car)
+    trav = '--travel' in sys.argv; args = [a for a in sys.argv if a != '--travel']
+    out = args[1]; a, b = int(args[2]), int(args[3]); os.makedirs(out, exist_ok=True)
     for s in range(a, b):
-        json.dump(session(s), open(f'{out}/s{s:04d}.json', 'w'))
+        json.dump(session(s, travel=trav), open(f'{out}/s{s:04d}.json', 'w'))
     print('wrote', b - a)

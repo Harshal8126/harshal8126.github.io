@@ -46,5 +46,39 @@ clean-moment labels from 70, scored on the other 30 against the true rate, the r
 looked better (96% vs 95% within 20%) because those labels favour easy stretches. Expect real gains only from real recordings,
 where the model meets something new; trust the verdict less than a calibration session.
 
+**Rough-rate labels** (11 Dec 2026): a typed rough rate is enough to train on. `node dump.js out.jsonl --rate 16 session*.csv`
+labels every window of those sessions with "about 16/min" (`ys: 'rough'`); `finetune.py` gives such rows a wide target
+(`--rough 10` = may be off by about 10%). Your usual rate while still is fine, as long as it holds for that session (15–17 is fine;
+slowing from 16 to 10 is not). Test on made-up sessions: with one rough rate per session (off by up to ~10%) the model learned
+nearly as well as from exact rates (most confident half of readings: 95% vs 99% within 20% on normal sessions; 90% vs 90% in
+busy rooms with a second person breathing nearby), and it showed a wrong rate less often. Keep a few calibration sessions
+as the final check, since they catch a rough rate that was wrong.
+
+**Travelling** (phone moving near you: on a seat, in a hand, in a train or car). `python3 gen.py trav 7000 7300 --travel` makes
+made-up sessions where the phone itself moves – hand drift, vehicle rocking (which can sit right in the breathing range), engine
+vibration, bumps, hand tilt – so every echo shifts together. Normal sessions from the same seeds are unchanged.
+`python3 score.py data.jsonl [--model a.json --model b.json]` scores models (and the current script) on any labelled dump.
+Test (11 Dec 2026, 100 made-up travel sessions, other seeds than the fine-tuning ones):
+
+| | shown | within 20% of true rate (of those shown) | wrong but shown |
+|---|---|---|---|
+| phone resting (<1 mm shake), current model | 65% | 65% | 23% |
+| phone resting, fine-tuned on 200 travel sessions with rough rates | 41% | 78% | 9% |
+| phone in hand (>1 mm), current model | 62% | 39% | 38% |
+| phone in hand, fine-tuned with rough rates | 22% | 44% | 12% |
+| normal still sessions, current → fine-tuned | 80% → 76% | 93% → 95% | 5% → 3.5% |
+
+So fine-tuning makes travel safer (it stays quiet instead of guessing) and helps when the phone rests, but with the phone in a hand
+the single echo cannot tell the phone's own movement from breathing. That needs the phone's motion cancelled first (motion sensor,
+or still echoes at other distances, which move only when the phone moves).
+
+**Your real travel test:**
+1. Record sessions while travelling, phone near you. Note roughly how fast you breathe (e.g. 16).
+2. `node dump.js trip.jsonl --rate 16 trip*.csv` (one rate per command; run it again for sessions at another rate).
+3. `python3 score.py trip.jsonl` – how often the model shows a rate and agrees with yours.
+4. With several trips: `python3 gen.py syn 0 1000 && node dump.js syn.jsonl syn/*.json` (and travel ones: `gen.py trav 7000 7200 --travel`,
+   `cat` the dumps together), then `python3 finetune.py trip.jsonl --syn syn.jsonl` and copy `breath-model-ft.json` only if the verdict
+   and another trip agree.
+
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
 → copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on hand-labelled real windows; `cal_eval.py <dump.jsonl> [session CSVs]` scores calibration sessions (with the CSVs: only windows where the person was following). Fine-tuning: add new labelled sessions to the dump and retrain.

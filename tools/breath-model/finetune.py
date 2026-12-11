@@ -4,7 +4,8 @@
 #
 #   python3 finetune.py real.jsonl [more.jsonl ...] [--syn syn.jsonl] [--out breath-model-ft.json] [--epochs 30] [--lr 3e-4]
 #
-# Real rows need x and y (breaths/min); rows with ys='bridge' count a little less and get a softer target.
+# Real rows need x and y (breaths/min); rows with ys='bridge' count a little less and get a softer target;
+# rows with ys='rough' (dump.js --rate) are a rough rate for the whole session and get a target as wide as --rough says.
 # Whole sessions (by file name) are held out for checking: before/after scores print at the end.
 # The app keeps using ../../breath-model.json until you copy the new file over it.
 import json, sys, base64, argparse, numpy as np
@@ -13,6 +14,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('real', nargs='+'); ap.add_argument('--syn', default=None); ap.add_argument('--base', default='../../breath-model.json')
 ap.add_argument('--out', default='breath-model-ft.json'); ap.add_argument('--epochs', type=int, default=10); ap.add_argument('--lr', type=float, default=1e-4)
 ap.add_argument('--synw', type=float, default=1.0); ap.add_argument('--synratio', type=float, default=4); ap.add_argument('--bridgew', type=float, default=0.7)
+ap.add_argument('--rough', type=float, default=10, help="how far off (in %%) a typed rough rate (ys='rough') may be")
 ap.add_argument('--hold', type=float, default=0.2, help='share of real sessions held out for checking'); ap.add_argument('--seed', type=int, default=0)
 A = ap.parse_args(); rng = np.random.default_rng(A.seed)
 
@@ -36,8 +38,9 @@ def load(files, real):
         for l in open(f):
             r = json.loads(l)
             if real and not r.get('y'): continue                      # unlabelled real windows are left out, never 'nothing to read'
-            y = r.get('y'); bridge = r.get('ys') == 'bridge'
-            X.append(r['x']); T.append(target(y, 1.0 if bridge else 0.6)); W.append(A.bridgew if bridge else 1.0); F.append(r['f']); Y.append(y)
+            y = r.get('y'); bridge = r.get('ys') == 'bridge'; rough = r.get('ys') == 'rough'
+            width = (A.rough / 100 + 0.05) / np.mean(np.diff(np.log(BINS))) if rough else 1.0 if bridge else 0.6   # in rate bins (one bin ≈ 6%)
+            X.append(r['x']); T.append(target(y, width)); W.append(A.bridgew if bridge else 1.0); F.append(r['f']); Y.append(y)
     return (np.array(X) - mean) / np.where(scale == 0, 1, scale), np.array(T), np.array(W), np.array(F), Y
 
 def forward(X, Ws, bs):
