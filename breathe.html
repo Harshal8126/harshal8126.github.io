@@ -627,7 +627,7 @@ class Coach {
     }
     bm.score = X.length >= 5 ? pct(X, 0.75) : null;
     const was = this.bodyMoving; this.bodyMoving = bm.score !== null && bm.score >= CFG.bodyMoveDb;
-    if (this.bodyMoving && !was && res.t - (this.bodyEvT ?? -1e9) > 10) { this.bodyEvT = res.t; this.ev(res.t, `something just beyond your chest moved on its own (head or arms?) – left out`); }
+    if (this.bodyMoving && !was && res.t - (this.bodyEvT ?? -1e9) > 10) { this.bodyEvT = res.t; this.ev(res.t, `you moved a little (the echoes around your chest changed) – left out`); }
   }
   // one beep of the breathing group: returns the combined step (in this echo's mm), how many echoes went into it, and whether the others
   // carried a beep where this echo itself was disturbed
@@ -1043,11 +1043,14 @@ class Coach {
     const own = !m ? null : pt[P.SILENCE] ? st(inR(pt[P.SILENCE] + 20, pt[P.CLOSE] ?? tEnd)) : pt[P.RELEASE] ? st(inR(pt[P.RELEASE] + 0.4 * this.releaseS, tEnd)) : null;
     // stillness from the per-second log (only seconds where the body was measured), after the opening
     const Lg = this.log.filter(r => r.e >= this.openS && r.state !== 'none'), mv = r => r.state === 'moving';
+    // stillness counts small movements too: 'busy' (fast small movement, measured through) and echoes just beyond the chest moving (11 Dec: moved away
+    // a little and moved the phone, yet 88% 'still' – only big moves counted; with these, 65%). Settling still waits for 30 s without a big move.
+    const mvAny = r => mv(r) || r.state === 'busy' || (r.bmv !== null && r.bmv !== undefined && r.bmv >= CFG.bodyMoveDb);
     let settle = null; for (let i = 0; i < Lg.length; i++) { const w = Lg.filter(r => r.e >= Lg[i].e && r.e < Lg[i].e + 30); if (w.length >= 25 && !w.some(mv)) { settle = Lg[i].e - this.openS; break; } }
     const after = settle === null ? [] : Lg.filter(r => r.e >= settle + this.openS), endE = Math.floor((pt[P.CLOSE] ?? tEnd) - this.t0);
     const evIn = (a, b) => this.moveEvents.filter(x => x - this.t0 >= a && x - this.t0 < b).length;
     return { base: this.base, guided: m ? st(inR(Math.max(leadStart, leadEnd - 120), leadEnd)) : null, own, ownWhere: pt[P.SILENCE] ? 'silence' : 'release',
-      settleS: settle, stillShare: after.length ? after.filter(r => !mv(r)).length / after.length : null, measuredS: Lg.length,
+      settleS: settle, stillShare: after.length ? after.filter(r => !mvAny(r)).length / after.length : null, measuredS: Lg.length,
       busyShare: Lg.length ? Lg.filter(r => r.state === 'busy').length / Lg.length : null, shifts: this.shiftN,
       movesFirst3: Lg.length ? evIn(this.openS, this.openS + 180) : null, movesLast3: Lg.length ? evIn(endE - 180, endE) : null, sighs: this.sighs.length, braceN: this.braceN,
       minPacerRate: this.minPacerRate, followPct: this.follow.length ? ok / this.follow.length : null, nBreaths: B.length, openLoop: this.openLoop, measured: this.base !== null,
@@ -2028,7 +2031,7 @@ function showSummary(s, early) {
     if (s.own) rows.push([s.ownWhere === 'silence' ? 'In the silence at the end' : 'On your own afterwards', `${s.own.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.own.fi)} · varied ${pctTxt(s.own.cv)}`]);
   }
   if (s.measured && s.measuredS > 30) {
-    rows.push(['Stillness', s.settleS === null ? 'you changed position now and then all through (no 30 s without a shift)' : `settled ${s.settleS < 5 ? 'right away' : `after ${fmt(s.settleS)}`} · no shifts ${pctTxt(s.stillShare)} of the time after that · shifts: ${s.movesFirst3} in the first 3 min, ${s.movesLast3} in the last 3`]);
+    rows.push(['Stillness', s.settleS === null ? 'you changed position now and then all through (no 30 s without a shift)' : `settled ${s.settleS < 5 ? 'right away' : `after ${fmt(s.settleS)}`} · still ${pctTxt(s.stillShare)} of the time after that (small movements count) · shifts: ${s.movesFirst3} in the first 3 min, ${s.movesLast3} in the last 3`]);
     if (s.busyShare) rows.push(['Small movements', `${pctTxt(s.busyShare)} of the time (small quick movements – breathing was measured through them)`]);
     if (s.sighs || s.braceN) rows.push(['Also noticed', [s.sighs ? `${s.sighs} sigh${s.sighs > 1 ? 's' : ''}` : '', s.braceN ? `${s.braceN} tense spell${s.braceN > 1 ? 's' : ''} (sound softened)` : ''].filter(Boolean).join(' · ')]);
   }
