@@ -106,7 +106,7 @@ takes the beep spacing from the beeps themselves (it always assumed 0.32 s befor
 | after | 66% / 93.5% / 4.3% | 81% / 94.5% / 4.4% |
 
 At 25 a second more beeps are left out as movement (window 75% usable vs 84%), so the model shows a reading less often.
-The app's 'beeps quiet' warning follows the beep speed too: 50 dB at 0.32 s, 28 dB at 0.04 s (faster beeps overlap the room's echoes of the
+Live in the app from 11 Dec 2026 (the site needed a second push to rebuild). The app's 'beeps quiet' warning follows the beep speed too: 50 dB at 0.32 s, 28 dB at 0.04 s (faster beeps overlap the room's echoes of the
 last beep, so 'above noise' reads ~20 dB lower at the same loudness).
 
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
