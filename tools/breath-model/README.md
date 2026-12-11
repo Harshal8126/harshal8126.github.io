@@ -34,5 +34,17 @@ calm labels 99% within 20% of the true rate, bridge labels 96% within 20% (84% w
 116 of 7,078 labels fall where the true rate is unknown. Caveat: on real data both readers can be wrong together (e.g. both doubled), so
 compare a few sessions against a calibration or contact-mode reference before trusting it fully.
 
+**Fine-tuning** (`finetune.py`, numpy only): starts from `breath-model.json`, keeps its input scaling, trains 10 gentle epochs on the
+labelled real windows (bridge labels count less and get a softer target) mixed with 4× as many synthetic windows so it keeps what it knew,
+then writes `breath-model-ft.json` in the same int8 format (checked: the app's `mlPredict` gives the same answers as Python).
+Whole sessions are held out; it prints before/after and a VERDICT (keep the old model if held-out accuracy drops or it answers more
+often when there is nothing to read). `python3 finetune.py labels.jsonl --syn syn.jsonl` → copy `breath-model-ft.json` over
+`breath-model.json` only if the verdict says so and a live test agrees.
+Test (11 Dec 2026, 100 harder synthetic "busy room" sessions: weaker echo, 2–3× more movement, busy hands most of the time): trained on
+clean-moment labels from 70, scored on the other 30 against the true rate, the result was about neutral – a few more seconds shown
+(51% vs 47%) at slightly lower accuracy, and equal accuracy at a stricter threshold. The held-out check against clean-moment labels
+looked better (96% vs 95% within 20%) because those labels favour easy stretches. Expect real gains only from real recordings,
+where the model meets something new; trust the verdict less than a calibration session.
+
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
 → copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on hand-labelled real windows; `cal_eval.py <dump.jsonl> [session CSVs]` scores calibration sessions (with the CSVs: only windows where the person was following). Fine-tuning: add new labelled sessions to the dump and retrain.
