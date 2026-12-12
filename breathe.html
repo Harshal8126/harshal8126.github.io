@@ -2089,6 +2089,10 @@ function showSummary(s, early) {
     if (s.busyShare) rows.push(['Small movements', `${pctTxt(s.busyShare)} of the time (small quick movements – breathing was measured through them)`]);
     if (s.sighs || s.braceN) rows.push(['Also noticed', [s.sighs ? `${s.sighs} sigh${s.sighs > 1 ? 's' : ''}` : '', s.braceN ? `${s.braceN} tense spell${s.braceN > 1 ? 's' : ''} (sound softened)` : ''].filter(Boolean).join(' · ')]);
   }
+  if (coach && !RHYTHM) {   // stillness test readings (Yoga Sutra 1.31, Gita 6.19): flame, distracted time, exhale pause – same numbers as the CSV summary
+    const F = coach.log.filter(r => r.flame !== null && r.flame !== undefined).map(r => r.flame), Z = coach.allBreaths.filter(b => !b.half && b.pz !== undefined).map(b => b.pz), dS = coach.log.filter(r => r.vik).length;
+    if (F.length) rows.push(['Flame (test)', `typical ${Coach.med(F).toFixed(2)} · best ${Math.max(...F).toFixed(2)} (0–1: still body, even breath) · distracted ${dS ? `${dS} s` : 'never'}${Z.length ? ` · pause after breathing out ${Coach.med(Z).toFixed(1)} s` : ''}`]);
+  }
   const cs = cond ? cond.summary() : null;
   if (cs && !RHYTHM) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
   const head = rh ? rh.head : s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
