@@ -21,7 +21,8 @@ import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * Pulse check: the back camera with the torch on, a fingertip over both. Each frame's mean colour (centre of the image) goes to the page
+ * Pulse check: the back camera, a fingertip over it, with the torch on or off (setTorch: the page starts with it off in a bright room and
+ * turns it on only when the room light through the finger is too weak). Each frame's mean colour (centre of the image) goes to the page
  * with the camera's own capture time, a few times a second as {"ppg":[[ms, red, green, luma], ...], "lock":bool}. The page finds the beats.
  * Exposure starts automatic; once a red fingertip has filled the frame for 1.5 s it is locked, so the camera stops chasing the pulse
  * (auto-exposure would otherwise flatten each beat). It unlocks if the finger leaves.
@@ -31,10 +32,17 @@ final class PulseCam {
 
     private final Context ctx; private final Sink sink;
     private HandlerThread th; private Handler h; private CameraDevice cam; private CameraCaptureSession sess; private ImageReader reader;
-    private Range<Integer> fps; private volatile boolean on = false; private boolean locked = false;
+    private Range<Integer> fps; private volatile boolean on = false; private boolean locked = false; private volatile boolean torch = true;
     private long t0 = -1, fingerSince = -1, lastSend = 0, offSince = -1; private final StringBuilder buf = new StringBuilder();
 
     PulseCam(Context ctx, Sink sink) { this.ctx = ctx; this.sink = sink; }
+
+    /** The torch on or off – before start() (kept for the next start) or while running. A change unlocks the exposure: the brightness jumps,
+     *  so it settles again and locks again once the fingertip has been steady for 1.5 s. */
+    void setTorch(boolean t) {
+        torch = t; Handler hh = h;
+        if (on && hh != null) hh.post(() -> { fingerSince = -1; repeat(false); });
+    }
 
     /** "" when starting (frames follow), otherwise why not. */
     synchronized String start() {
@@ -98,7 +106,7 @@ final class PulseCam {
             CaptureRequest.Builder b = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             b.addTarget(reader.getSurface());
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);   // torch needs AE "on" (not auto-flash)
-            b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+            b.set(CaptureRequest.FLASH_MODE, torch ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
             if (fps != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
             b.set(CaptureRequest.CONTROL_AE_LOCK, lock);
             b.set(CaptureRequest.CONTROL_AWB_LOCK, lock);

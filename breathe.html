@@ -153,6 +153,7 @@
     <div style="height:8px;border-radius:4px;background:var(--track);margin:8px 0;overflow:hidden"><div id="pulseBar" style="height:100%;width:0;background:var(--green)"></div></div>
     <canvas id="pulseWave" style="width:100%;height:90px;display:block"></canvas>
     <div class="muted" id="pulseNote" style="min-height:1.2em"></div>
+    <label class="muted" style="font-size:13px;display:block;margin:4px 0">Camera light: <select id="pulseLight" style="font-size:13px"><option value="auto">Auto – only when the room is too dim</option><option value="on">Always on</option><option value="off">Off – bright room or window</option></select></label>
     <div class="row"><button id="pulseSkip">Skip</button><button id="pulseRetry" style="display:none">Try again</button><button id="pulseGo" style="display:none">Continue</button></div>
   </div>
 </div>
@@ -2044,14 +2045,27 @@ function showSummary(s, early) {
   $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n') || '–';
   renderPulseSum();
 }
-// ---------- pulse check: fingertip on the back camera (torch on), before the session and after it ----------
-// The app's own camera (NativeSonar.ppgStart: capture times from the camera, exposure locked on the finger) or, in a browser, getUserMedia
-// with the torch where the browser allows it. pulse_core.js finds the beats. Results go to the summary and the CSV (also as labels for
+// ---------- pulse check: fingertip on the back camera, before the session and after it ----------
+// The app's own camera (NativeSonar.ppgStart: capture times from the camera, exposure locked on the finger) or, in a browser, getUserMedia.
+// Camera light (torch): 'auto' starts with it off – room light shining through the fingertip carries the pulse too – and turns it on when
+// the finger is too dark, or no clear pulse shows after 8 s of reading; 'on' / 'off' as chosen. (An app build from before 12 Dec has no
+// ppgTorch: its torch is always on.) pulse_core.js finds the beats. Results go to the summary and the CSV (also as labels for
 // teaching the sonar to hear the heart).
 let pulseRes = { before: null, after: null }, pulseRun = null;
 try { $('pulseOn').checked = localStorage.getItem('breathe.pulse') === '1'; } catch (e) { }
 $('pulseOn').addEventListener('change', () => { try { localStorage.setItem('breathe.pulse', $('pulseOn').checked ? '1' : '0'); } catch (e) { } });
 const NATIVE_PPG = NATIVE && typeof NativeSonar.ppgStart === 'function';
+const lightMode = () => $('pulseLight').value;
+try { const v = localStorage.getItem('breathe.pulseLight'); if (v === 'on' || v === 'off' || v === 'auto') $('pulseLight').value = v; } catch (e) { }
+$('pulseLight').addEventListener('change', () => { try { localStorage.setItem('breathe.pulseLight', lightMode()); } catch (e) { }
+  const run = pulseRun; if (run && !run.done && run.setLight && lightMode() !== 'auto') pulseLight(run, lightMode() === 'on', ''); });
+// switch the camera light; the brightness jumps, so the reading starts over
+function pulseLight(run, on, why) {
+  if (!run.setLight || run.light === on) return;
+  try { run.setLight(on); } catch (e) { return; }
+  run.light = on; run.P = new PulseCore.Pulse({ seconds: 40, settle: 4 }); run.darkSince = run.readSince = null;
+  if (why) $('pulseNote').textContent = why;
+}
 async function withPulse(go) {
   pulseRes = { before: null, after: null };
   if ($('pulseOn').checked) { pulseRes.before = await pulseCheck('before'); showSetup(); }
@@ -2083,8 +2097,14 @@ function pulseTick(run) {
   else if (st.settling) msg = 'Good – hold still, light steady touch…';
   else msg = `Reading your pulse · ${Math.max(0, Math.ceil(st.need - st.good))} s left${st.hr ? ` · ♥ ${Math.round(st.hr)}/min` : ''}`;
   $('pulseMsg').textContent = msg;
+  if (lightMode() === 'auto' && !run.light && run.setLight && !st.done) {   // auto: light on only when the room light isn't enough
+    run.darkSince = n && !st.finger && st.dark ? run.darkSince ?? el : null;
+    run.readSince = st.finger && !st.settling ? run.readSince ?? el : null;
+    if (run.darkSince !== null && el - run.darkSince > 1.5) pulseLight(run, true, 'Too dark through the finger – the camera light is now on.');
+    else if (run.readSince !== null && el - run.readSince > 8 && !st.hr) pulseLight(run, true, 'The pulse was too faint in this light – the camera light is now on.');
+  }
   drawPulseWave(st);
-  if (st.done) { run.stopCam(); clearInterval(run.tick); const r = run.res = run.P.result(); showPulseResult(run, r); }
+  if (st.done) { run.stopCam(); clearInterval(run.tick); const r = run.res = run.P.result(); r.light = run.light ? 'on' : 'off'; showPulseResult(run, r); }
   else if (el > 120 && !run.timedOut) { run.timedOut = true; $('pulseMsg').textContent = 'Couldn’t get a steady pulse.'; $('pulseNote').textContent = 'Warm hands help; rest the hand on something; touch lightly – pressing hard squeezes the blood out.'; $('pulseRetry').style.display = ''; }
 }
 function showPulseResult(run, r) {
@@ -2114,7 +2134,9 @@ function pulseCam(run) {
       if (o.err) run.err = 'Camera: ' + o.err;
       if (o.ppg) { run.err = null; push(o.ppg); } };
     run.stopCam = () => { try { NativeSonar.ppgStop(); } catch (e) { } };
-    const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) $('pulseNote').textContent = r;
+    if (typeof NativeSonar.ppgTorch === 'function') { run.light = lightMode() === 'on'; run.setLight = on => NativeSonar.ppgTorch(on); NativeSonar.ppgTorch(run.light); }
+    else run.light = true;   // an older app build: torch always on
+    const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) { $('pulseNote').textContent = r; run.setLight = null; run.light = false; }
     return;
   }
   if (NATIVE) { run.err = 'The pulse check needs the new app.'; $('pulseNote').innerHTML = `Install it from <a href="${APK_URL}">${APK_URL}</a>, or skip.`; return; }
@@ -2123,7 +2145,10 @@ function pulseCam(run) {
     if (run.done) { stream.getTracks().forEach(t => t.stop()); return; }
     const track = stream.getVideoTracks()[0], v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream;
     run.stopCam = () => { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; };
-    try { const caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.torch) await track.applyConstraints({ advanced: [{ torch: true }] }); else $('pulseNote').textContent = 'This browser can’t switch the light on – hold your fingertip over the camera facing a bright lamp or window.'; } catch (e) { }
+    run.light = false;
+    try { const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (caps.torch) { run.setLight = on => { track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => { }); }; if (lightMode() === 'on') { await track.applyConstraints({ advanced: [{ torch: true }] }); run.light = true; } }
+      else if (lightMode() !== 'off') $('pulseNote').textContent = 'This browser can’t switch the light on – hold your fingertip over the camera facing a bright lamp or window.'; } catch (e) { }
     await v.play().catch(() => { });
     const cv = document.createElement('canvas'); cv.width = 32; cv.height = 24; const g = cv.getContext('2d', { willReadFrequently: true });
     const grab = (now, meta) => { if (run.done) return;
@@ -2144,7 +2169,7 @@ function renderPulseSum() {
     const dh = a.hr - b.hr, hb = hrv(b), ha = hrv(a);
     html += `<div style="margin-top:6px">Heart rate ${dh <= -1 ? `<b>down ${Math.round(-dh)}</b> beats a minute` : dh >= 1 ? `up ${Math.round(dh)} beats a minute` : 'about the same'}`;
     if (hb !== null && ha !== null) html += ` · variability ${ha > hb * 1.1 ? `<b>up ${Math.round(100 * (ha / hb - 1))}%</b> (a calmer, more flexible rhythm)` : ha < hb * 0.9 ? `down ${Math.round(100 * (1 - ha / hb))}%` : 'about the same'}`;
-    html += '.</div><div class="muted" style="font-size:12px;margin-top:4px">One reading each, and the body changes from minute to minute – the trend over several sessions says more than one pair.</div>';
+    html += '.</div>' + (b.light && a.light && b.light !== a.light ? `<div class="muted" style="font-size:12px;margin-top:4px">The camera light was ${b.light} before and ${a.light} after – the heart rate compares fine, the variability less so.</div>` : '') + '<div class="muted" style="font-size:12px;margin-top:4px">One reading each, and the body changes from minute to minute – the trend over several sessions says more than one pair.</div>';
   }
   box.innerHTML = html;
   const btn = $('pulseAfter'); if (btn) btn.onclick = () => pulseCheck('after').then(r => { pulseRes.after = r || null; $('summary').style.display = ''; renderPulseSum(); });
@@ -2154,8 +2179,8 @@ function pulseCsv(L) {
   if (!P.length) return;
   const f = (v, d) => v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(d);
   L.push('', '# pulse checks (fingertip on the back camera; HRV = RMSSD; breath_from_pulse: the heart rate swings with each breath – experimental)',
-    'check,seconds,heart_per_min,rmssd_ms,sdnn_ms,clean,shape,quality,beats,breath_from_pulse,breath_clear,hr_swing_per_min');
-  for (const [w, r] of P) L.push([w, f(r.seconds, 1), f(r.hr, 1), f(r.rmssd, 1), f(r.sdnn, 1), f(r.clean, 2), f(r.shape, 2), r.quality, r.beats.length, f(r.breath, 1), f(r.breathClear, 2), f(r.swing, 1)].join(','));
+    'check,seconds,heart_per_min,rmssd_ms,sdnn_ms,clean,shape,quality,beats,breath_from_pulse,breath_clear,hr_swing_per_min,camera_light');
+  for (const [w, r] of P) L.push([w, f(r.seconds, 1), f(r.hr, 1), f(r.rmssd, 1), f(r.sdnn, 1), f(r.clean, 2), f(r.shape, 2), r.quality, r.beats.length, f(r.breath, 1), f(r.breathClear, 2), f(r.swing, 1), r.light || ''].join(','));
   L.push('', '# pulse beats (time from the check’s first frame, ms; rr = since the previous beat; ok = a clean interval)', 'check,time_ms,rr_ms,ok');
   for (const [w, r] of P) { const t0 = r.frames && r.frames.length ? r.frames[0][0] : 0; r.beats.forEach((t, i) => { const q = i ? r.rr[i - 1] : null; L.push([w, f(t - t0, 1), q ? f(q.ms, 1) : '', q ? (q.ok ? 1 : 0) : ''].join(',')); }); }
   L.push('', '# pulse frames (camera frame mean colour 0–255)', 'check,time_ms,red,green');

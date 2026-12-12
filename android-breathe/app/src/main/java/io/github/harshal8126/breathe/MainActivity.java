@@ -170,7 +170,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void stop() { sonar.stop(); }
 
-        /** Pulse check: back camera + torch; frames arrive as window.__ppgIn({ppg:[[ms, red, green, luma], …]}). "" = started, else why not
+        /** Pulse check: back camera (torch as ppgTorch last set, on by default); frames arrive as window.__ppgIn({ppg:[[ms, red, green, luma], …]}). "" = started, else why not
          *  (a message starting "no torch" is a warning: it still runs). */
         @JavascriptInterface public String ppgStart() {
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -181,6 +181,9 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void ppgStop() { pulse.stop(); }
+
+        /** Pulse check light: the torch on or off (call before ppgStart for the starting state, or while it runs). */
+        @JavascriptInterface public void ppgTorch(boolean on) { pulse.setTorch(on); }
 
         @JavascriptInterface public String routes() { return sonar.routes(); }
 
