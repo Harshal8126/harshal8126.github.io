@@ -220,6 +220,10 @@ const CFG = {
   followN: 3,        // breaths followed in a row before slowing further…
   tightTol: 0.10,    // …or only 2 in a row when both are within ±10%
   sighX: 1.7,        // a breath this many times the recent median depth = a sigh
+  // Stillness readings (measured and logged only – they don't change the sound yet). Yoga Sutra 1.31: restless limbs and uneven breath come with a scattered mind.
+  vikX: 1.5, vikMin: 0.15, vikMoves: 2, vikClear: 0.5,   // distracted: uneven breath (breath-length variation ≥ 1.5× your own usual and ≥ 0.15, or the waveform's rhythm
+                     // less than 50% clear) AND ≥ 2 body movements in the last 30 s – both together
+  flameTau: 5,       // s – smoothing of the flame score (0–1: how still the body is and how even the breath; Gita 6.19, a lamp that doesn't flicker)
   group: true,       // near sonar: average in other echoes of the same body that move in step (belly, chest, shoulders)
   fadeFollow: true,
   bodyMove: true,    // echoes 6–25 cm beyond the followed one moving on their own (head, shoulders) = movement (see _bodyMove)
@@ -388,7 +392,7 @@ class Coach {
     this.base = null; this.pacer = null; this.minPacerRate = null; this.fc = 0; this.nf = 0; this.backs = {}; this.ceilT = null; this.guard = false; this.bright = 1;
     this.pacHist = []; this.follow = []; this.log = []; this.events = []; this.lastLogE = -1; this.allBreaths = []; this.summary = null;
     // stillness: body-movement episodes (start times), the last moving moment, sighs, tense spells
-    this.moveEvents = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
+    this.stl = { lastT: null, flame: null, irr: null, fid: 0, pz: null, vik: false, irrHist: [] }; this.moveEvents = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
   _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; }
@@ -771,8 +775,10 @@ class Coach {
     // breathing in starts where the signal last left the bottom (10% of the breath above it) before the peak; the rest before it is the pause after breathing out
     let tIn = s0.t; const lim = this.pol * s0.v + 0.1 * depth;
     for (let i = this.sig.length - 1; i >= 0; i--) { const q = this.sig[i]; if (q.t >= pk.t) continue; if (q.t <= s0.t) break; if (this.pol * q.v <= lim) { tIn = q.t; break; } }
+    // the pause after the last breath-out (Vigyan Bhairav's gap): how long the signal rests within that same 10% of its bottom, before and after s0, until breathing in starts
+    let tRest = s0.t; for (let i = this.sig.length - 1; i >= 0; i--) { const q = this.sig[i]; if (q.t >= s0.t) continue; if (q.t < s0.t - 10 || this.pol * q.v > lim) break; tRest = q.t; }
     const Ti = pk.t - tIn, Te = T - Ti;
-    return { t: s0.t, T, Ti, Te, rate: 60 / T, depth, fi: Ti / T };
+    return { t: s0.t, T, Ti, Te, rate: 60 / T, depth, fi: Ti / T, pz: Math.max(0, tIn - tRest) };
   }
   _rebuild() { const nb = []; for (let i = 2; i < this.ext.length; i++) { const b = this._breathEndingAt(i); if (b) { if (this._inDbl(b.t + b.T)) b.half = true; nb.push(b); } } const seg = this.ext.length ? this.ext[0].t : Infinity; this.allBreaths = this.allBreaths.filter(b => b.t < seg).concat(nb); this.breaths = nb.filter(b => !b.half); }
   _inDbl(te) { return (this.dblSpans || []).some(sp => te >= sp.from && te <= (sp.to ?? Infinity)); }   // inside a stretch where the phase read every breath twice
@@ -980,14 +986,39 @@ class Coach {
     if (this.pacer && (this.phase === P.LEAD || this.phase === P.RELEASE)) { this.pacHist.push({ t, pos: this.pacerPos(t) }); while (this.pacHist.length && this.pacHist[0].t < t - 60) this.pacHist.shift(); }
     const bright = this.guard ? Math.min(this.bright, 0.8) : this.bright; if (this.guard) swell *= 0.75;
     const lb = this.breaths[this.breaths.length - 1], lastRate = lb && t - (lb.t + lb.T) < 25 ? lb.rate : null;
+    const stl = this._stillness(t);
     if (Math.floor(e) > this.lastLogE) { this.lastLogE = Math.floor(e);
       this.log.push({ e: Math.floor(e), phase: this.phase, src, pos, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, rate: lastRate, depth: lb ? lb.depth : null, state: this.state, dist: this.lockDist, pol: this.pol, polSrc: this.polSrc, fc: this.fc, nf: this.nf, guard: this.guard, bracing: this.bracing, moves: this.moveEvents.length, jit: this.jit,
-        rn: this.rn ? this.rn.rate : null, rc: this.rn ? this.rn.conf : 0, rwhy: this.rn ? this.rn.why : '', sb: lb ? t - (lb.t + lb.T) : null, ml: this.ml ? this.ml.rate : null, mlc: this.ml ? this.ml.conf : null, mln: this.ml ? this.ml.none : null, mls: this.ml ? this.ml.shown : false, cal: this.calib ? this.calibIdx : null, cs: this.calSilent, bmv: this.bm ? this.bm.score : null });
+        rn: this.rn ? this.rn.rate : null, rc: this.rn ? this.rn.conf : 0, rwhy: this.rn ? this.rn.why : '', sb: lb ? t - (lb.t + lb.T) : null, ml: this.ml ? this.ml.rate : null, mlc: this.ml ? this.ml.conf : null, mln: this.ml ? this.ml.none : null, mls: this.ml ? this.ml.shown : false, cal: this.calib ? this.calibIdx : null, cs: this.calSilent, bmv: this.bm ? this.bm.score : null, vik: stl.vik, irr: stl.irr, fid: stl.fid, flame: stl.flame, pz: stl.pz });
       if (this.log.length > 4000) this.log.shift(); }
     const known = this.lockId !== null && t - this.lastSampleT < 2, stillFor = !known ? null : this.movingNow ? 0 : t - Math.max(this.lastMoveT ?? this.lockT ?? t, this.lockT ?? -1e9);
     return { phase: this.phase, e, pos, swell, bright, src, live, pacerRate: this.pacer ? 60 / this.pacer.T : null, lastRate, state: this.state, guard: this.guard, openLoop: this.openLoop, locked: this.lockId !== null, dist: this.lockDist,
       known, moving: known && this.movingNow, stillFor, bracing: this.bracing,
-      rateNow: this.rn ? this.rn.rate : null, rateConf: this.rn ? this.rn.conf : 0, rateWhy: this.rn ? this.rn.why : '', sinceBreath: lb ? t - (lb.t + lb.T) : null, ml: this.ml };
+      rateNow: this.rn ? this.rn.rate : null, rateConf: this.rn ? this.rn.conf : 0, rateWhy: this.rn ? this.rn.why : '', sinceBreath: lb ? t - (lb.t + lb.T) : null, ml: this.ml, flame: stl.flame, distracted: stl.vik, exhalePause: stl.pz };
+  }
+  // ---- Stillness readings, once a second (test: logged and the flame score shown; the sound doesn't use them yet) ----
+  // distracted (Yoga Sutra 1.31): breath lengths uneven for you AND the body moving, both at once – either alone is ordinary life.
+  // flame (Gita 6.19): body stillness × how even the breathing is (rhythm clarity of the waveform and breath-length spread), 0–1, smoothed.
+  // pz: median pause after breathing out, last 6 breaths. Spreads are robust (median deviation), so one missed or split breath doesn't swing them,
+  // and nothing is read while the breaths are too weak against the noise (the same rule as sighs and tension).
+  _stillness(t) {
+    const S = this.stl; if (S.lastT !== null && t - S.lastT < 1) return S; const dt = S.lastT === null ? 1 : t - S.lastT; S.lastT = t;
+    const known = this.lockId !== null && t - this.lastSampleT < 2, stillFor = !known ? null : this.movingNow ? 0 : t - Math.max(this.lastMoveT ?? this.lockT ?? t, this.lockT ?? -1e9);
+    const good = known && this._quality() >= CFG.minQuality, R = this.breaths.filter(b => b.t + b.T >= t - 60).slice(-6);
+    const rcv = a => { const m = med(a); return m > 0 ? 1.4826 * med(a.map(v => Math.abs(v - m))) / m : 0; };
+    S.fid = this.moveEvents.filter(x => t - x < 30).length;
+    S.irr = good && R.length >= 4 ? rcv(R.map(b => b.T)) : null;
+    // the waveform's rhythm clarity needs no whole breaths, so it still reads while movement breaks breaths up
+    const clr = good && this.rn && this.rn.why !== 'starting' ? (this.rn.rate ? clamp(this.rn.conf, 0, 1) : 0) : null;
+    const Z = R.filter(b => b.pz !== undefined).map(b => b.pz); S.pz = Z.length >= 3 ? med(Z) : null;
+    const was = S.vik, base = S.irrHist.length >= 30 ? med(S.irrHist) : null;
+    const uneven = (S.irr !== null && S.irr >= Math.max(CFG.vikMin, base !== null ? CFG.vikX * base : 0.25)) || (clr !== null && clr < CFG.vikClear);
+    S.vik = good && uneven && S.fid >= CFG.vikMoves;
+    if (S.irr !== null && !S.vik) { S.irrHist.push(S.irr); if (S.irrHist.length > 600) S.irrHist.shift(); }   // your usual variation: from the undistracted seconds
+    if (S.vik && !was) this.ev(t, `distracted: uneven breathing (${S.irr !== null ? 'variation ' + S.irr.toFixed(2) + ', ' : ''}rhythm ${clr === null ? '–' : Math.round(100 * clr) + '% clear'}) with ${S.fid} movements in 30 s`);
+    let raw = null; if (clr !== null) { const mot = this.movingNow ? 0 : clamp((stillFor ?? 0) / 30, 0, 1), br = S.irr !== null ? Math.sqrt(clr * clamp(1 - S.irr / 0.3, 0, 1)) : clr; raw = Math.sqrt(mot * br); }
+    S.flame = raw === null ? null : S.flame === null ? raw : S.flame + (1 - Math.exp(-dt / CFG.flameTau)) * (raw - S.flame);
+    return S;
   }
   finish(t) { if (this.phase !== P.DONE) { this.phase = P.DONE; this.phaseTimes[P.DONE] = t; this.ev(t, 'stopped'); this.summary = this._summary(t); } return this.summary; }
 
@@ -1895,6 +1926,7 @@ function liveBox(st) {
   const c = coach, unit = c.unit === '°' ? '°' : 'mm', lb = c.breaths[c.breaths.length - 1];
   $('liveHead').textContent = st.rateNow ? `Breathing ${st.rateNow.toFixed(1)} /min` : st.locked ? `Breathing – ${plainWhy(st.rateWhy)}` : CONTACT ? 'Looking for breathing in the phone’s tilt…' : 'Looking for your breathing…';
   const sub = [];
+  if (st.flame !== null && st.flame !== undefined) sub.push(`flame ${st.flame.toFixed(2)}`);
   if (st.rateNow) sub.push(`rhythm ${Math.round(100 * st.rateConf)}% clear`);
   if (st.locked) { if (!CONTACT && st.dist) sub.push(`${st.dist.toFixed(0)} cm`); sub.push(STATE_WORD[st.state] || st.state); }
   if (lb && st.sinceBreath !== null && st.sinceBreath < 30) sub.push(`last whole breath ${lb.rate.toFixed(1)}/min, ${lb.depth.toFixed(2)} ${unit}`);
@@ -2206,19 +2238,21 @@ $('csvBtn').onclick = () => {
   L.push(`slowest_guide_rate,${s.minPacerRate ? s.minPacerRate.toFixed(2) : ''}`, `followed_share,${s.followPct !== null && s.followPct !== undefined ? s.followPct.toFixed(3) : ''}`, `limit_rate,${s.ceilRate ? s.ceilRate.toFixed(2) : ''}`);
   L.push(`small_movement_share,${s.busyShare !== null && s.busyShare !== undefined ? s.busyShare.toFixed(3) : ''}`, `position_shifts,${s.shifts ?? ''}`);
   L.push(`own_measured_in,${s.ownWhere || ''}`, `settle_time_s,${s.settleS ?? ''}`, `still_share_after_settling,${s.stillShare !== null && s.stillShare !== undefined ? s.stillShare.toFixed(3) : ''}`, `movements_first_3min,${s.movesFirst3 ?? ''}`, `movements_last_3min,${s.movesLast3 ?? ''}`, `sighs,${s.sighs ?? ''}`, `tense_spells,${s.braceN ?? ''}`);
+  { const F = coach.log.filter(r => r.flame !== null && r.flame !== undefined).map(r => r.flame), Z = coach.allBreaths.filter(b => !b.half && b.pz !== undefined).map(b => b.pz);
+    L.push(`flame_median,${F.length ? Coach.med(F).toFixed(3) : ''}`, `distracted_seconds,${coach.log.filter(r => r.vik).length}`, `exhale_pause_median_s,${Z.length ? Coach.med(Z).toFixed(2) : ''}`); }
   const sigAll = !CONTACT && beepLog.length ? Coach.med(beepLog.map(b => b[1] ?? 0)) : null;
   L.push(`sonar_signal_median_db,${sigAll !== null ? sigAll.toFixed(1) : ''}`, `beep_volume,${$('bvol').value}`, `voice_prompts,${$('voice').value}`, `prompts_given,${promptLog.length}`);
   if (audioInfo0) L.push(`media_volume_at_start,${audioInfo0.mediaVol}/${audioInfo0.mediaMax}`, `mic_muted,${audioInfo0.micMuted ? 1 : 0}`, `connected_outputs,"${(audioInfo0.connected || []).join(' ')}"`, `routes,"${audioInfo0.routes || ''}"`);
   const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`);
   const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);
-  L.push('', '# each second (calm 0–1: how far breath/stillness/time have come; temperature: how busy the soundscape is; rock: pendulum swing; rain, warmth, drone, bed: layer levels 0–1; still_s: seconds since the body last moved; your_rate: the last whole breath; rate_now: the rhythm of the last 15–40 s of waveform, every second, with how clear it is 0–1)',
-    'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake,rate_now,rate_now_clear,rate_now_note,since_full_breath_s,model_rate,model_sure,model_none,model_shown,calib_step,body_move_db');
+  L.push('', '# each second (calm 0–1: how far breath/stillness/time have come; temperature: how busy the soundscape is; rock: pendulum swing; rain, warmth, drone, bed: layer levels 0–1; still_s: seconds since the body last moved; your_rate: the last whole breath; rate_now: the rhythm of the last 15–40 s of waveform, every second, with how clear it is 0–1; stillness test: distracted = uneven breaths together with body movement, breath_variation = spread of the last 6 breath lengths, moves_30s, flame 0–1 = how still the body and how even the breath, exhale_pause_s = median pause after breathing out)',
+    'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake,rate_now,rate_now_clear,rate_now_note,since_full_breath_s,model_rate,model_sure,model_none,model_shown,calib_step,body_move_db,distracted,breath_variation,moves_30s,flame,exhale_pause_s');
   for (const r of coach.log) { const c = cl[r.e] || {};
     L.push([r.e, r.phase, r.src, r.pos.toFixed(3), r.live === null ? '' : r.live.toFixed(3), r.pacerRate && !r.cs ? r.pacerRate.toFixed(2) : '', r.rate ? r.rate.toFixed(2) : '', r.depth ? r.depth.toFixed(3) : '', r.state, r.dist ? r.dist.toFixed(1) : '', r.pol, r.fc, r.nf, r.guard ? 1 : 0,
       r.bracing ? 1 : 0, r.moves ?? '', c.stillFor === null || c.stillFor === undefined ? '' : c.stillFor.toFixed(0), f3(c.calm), f3(c.tau), f3(c.rock), f3(c.rain), f3(c.growth), f3(c.drone), f3(c.bed), CONTACT ? f3(r.jit) : '',
-      r.rn ? r.rn.toFixed(2) : '', r.rc ? r.rc.toFixed(2) : '', r.rwhy ? `"${r.rwhy}"` : '', r.sb === null || r.sb === undefined ? '' : r.sb.toFixed(1), r.ml ? r.ml.toFixed(2) : '', r.mlc === null || r.mlc === undefined ? '' : r.mlc.toFixed(2), r.mln === null || r.mln === undefined ? '' : r.mln.toFixed(2), r.mls ? 1 : 0, r.cal ?? '', r.bmv === null || r.bmv === undefined ? '' : r.bmv.toFixed(1)].join(',')); }
-  L.push('', '# breaths', 'start_s,length_s,in_s,out_s,rate_per_min,depth_mm');
-  for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3)].join(','));
+      r.rn ? r.rn.toFixed(2) : '', r.rc ? r.rc.toFixed(2) : '', r.rwhy ? `"${r.rwhy}"` : '', r.sb === null || r.sb === undefined ? '' : r.sb.toFixed(1), r.ml ? r.ml.toFixed(2) : '', r.mlc === null || r.mlc === undefined ? '' : r.mlc.toFixed(2), r.mln === null || r.mln === undefined ? '' : r.mln.toFixed(2), r.mls ? 1 : 0, r.cal ?? '', r.bmv === null || r.bmv === undefined ? '' : r.bmv.toFixed(1), r.vik ? 1 : 0, f3(r.irr), r.fid ?? '', f3(r.flame), r.pz === null || r.pz === undefined ? '' : r.pz.toFixed(2)].join(',')); }
+  L.push('', '# breaths', 'start_s,length_s,in_s,out_s,rate_per_min,depth_mm,pause_before_s');
+  for (const b of coach.allBreaths) L.push([(b.t - coach.t0).toFixed(2), b.T.toFixed(2), b.Ti.toFixed(2), b.Te.toFixed(2), b.rate.toFixed(2), b.depth.toFixed(3), b.pz !== undefined ? b.pz.toFixed(2) : ''].join(','));
   L.push('', '# guide decisions', 'time_s,followed,breath_vs_guide,guide_period_s'); for (const f of coach.follow) L.push([(f.t - coach.t0).toFixed(1), f.ok ? 1 : 0, f.ratio.toFixed(3), f.pacerT.toFixed(2)].join(','));
   L.push('', '# events', 'time_s,event'); for (const x of coach.events) L.push(`${x.e.toFixed(1)},"${x.text.replace(/"/g, "'")}"`);
   if (searchLog.length) { L.push('', '# while looking for breathing: what the sonar saw each second', 'time_s,seen'); for (const x of searchLog) L.push(`${x.e},"${x.text.replace(/"/g, "'")}"`); }
