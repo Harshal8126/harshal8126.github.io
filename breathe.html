@@ -74,7 +74,7 @@
       <label>Phone <select id="sonarMode"><option value="near" selected>Near you – 20–80 cm away (sonar)</option><option value="contact">On your body – no sonar, works while travelling</option><option value="room">In the room – up to 3 m (sonar)</option></select></label>
     </div>
     <div class="row">
-      <label>Sound <select id="bed"><option value="auto" selected>Garden → raga → silence</option><option value="nature">Stream and birds</option><option value="raga">Tanpura and flute (raga)</option><option value="pink">Pink noise (waves)</option><option value="tanpura">Tanpura only</option></select></label>
+      <label>Sound <select id="bed"><option value="auto" selected>Garden → raga → silence</option><option value="converge">Beat → one tone (wind down)</option><option value="nature">Stream and birds</option><option value="raga">Tanpura and flute (raga)</option><option value="pink">Pink noise (waves)</option><option value="tanpura">Tanpura only</option></select></label>
       <label>Length <select id="len"><option value="480">8 min</option><option value="720" selected>12 min</option><option value="960">16 min</option><option value="1200">20 min</option></select></label>
     </div>
     <div class="row">
@@ -1174,6 +1174,12 @@ const PHRASES = [   // stage 0 low and close to Sa · 1 middle · 2 reaching up 
   [['G', 'R', 'S'], ['R', 'G', 'R', 'S'], ['G', 'P', 'G', 'R', 'S'], ['.D', 'S', 'R', 'G', 'R', 'S'], ['R', 'G', 'P', 'G', 'R', 'S']],
   [['P', 'G', 'R', 'S'], ['D', 'P', 'G', 'R', 'S'], ['G', 'P', 'D', 'P', 'G', 'R', 'S'], ["S'", 'D', 'P', 'G', 'R', 'S'], ['P', 'D', "S'", 'D', 'P', 'G', 'R', 'S']]];
 const FLUTE_SA = 277.18, TANPURA_SA = 138.59;
+// 'Beat → one tone': a clear beat and wide swings first (they catch a busy mind), thinning out as you calm; then, on a breath-out, a sudden drop
+// (like a kirtan's end) into one hummed Sa with a 417 Hz solfeggio tone inside it (417 ≈ 3 × 139 Hz: the upper Pa, a natural overtone of Sa)
+const HUM_SA = 139, SOLF = 417, DROP_U = 0.7;
+const BEATS = u => u < 0.15 ? 8 : u < 0.3 ? 4 : u < 0.45 ? 2 : 1;   // beats per breath: 8 → 4 → 2 → 1 → none (the tempo falls as the breath slows)
+const DOVE_F = [415.8, 466.6, 554.4];   // converge: doves coo on the raga's own notes (Pa, Dha, Sa')
+const sstep = (u, a, b) => { const x = clamp((u - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
 const TOUR = [0, 2, 4, 7, 9, 12, 14, 16];   // body tour: feet → legs → belly → chest → hands → shoulders → face → crown, rising step by step
 const TOUR_NAMES = ['feet', 'legs', 'belly', 'chest', 'hands', 'shoulders', 'face', 'crown'];
 // What each test choice switches on. 'all' = everything that fits the chosen sound.
@@ -1186,15 +1192,17 @@ class Conductor {
     this.bed = o.bed || 'auto'; this.only = o.only || 'all'; this.seed = o.seed || 4242;
     const list = ONLY[this.only] === undefined ? null : ONLY[this.only]; this.on = {};
     for (const m of MODS) this.on[m] = list === null ? true : list.includes(m);
-    if (list === null) { this.on.birds = this.on.thin = this.bed === 'auto' || this.bed === 'nature'; this.on.raga = this.bed === 'auto' || this.bed === 'raga'; }
-    this.water = this.bed === 'auto' || this.bed === 'nature';
-    this.hasDrone = this.bed === 'auto' && this.on.raga;   // auto: the tanpura joins under the water when the raga starts
+    this.conv = this.bed === 'converge';
+    if (list === null) { this.on.birds = this.on.thin = this.bed === 'auto' || this.bed === 'nature' || this.conv; this.on.raga = this.bed === 'auto' || this.bed === 'raga' || this.conv; }
+    this.water = this.bed === 'auto' || this.bed === 'nature' || this.conv;
+    this.hasDrone = (this.bed === 'auto' || this.conv) && this.on.raga;   // auto: the tanpura joins under the water when the raga starts
+    this.u = 0; this.dropAt = null; this.dropE = null; this.beat = { lastAt: -1e9, k: 0, anchor: null }; this.humL = 0;   // converge: how far it has wound down (never goes back)
     this.tLast = null; this.tauS = 1; this.calm = 0; this.relQ = 1; this.rainU = 1; this.moveRun = 0; this.growth = 0; this.droneL = 0;
     this.rock = { t0: null, A: 0, done: !this.on.rock, settleS: null };
     this.tour = { i: 0, lastAt: -1e9, lastOn: -1e9, done: !this.on.tour, t0: null };
     this.phr = { lastOn: -1e9, k: 0, last: null, n: 0 };
     this.lastBreathT = -1e9; this.nSigh = 0; this.lastBloom = -1e9; this.lastSoften = -1e9; this.bellDone = false;
-    this.counts = { bird: 0, phrase: 0, tour: 0, bloom: 0, soften: 0, rewarded: 0, paused: 0 };
+    this.counts = { bird: 0, phrase: 0, tour: 0, bloom: 0, soften: 0, rewarded: 0, paused: 0, beat: 0 };
     this.sndLog = []; this.log = []; this.lastLogE = -1; this.silStart = null; this.closeStart = null;
   }
   rnd() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
@@ -1234,6 +1242,31 @@ class Conductor {
     this.calm = clamp(0.55 * (cB ?? cT) + 0.25 * cT + 0.2 * (still ?? cT), 0, 1);
     // 'temperature' (simulated annealing): a busy soundscape at first catches a busy mind; it cools – fewer, lower, sparser sounds – as you calm
     const tau = this.on.thin ? 1 - 0.85 * this.calm : 0.6; this.tauS += (1 - Math.exp(-dt / 10)) * (tau - this.tauS);
+
+    // 1b. 'Beat → one tone': how far it has wound down (your calm, or the clock: fully by 3/4 of the run at the latest) – it never goes back
+    let dropped = false;
+    if (this.conv) {
+      const uT = Math.max(this.calm, clamp(cT / 0.75, 0, 1));
+      if (uT > this.u) this.u += (1 - Math.exp(-dt / 8)) * (uT - this.u);
+      // the drop: once wound down, at the end of a breath-out, everything stops but the one tone (a last accent marks it)
+      if (this.dropAt === null && this.u >= DROP_U && (ph === 'guiding' || ph === 'releasing' || ph === 'silence')) {
+        const x = this.exhale(coach, st, t); this.dropAt = ph !== 'silence' && x && x.end > t + 0.2 && x.end < t + 10 ? x.end : t + 0.1; this.dropE = e + (this.dropAt - t);
+        cues.push({ type: 'beat', at: this.dropAt, accent: true, gain: 0.6 }); this.note(e, 'drop', 'into one tone');
+      }
+      dropped = this.dropAt !== null && t >= this.dropAt;
+      // the beat: B beats per breath, locked to the guide (or to your own breath; a steady 14/min before it is known); the first beat of each breath is the accent
+      if (this.dropAt === null && e >= openS && ph !== 'closing' && ph !== 'done') {
+        const p = coach.pacer; let T, start;
+        if (p && (ph === 'guiding' || ph === 'releasing')) { T = p.T; start = p.start; }
+        else { const B = coach.breaths.slice(-3); if (st.known && !st.moving && B.length >= 2) { T = med(B.map(b => b.T)); start = B[B.length - 1].t; } else { T = 60 / 14; if (this.beat.anchor === null) this.beat.anchor = t; start = this.beat.anchor; } }
+        let nb = BEATS(this.u); while (nb > 1 && T / nb < 0.32) nb /= 2;
+        const step = T / nb, k = Math.ceil((Math.max(t, this.beat.lastAt + 0.25) - start) / step - 1e-6), at = start + k * step;
+        if (at <= t + 0.25) {
+          const accent = ((k % nb) + nb) % nb === 0, w = 1 - 0.7 * clamp(this.u / DROP_U, 0, 1);   // wide dynamics first (strong accents, soft off-beats); both soften as it winds down
+          this.beat.lastAt = at; cues.push({ type: 'beat', at: Math.max(at, t + 0.02), accent, gain: (accent ? 1 : 0.45) * (0.35 + 0.65 * w) }); this.counts.beat++;
+        }
+      }
+    }
 
     // 2. rock and settle (Dogen: rock left and right, smaller and smaller, then sit still): the sound swings like a pendulum that comes to rest –
     //    it keeps swinging gently while you still move, and settles as you settle
@@ -1287,7 +1320,7 @@ class Conductor {
     }
 
     // 5. raga alap: on a breath-out, one phrase that falls home to Sa as the breath-out ends (slow, no beat; phrases ~ one breath long)
-    if (this.on.raga && active && !tourBusy && !st.moving) {
+    if (this.on.raga && active && !tourBusy && !st.moving && !(this.conv && this.dropAt !== null)) {
       const x = this.exhale(coach, st, t);
       if (x && x.on > this.phr.lastOn + 1 && x.on <= t + 0.6 && x.on >= t - (x.src === 'guide' ? 0.3 : 1.6)) {
         this.phr.lastOn = x.on; const k = ++this.phr.k;
@@ -1297,14 +1330,16 @@ class Conductor {
           const leadF = ph === 'guiding' ? clamp((t - coach.phaseStart) / Math.max(60, runS * 0.6), 0, 1) : 0;
           let stage = ph === 'mirroring' ? 0 : ph === 'releasing' ? (relF < 0.4 ? 1 : 0) : Math.min(2, Math.floor(2.99 * Math.max(leadF, cB ?? 0)));
           if (st.bracing || st.guard) stage = 0;
+          if (this.conv) stage = Math.min(stage, this.u < 0.3 ? 2 : this.u < 0.45 ? 1 : 0);   // converge: the phrases shrink towards Sa
           const start = Math.max(x.on, t + 0.05), span = x.end - start, maxN = Math.max(1, Math.floor((span - 0.3) / 0.85));
           let cand = []; for (let s = stage; s >= 0 && !cand.length; s--) cand = PHRASES[s].filter(q => q.length <= maxN);
+          if (this.conv && this.u > 0.55) cand = cand.filter(q => q.length <= 2);
           if (!cand.length) cand = [['S']];
           let pick = cand[Math.floor(this.rnd() * cand.length)]; if (cand.length > 1 && pick === this.phr.last) pick = cand[(cand.indexOf(pick) + 1) % cand.length]; this.phr.last = pick;
           // durations: the first note lingers, the last (Sa) lands for the end of the breath-out and fades into the breath-in
           const n = pick.length, lastD = n === 1 ? span : Math.max(0.8, 0.35 * span), w = pick.slice(0, -1).map((_, i) => (i === 0 ? 1.3 : 1) * (0.85 + 0.3 * this.rnd())), ws = w.reduce((a, b) => a + b, 0);
           const notes = pick.map((nm, i) => ({ f: FLUTE_SA * Math.pow(2, SW[nm] / 12), d: i === n - 1 ? lastD : (span - lastD) * w[i] / ws, nm }));
-          const gain = ph === 'releasing' ? 0.8 - 0.4 * relF : 1;
+          const gain = (ph === 'releasing' ? 0.8 - 0.4 * relF : 1) * (this.conv ? 1 - 0.5 * sstep(this.u, 0.4, DROP_U) : 1);
           cues.push({ type: 'phrase', at: start, notes, gain }); this.counts.phrase++; this.phr.n++; this.note(e, 'phrase', pick.join(' ') + ` (${span.toFixed(1)} s)`);
         }
       }
@@ -1312,10 +1347,10 @@ class Conductor {
 
     // 6. birds: chance per moment falls with the temperature; when cool only the low, slow doves remain (narrower pitch range, kinder to older ears)
     if (this.on.birds && e > openS - 6 && (active || ph === 'listening' || ph === 'opening')) {
-      const lam = 0.2 * Math.pow(this.tauS, 1.6) * (st.moving ? 0.5 : 1);
+      const lam = 0.2 * Math.pow(this.tauS, 1.6) * (st.moving ? 0.5 : 1) * (this.conv ? 1 - sstep(this.u, 0.05, 0.45) : 1);
       if (this.rnd() < lam * dt) {
-        const r = this.rnd(), T = this.tauS, kind = T > 0.6 ? (r < 0.4 ? 'dove' : r < 0.78 ? 'bulbul' : 'chirp') : T > 0.35 ? (r < 0.65 ? 'dove' : 'bulbul') : 'dove';
-        cues.push({ type: 'bird', at: t + 0.05 + 0.3 * this.rnd(), kind, seed: 1 + Math.floor(this.rnd() * 1e6), gain: 0.6 + 0.4 * this.rnd(), pan: (2 * this.rnd() - 1) * 0.7, dist: this.rnd() });
+        const r = this.rnd(), T = this.tauS, kind = this.conv ? 'dove' : T > 0.6 ? (r < 0.4 ? 'dove' : r < 0.78 ? 'bulbul' : 'chirp') : T > 0.35 ? (r < 0.65 ? 'dove' : 'bulbul') : 'dove';
+        cues.push({ type: 'bird', at: t + 0.05 + 0.3 * this.rnd(), kind, seed: 1 + Math.floor(this.rnd() * 1e6), gain: 0.6 + 0.4 * this.rnd(), pan: (2 * this.rnd() - 1) * 0.7, dist: this.rnd(), f: this.conv ? DOVE_F[Math.floor(this.rnd() * 3)] : undefined });
         this.counts.bird++; this.note(e, 'bird', kind);
       }
     }
@@ -1326,15 +1361,23 @@ class Conductor {
     const silF = this.silStart === null ? 1 : Math.exp(-(t - this.silStart) / 12);
     if (ph === 'closing' && !this.bellDone) {
       this.bellDone = true; const x = this.exhale(coach, st, t), at = x && x.end > t + 0.3 && x.end < t + 8 ? x.end : t + 0.5;
-      cues.push({ type: 'bell', at }, { type: 'om', at: at + 7.5, dur: 11 }); this.note(e, 'bell', x ? 'at the end of a breath-out' : '');
+      cues.push({ type: 'bell', at, f: this.conv ? SOLF : undefined }, { type: 'om', at: at + 7.5, dur: 11, f: this.conv ? HUM_SA : undefined }); this.note(e, 'bell', x ? 'at the end of a breath-out' : '');
     }
 
     // 8. layer levels
     const fadeIn = clamp(e / 25, 0, 1), mix = st.swell * st.pos + (1 - st.swell) * 0.35, br = clamp(st.bright, 0.6, 1.4);
     let bed = fadeIn * (0.3 + 0.7 * mix) * rockG * this.relQ, cut = Math.min(5000, 280 * Math.pow(2, 1 + 2.8 * mix * br)) * rockC;
-    let bub = this.water ? 0.25 + 0.75 * this.tauS : 0, rain = 0, pad = this.on.reward ? 0.55 * Math.pow(this.growth, 0.8) * (0.85 + 0.15 * mix) : 0, padCut = 350 + 900 * this.growth;
+    let hum = 0, humCut = 500, humDet = 0, solf = 0;
+    if (this.conv) {   // the loud–soft swing with the breath is wide at first and narrows; the brook narrows and darkens; the hum rises under it, then stands alone
+      const u = this.u, d = 0.85 - 0.65 * clamp(u / DROP_U, 0, 1), garden = dropped ? 0 : 1 - 0.6 * sstep(u, 0.3, DROP_U);
+      bed = fadeIn * ((1 - d) * 0.5 + d * mix) * rockG * this.relQ * garden; cut = Math.min(cut, 2600 - 1700 * sstep(u, 0.2, DROP_U));
+      const hT = dropped ? 1 : 0.45 * sstep(u, 0.35, DROP_U); this.humL += (1 - Math.exp(-dt / (dropped ? 1.5 : 6))) * (hT - this.humL);
+      const dH = dropped ? 0.15 - 0.09 * clamp((t - this.dropAt) / 90, 0, 1) : 0.4;   // after the drop it barely swings (≈ ±0.5 dB in the end) and its colour holds still (Song check: a moving colour reads as busy)
+      hum = this.humL * (1 - dH + dH * mix); humCut = dropped ? 430 + 80 * mix : 380 + 700 * mix; humDet = 0.009 * (1 - sstep(u, 0.4, DROP_U)); solf = 0.5 * this.humL * sstep(u, 0.5, DROP_U);
+    }
+    let bub = this.water ? (0.25 + 0.75 * this.tauS) * (this.conv ? (dropped ? 0 : 1 - sstep(this.u, 0.15, 0.5)) : 1) : 0, rain = 0, pad = this.on.reward ? 0.55 * Math.pow(this.growth, 0.8) * (0.85 + 0.15 * mix) : 0, padCut = 350 + 900 * this.growth;
     if (st.bracing && this.on.brace) { pad = Math.max(pad, 0.25) * 1.2; padCut = 300; }   // tense: warmer, darker
-    const droneT = this.hasDrone && (ph === 'guiding' || ph === 'releasing') ? 0.45 : 0; this.droneL += (1 - Math.exp(-dt / 8)) * (droneT - this.droneL);
+    const droneT = this.hasDrone && (ph === 'guiding' || ph === 'releasing' || (this.conv && ph === 'mirroring')) && !dropped ? 0.45 : 0; this.droneL += (1 - Math.exp(-dt / (dropped ? 2 : 8))) * (droneT - this.droneL);
     let drone = this.droneL;
     if (this.on.rain) {   // rain that clears as you settle: one twitch changes nothing; two within 20 s, or moving > 2 s, brings it back gently
       this.moveRun = st.moving ? this.moveRun + dt : 0;
@@ -1343,19 +1386,21 @@ class Conductor {
       rain = (ph === 'opening' ? clamp((e - openS + 12) / 8, 0, 1) : 1) * this.rainU * (active || ph === 'listening' || ph === 'opening' ? 1 : 0);
     }
     bub *= fadeIn * this.relQ;
-    if (ph === 'silence') { bed = Math.max(FLOOR, bed * silF); bub *= silF; pad *= silF; drone *= silF; rain = 0; }
-    if (ph === 'closing') { const c = clamp((t - this.closeStart) / (0.6 * coach.closeS), 0, 1), out = clamp((coach.L - e) / 8, 0, 1); bed = (FLOOR + 0.07 * c) * out; cut = 500 + 700 * c; bub = this.water ? 0.15 * c * out : 0; pad = 0; drone = 0; rain = 0; }
-    if (ph === 'done') { bed = bub = pad = drone = rain = 0; }
-    const lv = { bed, cut, pan, bub, drone, rain, pad, padCut };
+    if (this.conv) { rain *= dropped ? 0 : 1 - sstep(this.u, 0.2, 0.6); if (dropped) pad = 0; }
+    if (ph === 'silence') { bed = this.conv ? bed * silF : Math.max(FLOOR, bed * silF); bub *= silF; pad *= silF; drone *= silF; rain = 0; hum = this.conv ? Math.max(1.3 * FLOOR, hum * silF) : 0; solf *= silF; }   // converge: the faint floor that stays is the hum
+    if (ph === 'closing') { const c = clamp((t - this.closeStart) / (0.6 * coach.closeS), 0, 1), out = clamp((coach.L - e) / 8, 0, 1); bed = (FLOOR + 0.07 * c) * out; cut = 500 + 700 * c; bub = this.water ? 0.15 * c * out : 0; pad = 0; drone = 0; rain = 0;
+      if (this.conv) { hum = (1.3 * FLOOR + 0.07 * c) * out; humCut = 450; solf = 0.3 * hum; bed = 0; bub = 0; } }
+    if (ph === 'done') { bed = bub = pad = drone = rain = hum = solf = 0; }
+    const lv = { bed, cut, pan, bub, drone, rain, pad, padCut, hum, humCut, humDet, solf };
 
     if (Math.floor(e) > this.lastLogE) { this.lastLogE = Math.floor(e);
-      this.log.push({ e: Math.floor(e), tau: this.tauS, calm: this.calm, rock: this.rock.A, rain, growth: this.growth, drone, relQ: this.relQ, bed, pad, bracing: st.bracing, stillFor: st.stillFor });
+      this.log.push({ e: Math.floor(e), tau: this.tauS, calm: this.calm, rock: this.rock.A, rain, growth: this.growth, drone, relQ: this.relQ, bed, pad, bracing: st.bracing, stillFor: st.stillFor, u: this.u, hum });
       if (this.log.length > 4000) this.log.shift(); }
     return { lv, cues };
   }
-  summary() { return { ...this.counts, rockSettleS: this.rock.settleS, growth: this.growth, tourDone: this.tour.done && this.tour.t0 !== null }; }
+  summary() { return { ...this.counts, rockSettleS: this.rock.settleS, growth: this.growth, tourDone: this.tour.done && this.tour.t0 !== null, dropS: this.dropE }; }
 }
-return { Conductor, PHRASES, SW, ONLY, FLUTE_SA, TANPURA_SA };
+return { Conductor, PHRASES, SW, ONLY, FLUTE_SA, TANPURA_SA, HUM_SA, SOLF };
 })();
 if (typeof module !== 'undefined') module.exports = Conductor;
 </script>
@@ -1444,7 +1489,7 @@ const Sound = (() => {
   function noise(ac, seconds) { const fs = ac.sampleRate, n = Math.round(seconds * fs), buf = ac.createBuffer(1, n, fs), d = buf.getChannelData(0), rnd = seeded(777); for (let i = 0; i < n; i++) d[i] = rnd(); return buf; }
   function panner(ac, pan) { if (!ac.createStereoPanner) return null; const p = ac.createStereoPanner(); p.pan.value = pan; return p; }
   // birds (all under ~3.5 kHz): dove – low, slow coos; bulbul – a short warble; chirp – a small, distant bird
-  function bird(ac, dest, t, kind, seed, gain, pan, dist) {
+  function bird(ac, dest, t, kind, seed, gain, pan, dist, f0) {
     const rnd = seeded(seed), u = () => 0.5 + 0.5 * rnd();
     const out = ac.createGain(), lp = ac.createBiquadFilter(), pn = panner(ac, pan); out.gain.value = gain * (1 - 0.55 * dist); lp.type = 'lowpass'; lp.frequency.value = 4200 - 2600 * dist;
     out.connect(lp); if (pn) { lp.connect(pn); pn.connect(dest); } else lp.connect(dest);
@@ -1456,7 +1501,7 @@ const Sound = (() => {
       }
     };
     let tt = t;
-    if (kind === 'dove') { const f = 400 + 120 * u(), n = u() < 0.5 ? 3 : 5, shape = n === 3 ? [1, 1.06, 0.95] : [1, 1.04, 0.97, 1.02, 0.94];
+    if (kind === 'dove') { const f = f0 || 400 + 120 * u(), n = u() < 0.5 ? 3 : 5, shape = n === 3 ? [1, 1.06, 0.95] : [1, 1.04, 0.97, 1.02, 0.94];
       for (let i = 0; i < n; i++) { const d = i === n - 1 ? 0.55 + 0.15 * u() : 0.3 + 0.1 * u(); note(tt, d, f * shape[i] * 1.03, f * shape[i] * 0.93, 0.5, 0.12); tt += d + 0.16 + 0.06 * u(); } }
     else if (kind === 'bulbul') { const n = 3 + Math.floor(4 * u());
       for (let i = 0; i < n; i++) { const d = 0.09 + 0.13 * u(), f0 = 1100 + 1300 * u(), f1 = f0 * (u() < 0.5 ? 1.25 : 0.8); note(tt, d, f0, f1, 0.3); tt += d + 0.04 + 0.06 * u(); } }
@@ -1526,7 +1571,27 @@ const Sound = (() => {
       const o = ac.createOscillator(), og = ac.createGain(); o.type = ty; o.frequency.value = f; og.gain.value = a * 0.5; o.connect(og); og.connect(lp); o.start(); os.push(o); }
     return { g, lp, stop: () => os.forEach(o => { try { o.stop(); } catch (e) { } }) };
   }
-  return { pink, tanpura, om, bell, water, rain, noise, bird, phrase, tone, wood, outBell, chord, bloom, soften, pad, norm };
+  // the beat (Beat → one tone): a soft drum on Sa – a round 'dhum' on the first beat of each breath, a light 'na' on the others
+  function beat(ac, dest, t, accent, gain) {
+    const parts = accent ? [[138.59, 1, 0.55, 1.12], [277.2, 0.5, 0.35, 1.08], [415.8, 0.15, 0.2, 1]] : [[554.4, 0.6, 0.14, 1.02], [831.6, 0.25, 0.09, 1], [1530, 0.08, 0.05, 1]];
+    for (const [f, a, d, bend] of parts) {
+      const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(f * bend, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.06);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * a, t + 0.004); g.gain.exponentialRampToValueAtTime(1e-5, t + 4 * d);
+      o.connect(g); g.connect(dest); o.start(t); o.stop(t + 4 * d + 0.05);
+    }
+  }
+  // the one tone: a hummed Sa from three voices (a little apart at first, pulled into unison as you calm), a soft 'mm' colour behind a low-pass,
+  // and a quiet 417 Hz solfeggio sine – almost exactly its 3rd harmonic, so it melts into the hum
+  function hum(ac, dest, f, solfF) {
+    const g = ac.createGain(), lp = ac.createBiquadFilter(), sg = ac.createGain(); g.gain.value = 0; sg.gain.value = 0; lp.type = 'lowpass'; lp.frequency.value = 500; lp.Q.value = 0.7;
+    lp.connect(g); g.connect(dest); sg.connect(dest);
+    const H = 12, re = new Float32Array(H + 1), im = new Float32Array(H + 1); for (let h = 1; h <= H; h++) im[h] = 1 / Math.pow(h, 1.3);
+    const wave = ac.createPeriodicWave(re, im), vs = [];
+    for (const [k, a] of [[0, 0.5], [1, 0.3], [-1, 0.3]]) { const o = ac.createOscillator(), og = ac.createGain(); o.setPeriodicWave(wave); o.frequency.value = f; og.gain.value = 0.35 * a; o.connect(og); og.connect(lp); o.start(); vs.push([o, k]); }
+    const s = ac.createOscillator(); s.frequency.value = solfF; s.connect(sg); s.start();
+    return { g, lp, sg, setDet: (d, at) => { for (const [o, k] of vs) if (k) o.frequency.setTargetAtTime(f * (1 + k * d), at, 1.5); } };
+  }
+  return { pink, tanpura, om, bell, water, rain, noise, bird, phrase, tone, wood, outBell, chord, bloom, soften, pad, norm, beat, hum };
 })();
 </script>
 
@@ -1574,7 +1639,7 @@ const WORKLET = `class R extends AudioWorkletProcessor{constructor(){super();thi
 
 let ctx = null, stream = null, live = null, coach = null, beepTimer = null, paramTimer = null, wakeLock = null, running = false;
 let bedSrc = null, bedFilter = null, bedGain = null, master = null, beepGain = null, omGain = null, micPeak = 0, micHot = 0, volScale = 1, startT = 0;
-let cond = null, bedPan = null, layers = {}, padV = null, fx = null, noiseBuf = null;
+let cond = null, bedPan = null, layers = {}, padV = null, humV = null, fx = null, noiseBuf = null;
 
 // ---------- motion sensors: only to know whether the phone itself moves (same as the sonar page) ----------
 // room mode: any movement of the phone (rotation > 2.5 °/s or acceleration > 0.25 m/s²) pauses and then restarts.
@@ -1762,6 +1827,7 @@ async function start(calib = false, plan = null) {
   if (cond.hasDrone) layers.drone = loop(Sound.tanpura(ctx));
   if (cond.on.rain) layers.rain = loop(Sound.rain(ctx, 15, 33, 0.12));
   padV = cond.on.reward || cond.on.brace ? Sound.pad(ctx, master) : null;
+  humV = cond.conv ? Sound.hum(ctx, master, Conductor.HUM_SA, Conductor.SOLF) : null;
   fx = ctx.createGain(); fx.gain.value = 1; fx.connect(master); noiseBuf = Sound.noise(ctx, 2);
   omGain = ctx.createGain();
   // tests: only the pace's tap and bell (guided steps), straight to the limiter at the set volume – the rest of the sound is off
@@ -1874,14 +1940,15 @@ const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', 
 // a timed cue from the conductor → sound
 function playCue(c, at) {
   switch (c.type) {
-    case 'bird': Sound.bird(ctx, fx, at, c.kind, c.seed, 0.35 * c.gain, c.pan, c.dist); break;
+    case 'bird': Sound.bird(ctx, fx, at, c.kind, c.seed, 0.35 * c.gain, c.pan, c.dist, c.f); break;
+    case 'beat': Sound.beat(ctx, fx, at, c.accent, 0.3 * c.gain); break;
     case 'phrase': Sound.phrase(ctx, fx, at, c.notes, 0.42 * c.gain, noiseBuf); break;
     case 'tour': Sound.tone(ctx, fx, at, c.f, 0.19); break;
     case 'tourChord': Sound.chord(ctx, fx, at, c.f, 0.19); break;
     case 'bloom': Sound.bloom(ctx, fx, at); break;
     case 'soften': Sound.soften(ctx, fx, at, c.dur, noiseBuf); break;
-    case 'bell': Sound.bell(ctx, omGain, at); break;
-    case 'om': Sound.om(ctx, omGain, at, c.dur); break;
+    case 'bell': Sound.bell(ctx, omGain, at, c.f); break;
+    case 'om': Sound.om(ctx, omGain, at, c.dur, c.f); break;
   }
 }
 function step() {
@@ -1896,6 +1963,7 @@ function step() {
   if (layers.drone) layers.drone.g.gain.setTargetAtTime(0.7 * lv.drone, now, 0.5);
   if (layers.rain) layers.rain.g.gain.setTargetAtTime(0.6 * lv.rain, now, 0.6);
   if (padV) { padV.g.gain.setTargetAtTime(0.3 * lv.pad, now, 0.8); padV.lp.frequency.setTargetAtTime(lv.padCut, now, 1); }
+  if (humV) { humV.g.gain.setTargetAtTime(0.55 * lv.hum, now, 0.3); humV.lp.frequency.setTargetAtTime(lv.humCut, now, 0.5); humV.sg.gain.setTargetAtTime(0.07 * lv.solf, now, 0.5); humV.setDet(lv.humDet, now); }
   for (const c of cues) playCue(c, Math.max(now + 0.03, c.at + aOff));
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
   if (micPeak > 0.98) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
@@ -2315,7 +2383,7 @@ $('csvBtn').onclick = () => {
   const sigAll = !CONTACT && beepLog.length ? Coach.med(beepLog.map(b => b[1] ?? 0)) : null;
   L.push(`sonar_signal_median_db,${sigAll !== null ? sigAll.toFixed(1) : ''}`, `beep_volume,${$('bvol').value}`, `voice_prompts,${$('voice').value}`, `prompts_given,${promptLog.length}`);
   if (audioInfo0) L.push(`media_volume_at_start,${audioInfo0.mediaVol}/${audioInfo0.mediaMax}`, `mic_muted,${audioInfo0.micMuted ? 1 : 0}`, `connected_outputs,"${(audioInfo0.connected || []).join(' ')}"`, `routes,"${audioInfo0.routes || ''}"`);
-  const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`);
+  const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`, `beats,${cs.beat ?? ''}`, `drop_into_one_tone_s,${cs.dropS ? cs.dropS.toFixed(0) : ''}`);
   const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);
   L.push('', '# each second (calm 0–1: how far breath/stillness/time have come; temperature: how busy the soundscape is; rock: pendulum swing; rain, warmth, drone, bed: layer levels 0–1; still_s: seconds since the body last moved; your_rate: the last whole breath; rate_now: the rhythm of the last 15–40 s of waveform, every second, with how clear it is 0–1; stillness test: distracted = uneven breaths together with body movement, breath_variation = spread of the last 6 breath lengths, moves_30s, flame 0–1 = how still the body and how even the breath, exhale_pause_s = median pause after breathing out; far_breath_ratio = how much the echoes 6–25 cm beyond the followed one move with the breath, ÷ the followed echo – phone at leg level: chest ÷ belly; far_breath_lag_s = how much later they breathe; body_move_at_cm = how far beyond the followed echo the most unexplained movement was, body_move_breath_share = how much of the movement there followed the breath 0–1)',
     'time_s,phase,sound_source,sound_pos,live_pos,guide_rate,your_rate,depth_mm,state,dist_cm,in_direction,followed_in_row,missed_in_row,guard,tense,movements,still_s,calm,temperature,rock,rain,warmth,drone,bed,fine_shake,rate_now,rate_now_clear,rate_now_note,since_full_breath_s,model_rate,model_sure,model_none,model_shown,calib_step,body_move_db,distracted,breath_variation,moves_30s,flame,exhale_pause_s,far_breath_ratio,far_breath_lag_s,body_move_at_cm,body_move_breath_share');
