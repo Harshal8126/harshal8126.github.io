@@ -228,6 +228,7 @@ const CFG = {
   fadeFollow: true,
   bodyMove: true,    // echoes 6–25 cm beyond the followed one moving on their own (head, shoulders) = movement (see _bodyMove)
   bodyMoveDb: 6,     // dB above their own last 30 s
+  modelScan: true,      // the breathing-rate model checks every distance from 15 to 100 cm (every 4 cm) from the first second, not only the strongest echoes after 8 s (12 Dec: a phone at leg level sees the belly, which is rarely the loudest echo)
   searchMovers: false,  // test: the search also watches where the echo moves most with the breath (10 Dec replays: found at 36 s instead of 62 s,
                         // but on the 8 Dec 10/s test it took a worse echo – 57% rate shown instead of 77%; off until more recordings say)
   velSpan: 0.25,     // s: above 10 beeps/s the 'moving ≥ 4× faster than breathing' check compares the curve over at least this long   // move to a stronger neighbour (within ~3 cm) when the followed echo fades ≥ 6 dB for 2 s
@@ -436,12 +437,19 @@ class Coach {
         if (this.base && this.phase === P.MIRROR && this.lockDist !== null && Math.abs(c.distCm - this.lockDist) > 5) { this.base = null; this.phase = P.LISTEN; } this.ev(t, this.unit === '°' ? `found your breathing (${c.rate.toFixed(0)}/min)` : `found your breathing at ${c.distCm.toFixed(0)} cm (${c.rate.toFixed(0)}/min)`); }
       else if (this.unit === '°' && t - this.noLockSince >= 15) {   // contact: the phone is on the body – measure it directly even while you move
         this.lockId = 'own'; this.lockK = 0; this.lockT = t; this.noLockSince = null; this.trkState = null; this._resetSignal(); this.ev(t, 'you keep moving – measuring the phone directly');
-      } else if (live.mode === 'near' && t - this.noLockSince >= 8) {
+      } else if (live.mode === 'near' && (t - this.noLockSince >= 8 || (CFG.modelScan && this.mlModel && this.unit !== '°'))) {
         // someone who keeps moving (working, fidgeting) never looks 'breathing' to the sonar page: follow every strong echo at 15–80 cm ourselves
         // (holding through jumps, leaving out gestures) and lock the one with the clearest breathing rhythm – not simply the nearest (that is often the hands)
         const lg = this.lastGood && t - this.lastGood.t < 300 ? this.lastGood : null, near = q => lg ? Math.abs(q.distCm - lg.distCm) : 0;
         const slots = ((live.result && live.result.slots) || []).filter(q => q.distCm >= 15 && q.distCm <= 80 && q.snrDb >= 20 && !(t - (this.tried[q.k] ?? -1e9) < 120)).sort((a, b) => near(a) - near(b) || a.distCm - b.distCm).slice(0, 6);
         for (const q of slots) if (!this.cands.has(q.k)) this.cands.set(q.k, { k: q.k, distCm: q.distCm, track: new EchoTrack(q.k), seen: t, since: t }); else this.cands.get(q.k).seen = t;
+        // the model's own scan: every 4 cm from 15 to 100 cm, loud echo or not (clothes, an angled phone, a phone at leg level looking up at the belly).
+        // Read at about 3 beeps a second to keep it light; only the model can lock these (the rhythm check needs a clear echo)
+        if (CFG.modelScan && this.mlModel && this.unit !== '°' && live.lagOf && live.K) {
+          const lo = Math.max(live.lagMin || 0, Math.ceil(live.lagOf(0.15))), hi = Math.min(live.K - 1, Math.floor(live.lagOf(1.0))), st = Math.max(1, Math.round(live.lagOf(0.19) - live.lagOf(0.15)));
+          for (let k = lo; k <= hi; k += st) { const sc = this.cands.get('s' + k);
+            if (sc) sc.seen = t; else if (!Object.keys(this.tried).some(kt => Math.abs(kt - k) <= st && t - this.tried[kt] < 120)) this.cands.set('s' + k, { k, distCm: live.dist(k) * 100, track: new EchoTrack(k), seen: t, since: t, scan: true }); }
+        }
         // also where things move with the breath, not only the loudest echoes: the chest can sit on the shoulder of a louder still echo and never
         // be a peak of its own (10 Dec: the most breathing motion was at 26–28 cm for a minute while the search watched only 32–33 cm; found at 62–82 s)
         if (CFG.searchMovers) for (const q of this._movers(live)) {
@@ -449,20 +457,24 @@ class Coach {
           if (near) near.seen = t; else if (!(t - (this.tried[q.k] ?? -1e9) < 120)) this.cands.set(q.k, { k: q.k, distCm: q.distCm, track: new EchoTrack(q.k), seen: t, since: t, mover: true });
         }
         let best = null;
+        // the scan reads only distances with a real echo: at least 8 dB above the quietest quarter of the scanned distances (12 Dec tests: pure noise at 86 cm read as 20/min)
+        const scanDb = c => { const A = c.track.amp, B = []; for (let i = A.length - 1; i >= 0 && A[i].t > t - 5; i--) B.push(A[i].v); return B.length ? med(B) : -Infinity; };
+        const sDb = [...this.cands.values()].filter(c => c.scan).map(c => (c.db5 = scanDb(c))).filter(isFinite), sFloor = sDb.length >= 4 ? pct(sDb, 0.25) : -Infinity;
         for (const c of this.cands.values()) {
-          if (t - c.seen > 10) { this.cands.delete(c.k); continue; }
+          if (t - c.seen > 10) { this.cands.delete(c.scan ? 's' + c.k : c.k); continue; }
           if (t - c.since < 20) continue;
-          const r = rhythmOf(c.track.sig, 5); c.r = r; const rOk = r.rate !== null && r.conf >= 0.5 && r.rate >= 4 && r.rate <= 30 && r.sd >= 0.15;   // a real rhythm, and it moves like a chest
+          if (c.scan && !(c.db5 >= sFloor + 8)) continue;
+          const r = rhythmOf(c.track.sig, 5); c.r = r; const rOk = !c.scan && r.rate !== null && r.conf >= 0.5 && r.rate >= 4 && r.rate <= 30 && r.sd >= 0.15;   // a real rhythm, and it moves like a chest
           // the breathing-rate model reads each echo too: it can hear breathing under movement the rhythm check rejects (11 Dec: the script needs a still scene)
           c.ml = null; if (this.mlModel && this.unit !== '°' && c.track.sig.length >= 20 && (c.track.amp || []).length >= 20) { try { const o = mlPredict(this.mlModel, mlFeatures(c.track.sig, c.track.amp, t)), sd = mlGrid(c.track.sig, t).sd || 0;
             c.ml = { ...o, sd, shown: o.conf >= 0.6 && o.none < 0.5 && o.rate !== null && o.rate >= 4 && o.rate <= 30 && sd >= 0.1 }; } catch (e) { c.ml = null; } }
           // a steady pace, check after check: drifting hands or curtains can look sure for a moment, but their 'rate' wanders
           const mSure = !!(c.ml && c.ml.shown), mOk = mSure && c.mlPrev != null && Math.abs(Math.log(c.ml.rate / c.mlPrev)) < Math.log(1.15); c.mlPrev = mSure ? c.ml.rate : null;
           const ok = rOk || mOk, rate = mOk && (!rOk || c.ml.conf >= r.conf) ? c.ml.rate : rOk ? r.rate : null; c.by = !ok ? null : rate === r.rate && rOk ? 'rhythm' : 'model'; c.rate = rate;
-          this.candGood[c.k] = ok ? (this.candGood[c.k] || 0) + 1 : 0;
+          const gk = c.scan ? "s" + c.k : c.k; this.candGood[gk] = ok ? (this.candGood[gk] || 0) + 1 : 0;
           const ur = this.usualRate, nearUsual = ur && rate ? Math.abs(Math.log(rate / ur)) : null;   // the usual rate typed before the session: breaks ties, never decides alone
           c.score = !ok ? 0 : Math.max(rOk ? r.conf : 0, mOk ? c.ml.conf : 0) * (lg && Math.abs(c.distCm - lg.distCm) <= 12 ? 1.3 : 1) * (lg && Math.abs(Math.log(rate / lg.rate)) < Math.log(1.4) ? 1.2 : 1) * (nearUsual === null ? 1 : nearUsual < Math.log(1.2) ? 1.25 : nearUsual > Math.log(1.5) ? 0.8 : 1);
-          if (ok && this.candGood[c.k] >= 3 && (!best || c.score > best.score)) best = c;
+          if (ok && this.candGood[gk] >= 3 && (!best || c.score > best.score)) best = c;
         }
         if (best) { this.lockId = 'own'; this.lockK = best.k; this.lockDist = best.distCm; this.lockT = t; this.noLockSince = null; this.trkState = null; this._resetSignal(); this.lockBy = best.by; this.mlTally = { n: 0, shown: 0 };
           this.cands.clear(); this.candGood = {}; this.probation = t; this.magRef = null; this.goodMags = []; this.weak = false; this.weakSince = null;
@@ -560,6 +572,7 @@ class Coach {
     if (this.chal.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.chal.values()) if (res.pr[c.k] !== undefined) {
       const o = c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km); this.candLog.push({ t: res.t, k: c.k, d: c.distCm, raw: o.raw, step: o.step, j: o.jumped, db: 20 * Math.log10(Math.hypot(res.pr[c.k], res.pi[c.k]) + 1e-12) }); } }
     if (this.cands.size && !res.jolt) { const lm = live.lambda * 1000, km = -live.lambda / (4 * Math.PI) * 1000; for (const c of this.cands.values()) if (res.pr[c.k] !== undefined) {
+      if (c.scan) { if (res.t - (c.lastPush ?? -1e9) >= 0.3) { c.lastPush = res.t; c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km); } continue; }   // the model's scan: about 3 a second, not logged
       const o = c.track.push(res.t, res.pr[c.k], res.pi[c.k], lm, km);   // logged too, so a session that never finds the breathing can still be replayed from its CSV
       this.candLog.push({ t: res.t, k: c.k, d: c.distCm, raw: o.raw, step: o.step, j: o.jumped, db: 20 * Math.log10(Math.hypot(res.pr[c.k], res.pi[c.k]) + 1e-12) }); }
       if (this.candLog.length > nB(20000)) this.candLog.splice(0, this.candLog.length - nB(20000)); }

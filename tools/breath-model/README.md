@@ -96,6 +96,15 @@ model found must read as breathing in ≥ 40% of its first minute (or the rhythm
 Per second, the model reads the person 63% of the time (rhythm check 31%) and the fake hand 14% (17%). The hand is made up: the coach's
 own filtering makes it look much like breathing, so real hands may fool it less or more. Your phone is the real test.
 
+**The model scans every distance** (12 Dec 2026): from the first second the model also reads every 4 cm from 15 to 100 cm (about 3 beeps a
+second, distances at least 8 dB above the quietest quarter), not only the strongest echoes after 8 s. `FIELD=1` spreads the echoes over every
+distance with noise, `HIDE=1` leaves you out of the strong-echo list (a belly seen from leg level). 30 sessions:
+
+| | time on you | time on the hand | first pick (median) | time on you, hidden |
+|---|---|---|---|---|
+| before | 48% | 38% | 33 s | 0% |
+| with the scan | 53% | 35% | 23 s | 20% |
+
 **25 beeps a second** (11 Dec 2026): `python3 gen.py fast 0 300 --every 0.04` makes sessions at the app's fastest beep option; `dump.js` now
 takes the beep spacing from the beeps themselves (it always assumed 0.32 s before, which sized the coach's buffers wrongly for fast CSVs).
 `breath-model.json` is now fine-tuned on 300 such sessions (`finetune.py fast.jsonl --syn syn.jsonl`, 10 epochs, lr 1e-4). 100 test sessions each:
