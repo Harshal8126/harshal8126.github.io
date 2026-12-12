@@ -935,9 +935,9 @@ class Coach {
     if (R && Math.abs(Math.log(m.rate / R.med)) <= 0.15) { R.rs.push(m.rate); R.last = t; R.med = med(R.rs.slice(-20)); }
     else this.mlRun = { from: t, last: t, rs: [m.rate], med: m.rate };
   }
-  _mlSteady(t) {   // 20 s of model readings within 15% of each other (30 s if no usual rate was typed); the usual rate, if typed, must be within 20%
+  _mlSteady(t) {   // 15 s of model readings within 15% of each other (22 s if no usual rate was typed); the usual rate, if typed, must be within 20%. Readings count from the opening on
     const R = this.mlRun, ur = this.usualRate; if (!R || this.state === 'moving' || this.state === 'none') return false;
-    const need = ur ? 20 : 30; if (t - R.from < need || R.rs.length < 0.7 * need) return false;
+    const need = ur ? 15 : 22; if (t - R.from < need || R.rs.length < 0.7 * need) return false;
     return !ur || Math.abs(Math.log(R.med / ur)) <= Math.log(1.2);
   }
   _makeBaseML() {   // pace from the model; breath size and in/out split from the script's breaths near that pace, if it has any
@@ -975,7 +975,7 @@ class Coach {
         else go(P.CLOSE, 'calibration done'); }
       else if (this.phase === P.CLOSE && e >= this.L) { go(P.DONE, 'session complete'); this.summary = this._summary(t); }
     } else switch (this.phase) {
-      case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
+      case P.OPEN: if (e >= this.openS) { if (this.lockId !== null && this._mlSteady(t)) { this.base = this._makeBaseML(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min by the model (${Math.round(t - this.mlRun.from)} s steady) – the sound now follows your breath`); } else go(P.LISTEN, 'listening to your breathing'); } break;
       case P.LISTEN:
         if (this.lockId !== null && this._steady() && this._agrees()) { this.base = this._makeBase(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min – the sound now follows your breath`); }
         else if (this.lockId !== null && this._mlSteady(t)) { this.base = this._makeBaseML(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min by the model (${Math.round(t - this.mlRun.from)} s steady) – the sound now follows your breath`); }
