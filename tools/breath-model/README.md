@@ -120,3 +120,22 @@ last beep, so 'above noise' reads ~20 dB lower at the same loudness).
 
 **Steps:** `python3 gen.py syn 0 1000` → `node dump.js syn.jsonl syn/*.json` (and real CSVs) → `python3 small.py` → `python3 export.py`
 → copy `breath-model.json` next to `breathe.html`. `real_eval.py` compares on hand-labelled real windows; `cal_eval.py <dump.jsonl> [session CSVs]` scores calibration sessions (with the CSVs: only windows where the person was following). Fine-tuning: add new labelled sessions to the dump and retrain.
+
+## Breath-phase model (test, logged only)
+
+A second small model marks, moment by moment, breathing in, breathing out or pausing, so breath starts and the pause after breathing out come from a model and not the turning-point script. It is logged only (per-second `model_phase`, `model_phase_sure`, a `# breaths by the breath-phase model` section and `model_breaths`, `model_breath_rate_median`, `model_exhale_pause_median_s`, `model_breath_sure_median` in the summary); nothing steers by it yet.
+
+- Input: 10 s of the followed echo (raw_mm, 10 values a second, fast beeps only) and the breath period the rate model reads (or the typed usual rate). Output: in / out / pause for the moment 0.9 s before the newest value. MLP 172-128-64-3, int8 weights in `breath-phase.json`.
+- Training data (`phase/realsyn.py`): made-up breaths with known edges (10–20/min and 0.12–1 mm mostly, sometimes 4–32/min and up to 3 mm; pauses up to 45% of the out-breath, holds, sighs, a chest copy 0.2–1 s behind) laid over the real noise of 3 recordings (11–12 Dec), with each recording's own breathing removed (0.15–0.6 Hz replaced by random-phase noise at the level on either side), plus 200 sessions from `gen.py`.
+- A breath starts where breathing in begins and holds ≥ 0.3 s; a new start within 60% of the period replaces the last one only if breathing in is clearer there (`phDecode` in breathe.html).
+- Test on the leg-level recording's noise, held out of training (`phase/train4.py`):
+
+| breath depth | starts found | false starts | start timing | pause length (each / over 4 breaths) |
+|---|---|---|---|---|
+| 0.6–1 mm | 88% | 16% | 0.2 s | 0.3 / 0.36 s |
+| 0.3–0.6 mm | 84% | 18% | 0.3 s | 0.2 / 0.40 s |
+| 0.12–0.3 mm | 64% | 40% | 0.4 s | 0.5 / 0.80 s |
+
+- On the real leg-level session (replayed through the app's code): 134 breaths, median 15.4/min, pause median 0.4 s, sure median 0.58. The app's features match training to 1e-7 and give the same answer on 93/93 test windows.
+- Shallow still breathing (about 0.27 mm against 0.17 mm noise at leg level) is the weak spot. Next: train on the recordings themselves (keeping confident breaths), feed it several echoes at once, and calibration sessions for true labels.
+- To retrain: `python3 phase/final.py` (reads the recordings from /mnt/project-files/breath-weak-labels/real/).
