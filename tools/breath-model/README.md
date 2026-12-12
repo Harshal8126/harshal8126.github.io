@@ -139,3 +139,27 @@ A second small model marks, moment by moment, breathing in, breathing out or pau
 - On the real leg-level session (replayed through the app's code): 134 breaths, median 15.4/min, pause median 0.4 s, sure median 0.58. The app's features match training to 1e-7 and give the same answer on 93/93 test windows.
 - Shallow still breathing (about 0.27 mm against 0.17 mm noise at leg level) is the weak spot. Next: train on the recordings themselves (keeping confident breaths), feed it several echoes at once, and calibration sessions for true labels.
 - To retrain: `python3 phase/final.py` (reads the recordings from /mnt/project-files/breath-weak-labels/real/).
+
+## Deep breaths that turn shallow (12 Dec, logged only)
+
+Harshal's idea: calm breathing turns shallow as the body stills after slow deep breaths, at the same or a slower pace; tense shallow breathing is faster. The echoes that breathed with him earlier still carry the same rhythm.
+
+| Change | Result |
+|---|---|
+| Train the breath-marking model on deep-to-shallow sessions (realsyn.py `prog`) | no gain: shallow end 58% found vs 59% before; not shipped |
+| Tell it the rhythm carried forward from an earlier sure breath | worse: 56% vs 71% found on steady breaths; not shipped |
+| Keep an echo in the group while its fit keeps its sign and is at least 0.15, at its earlier scale (`groupKeep`) | made-up scene, shallow part: match with true breathing 0.81 → 0.84 (4 seeds); an echo that stops breathing: same as off (0.05 hurt, so 0.15) |
+| Breath-marking model reads the group signal (group_mm) | group curve clearer than one echo in the leg session (peak 844 vs 569) |
+| Log calm vs tense shallow (`_shallowStep`) | made-up slow-shallow scene: all calm; fast shallow at 0.2 mm: the rate model isn't sure, logged unsure; leg session 06:44: 391 s calm, 27 s unsure |
+
+CSV: per-second `depth_now_mm,shallow_kind`; summary `calm_/tense_/between_/unsure_shallow_seconds`, `group_echo_kept_fits`.
+
+## Still echo, 30 s view, small fast breaths (12 Dec, Harshal: "Try all three")
+
+| Change | Result |
+|---|---|
+| Take off the shift a still echo (wall, furniture, ≥ 30 cm from the followed echo) shows (`refSub`): fitted on 20 s drift-free curves, used at scale 0.7–1.4 and match ≥ 0.15 | made-up scene, shallow part, match with true breathing: still phone 0.83 → 0.83 (unused), mild shake 0.66 → 0.69 (3 seeds), strong shake 0.36 → 0.75; a still echo moving exactly with the belly (bed) 0.83 → 0.79 |
+| Breath-marking model reads 30 s instead of 10 s (`phase/train7_compare.py`, now `breath-phase.json` v2) | held-out leg noise, starts found / false: deeper 89/16% → 93/12%, medium 85/16% → 87/13%, shallow 63/39% → 66/34%; app replay of the 06:44 leg session: 117 breaths, median 14.6/min, sure 0.64 (was 0.57) |
+| Rate model fine-tuned on made-up breaths over his real wobble, half fast and small (16–32/min, 0.08–0.4 mm) (`rgen.py`, `breath-model-small.json`, not used by the app) | held-out leg wobble, fast small breaths: within 20% 62% → 94%, wrong but shown 31% → 5%; his usual breathing 90% → 98%; wobble with no breathing, a rate shown anyway 79% → 44%; normal made-up sessions unchanged. But the real 06:44 leg session against his usual rate (15): within 20% 98% → 89%. Kept out of the app until a paced recording says which reads him right |
+
+Rate-model data: `python3 rgen.py tr s0608,s1657,s1434,e1406 0 500` (training wobble), `python3 rgen.py te leg0644 9000 9120` (held-out), then `dump.js` and `finetune.py tr.jsonl --syn syn.jsonl`.

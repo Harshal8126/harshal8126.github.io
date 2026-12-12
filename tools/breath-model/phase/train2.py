@@ -36,7 +36,7 @@ if __name__ == '__main__':
     X, Y = [], []; t0 = time.time()
     for rep in range(60):
         for r in train_noise:
-            x, y, _ = realsyn.sample(r, rng, my=rep % 3 != 0); a, b = windows(x, y, 4); X.append(a); Y.append(b)
+            x, y, _ = realsyn.sample(r, rng, my=rep % 3 != 0, prog=False); a, b = windows(x, y, 4); X.append(a); Y.append(b)
     for sd in range(0, 150):   # the earlier made-up sessions too (movement, busy hands, other people)
         s = proto.gen.session(sd)
         if s['meta']['away']: continue
@@ -48,7 +48,7 @@ if __name__ == '__main__':
     res = {}
     for rep in range(25):
         for r in test_noise:
-            x, y, dep = realsyn.sample(r, rng, my=True); a, b = windows(x, y, 1); p = m.predict(a)
+            x, y, info = realsyn.sample(r, rng, my=True, prog=False); dep = info['depth']; a, b = windows(x, y, 1); p = m.predict(a)
             p = np.array([np.bincount(p[max(0, i - 2):i + 3], minlength=3).argmax() for i in range(len(p))])
             k = 'shallow 0.12-0.3' if dep < 0.3 else 'medium 0.3-0.6' if dep < 0.6 else 'deeper 0.6-1'
             res.setdefault(k, []).append(score(b, p))

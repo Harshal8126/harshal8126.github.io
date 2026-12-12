@@ -17,7 +17,7 @@ if __name__ == '__main__':
     train_noise = [r for k, R in N.items() if k != 'leg0644' for r in R]; X, Y = [], []; t0 = time.time()
     for rep in range(90):
         for r in train_noise:
-            x, y, _ = realsyn.sample(r, rng, my=rep % 3 != 0); y0 = y[:, 0].astype(int)
+            x, y, _ = realsyn.sample(r, rng, my=rep % 3 != 0, prog=False); y0 = y[:, 0].astype(int)
             a, b = windows(x, y0, period(y0) * np.exp(rng.normal(0, 0.1)), 4); X.append(a); Y.append(b)
     for sd in range(0, 150):
         s = proto.gen.session(sd)
@@ -29,7 +29,7 @@ if __name__ == '__main__':
     print('trained %.0f s, %d passes' % (time.time() - t0, m.n_iter_)); pickle.dump(m, open('m4.pkl', 'wb'))
     runs = [r for r in N['leg0644'] if len(r) > 3000]; rng = np.random.default_rng(5); res = {}
     for rep in range(36):
-        x, y, dep = realsyn.sample(runs[0], rng, my=True); y0 = y[:, 0].astype(int); ts = train2.starts(y0); per = period(y0) * np.exp(rng.normal(0, 0.1))
+        x, y, info = realsyn.sample(runs[0], rng, my=True, prog=False); dep = info['depth']; y0 = y[:, 0].astype(int); ts = train2.starts(y0); per = period(y0) * np.exp(rng.normal(0, 0.1))
         a, b = windows(x, y0, per, 1); P = m.predict_proba(a); pin = np.convolve(P[:, 0], np.ones(5) / 5, 'same')
         p = P.argmax(1); p = np.array([np.bincount(p[max(0, i - 2):i + 3], minlength=3).argmax() for i in range(len(p))])
         cand = train2.starts(p, run=3); keep = []
