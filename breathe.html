@@ -395,7 +395,7 @@ class Coach {
     this.stl = { lastT: null, flame: null, irr: null, fid: 0, pz: null, vik: false, irrHist: [] }; this.moveEvents = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
-  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; }
+  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.mlRun = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -858,7 +858,8 @@ class Coach {
   }
   _onBreath(b) {
     const t = b.t + b.T;
-    if (this.base) this.bright = clamp(b.depth / this.base.depth, 0.6, 1.5);
+    if (this.base && !this.base.depth && b.depth > 0) { this.base.depth = b.depth; this.base.V = b.depth / this.base.T; }
+    if (this.base && this.base.depth) this.bright = clamp(b.depth / this.base.depth, 0.6, 1.5);
     // tense: the last 3 breaths clearly shorter and shallower than the minute before, while the body is still
     if (this.base && this.breaths.length >= 8 && (this.phase === P.MIRROR || this.phase === P.LEAD)) {   // not after the guide stops: breathing a bit quicker on your own is normal
       const R = this.breaths.slice(-3), ref = this.breaths.filter(x => x.t >= t - 90 && x.t + x.T <= R[0].t);
@@ -868,7 +869,7 @@ class Coach {
     if (this.phase !== P.LEAD || !this.pacer || this.openLoop || this.calSilent || !this.base || this.state === 'moving' || this.state === 'none' || this.state === 'lost') return;
     const p = this.pacer, last2 = this.breaths.slice(-2), ratio = mean(last2.map(x => x.T)) / p.T, ok = Math.abs(ratio - 1) <= CFG.followTol, tight = Math.abs(ratio - 1) <= CFG.tightTol;
     const R = this.breaths.slice(-3), V = mean(R.map(x => x.depth / x.T));
-    const wasGuard = this.guard; this.guard = R.length >= 2 && V > CFG.guardV * this.base.V;
+    const wasGuard = this.guard; this.guard = R.length >= 2 && !!this.base.V && V > CFG.guardV * this.base.V;
     if (this.guard && !wasGuard) this.ev(t, 'breaths much bigger than at the start – sound gentler, pace held');
     this.follow.push({ t, ok, ratio, pacerT: p.T });
     if (ok) { this.fc++; this.nf = 0; this.ft = tight ? this.ft + 1 : 0; } else { this.nf++; this.fc = 0; this.ft = 0; }
@@ -926,6 +927,24 @@ class Coach {
     if (r.rate !== null) this.rnT = 60 / r.rate; return r;
   }
   _steady(tol = 0.35, n = 7, need = 5) { return this.breaths.length >= need && this._inliers(tol, n).length >= need; }
+  // the breathing-rate model's steady reading (12 Dec: it read 16/min for 323 s while the script got a clear rate on 93 s, so the guide never started)
+  _mlRunStep(t) {
+    const m = this.ml, R = this.mlRun;
+    if (this.lockId === null || this.state === 'none') { this.mlRun = null; return; }
+    if (!m || !m.shown) { if (R && t - R.last > 4) this.mlRun = null; return; }   // a few unsure seconds don't break the run
+    if (R && Math.abs(Math.log(m.rate / R.med)) <= 0.15) { R.rs.push(m.rate); R.last = t; R.med = med(R.rs.slice(-20)); }
+    else this.mlRun = { from: t, last: t, rs: [m.rate], med: m.rate };
+  }
+  _mlSteady(t) {   // 20 s of model readings within 15% of each other (30 s if no usual rate was typed); the usual rate, if typed, must be within 20%
+    const R = this.mlRun, ur = this.usualRate; if (!R || this.state === 'moving' || this.state === 'none') return false;
+    const need = ur ? 20 : 30; if (t - R.from < need || R.rs.length < 0.7 * need) return false;
+    return !ur || Math.abs(Math.log(R.med / ur)) <= Math.log(1.2);
+  }
+  _makeBaseML() {   // pace from the model; breath size and in/out split from the script's breaths near that pace, if it has any
+    const T = 60 / this.mlRun.med, now = this.lastT ?? -1e9, B = this.breaths.filter(b => b.t + b.T >= now - 75 && Math.abs(b.T / T - 1) <= 0.35).slice(-9);
+    const depth = B.length ? med(B.map(b => b.depth)) : null;
+    return { T, rate: 60 / T, depth, fi: B.length ? med(B.map(b => b.fi)) : 0.42, V: depth ? depth / T : null, cv: B.length >= 3 ? sd(B.map(b => b.T)) / mean(B.map(b => b.T)) : null, n: B.length, by: 'model' };
+  }
   _makeBase() { const B = this._inliers(0.35, 9), T = med(B.map(b => b.T)); return { T, rate: 60 / T, depth: med(B.map(b => b.depth)), fi: med(B.map(b => b.fi)), V: med(B.map(b => b.depth / b.T)), cv: sd(B.map(b => b.T)) / mean(B.map(b => b.T)), n: B.length }; }
 
   // live breath position 0 (out) … 1 (in), scaled to the recent breaths
@@ -944,7 +963,8 @@ class Coach {
     const e = t - this.t0, closeAt = this.L - this.closeS, silAt = closeAt - this.silenceS, relS = silAt - this.releaseS;
     if (this.bracing && t > this.braceUntil) { this.bracing = false; this.ev(t, 'tension eased'); }
     if (this.rnAt === undefined || t - this.rnAt >= 1) { this.rnAt = t; this.rn = this.liveRate(t);
-      this.ml = null; if (this.mlModel && this.unit !== '°' && this.lockId !== null && this.sig.length >= 20) { try { const o = mlPredict(this.mlModel, mlFeatures(this.sig, this.ampSig, this.sig[this.sig.length - 1].t)); this.ml = { ...o, shown: o.conf >= 0.6 && o.none < 0.5 }; } catch (e) { this.ml = null; } } }
+      this.ml = null; if (this.mlModel && this.unit !== '°' && this.lockId !== null && this.sig.length >= 20) { try { const o = mlPredict(this.mlModel, mlFeatures(this.sig, this.ampSig, this.sig[this.sig.length - 1].t)); this.ml = { ...o, shown: o.conf >= 0.6 && o.none < 0.5 }; } catch (e) { this.ml = null; } }
+      this._mlRunStep(t); }
     const go = (ph, msg) => { this.phase = ph; this.phaseStart = t; this.phaseTimes[ph] = t; this.ev(t, msg); };
     if (this.calib) {   // calibration: opening → fixed guide paces in turn → closing; the guide never adapts
       // a step can be silent (rhythm test): rate 0 = breathe naturally, no guide; rate r = the guide goes quiet and you keep r on your own (its pace runs on unheard, to compare)
@@ -958,6 +978,7 @@ class Coach {
       case P.OPEN: if (e >= this.openS) go(P.LISTEN, 'listening to your breathing'); break;
       case P.LISTEN:
         if (this.lockId !== null && this._steady() && this._agrees()) { this.base = this._makeBase(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min – the sound now follows your breath`); }
+        else if (this.lockId !== null && this._mlSteady(t)) { this.base = this._makeBaseML(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min by the model (${Math.round(t - this.mlRun.from)} s steady) – the sound now follows your breath`); }
         else if (this.blind && ((e >= this.openS + this.listenMaxS && (this.lockId === null || t - (this.lockT ?? -1e9) > 90)) || e >= relS)) { this.openLoop = true; go(P.LEAD, 'no steady breathing found – guiding without feedback'); this._startPacer(t); }
         else if (!this.blind && e >= relS) go(P.RELEASE, 'breathing never found – no guide this time (a guide that can’t hear you isn’t a guide)');   // keep listening (and asking) until then
         break;
@@ -2057,7 +2078,7 @@ function showSummary(s, early) {
   if (probs.length) rows.push(['Asked you', probs.map(p => `${fmt(p.e)} ${p.key === 'deaf' || p.key === 'deafVol' ? 'sonar can’t hear itself' : p.key === 'quiet' || p.key === 'quietHp' ? 'beeps too quiet' : p.key === 'lost' ? 'breathing lost' : 'breathing not found'}`).join(' · ')]);
   if (RHYTHM) { } else if (!s.measured) rows.push(['Breathing', CONTACT ? 'not measured – no steady breathing found from the phone’s tilt. Rest it flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a steady breathing echo. The session ran as a fixed guide. Check the phone is still, 20–80 cm away, pointing at your body, media volume up.']);
   else {
-    rows.push(['At the start', `${s.base.rate.toFixed(1)} breaths/min · breathing out ${pctTxt(1 - s.base.fi)} of each breath · breath lengths varied ${pctTxt(s.base.cv)}`]);
+    rows.push(['At the start', `${s.base.rate.toFixed(1)} breaths/min · breathing out ${pctTxt(1 - s.base.fi)} of each breath${s.base.cv != null ? ` · breath lengths varied ${pctTxt(s.base.cv)}` : ''}${s.base.by === 'model' ? ' · pace read by the model' : ''}`]);
     if (s.guided) rows.push(['While guided (last 2 min)', `${s.guided.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.guided.fi)} · varied ${pctTxt(s.guided.cv)}`]);
     if (s.minPacerRate) rows.push(['Slowest guide pace', `${s.minPacerRate.toFixed(1)} /min${s.ceilRate ? ` (your limit today: ${s.ceilRate.toFixed(1)} /min)` : ''}`]);
     if (s.followPct !== null) rows.push(['Followed the guide', `${pctTxt(s.followPct)} of breaths`]);
@@ -2232,7 +2253,7 @@ $('csvBtn').onclick = () => {
     for (const o of R) L.push([o.step, o.kind, o.pace ?? '', o.s, o.n, f(o.rate), f(o.lo), f(o.hi), f(o.cvT, 3), f(o.cvD, 3), f(o.shape, 3), f(o.clarity, 3), o.lock ?? '', f(o.atPace, 3), f(o.rnRate), f(o.mlRate), f(o.dist, 0), o.few ? 1 : 0, f(o.busy)].join(',')); }
   L.push('', '# summary', 'what,value');
   if (qualLog.length) L.push(`breath_vs_noise_median,${Coach.med(qualLog).toFixed(2)}`, `breath_vs_noise_needed,${CFG_Q}`);
-  if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv.toFixed(3)}`, `start_depth_mm,${s.base.depth.toFixed(3)}`);
+  if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv != null ? s.base.cv.toFixed(3) : ''}`, `start_depth_mm,${s.base.depth ? s.base.depth.toFixed(3) : ''}`, `start_rate_from,${s.base.by === 'model' ? 'model' : 'script'}`);
   if (s.guided) L.push(`guided_rate,${s.guided.rate.toFixed(2)}`, `guided_exhale_share,${(1 - s.guided.fi).toFixed(3)}`, `guided_variation,${s.guided.cv.toFixed(3)}`);
   if (s.own) L.push(`own_rate_after,${s.own.rate.toFixed(2)}`, `own_exhale_share,${(1 - s.own.fi).toFixed(3)}`, `own_variation,${s.own.cv.toFixed(3)}`);
   L.push(`slowest_guide_rate,${s.minPacerRate ? s.minPacerRate.toFixed(2) : ''}`, `followed_share,${s.followPct !== null && s.followPct !== undefined ? s.followPct.toFixed(3) : ''}`, `limit_rate,${s.ceilRate ? s.ceilRate.toFixed(2) : ''}`);
