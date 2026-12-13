@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+def runNumber = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+
+android {
+    namespace 'io.github.harshal8126.silent'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.harshal8126.silent'
+        minSdk 26
+        targetSdk 34
+        versionCode runNumber
+        versionName "0.1.${runNumber}"
+    }
+
+    // A fixed TEST key (the same one as the Breathe app), committed on purpose so every build installs over the previous one.
+    // Not for a store release.
+    signingConfigs {
+        test {
+            storeFile file('test.keystore')
+            storePassword 'breathetest'
+            keyAlias 'test'
+            keyPassword 'breathetest'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.test
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // pulse_core.js and theme.js come from the repository root at build time, so the app and the pages share one copy
+    sourceSets {
+        main {
+            assets.srcDirs += ["$buildDir/sharedAssets"]
+        }
+    }
+}
+
+tasks.register('copySharedAssets', Copy) {
+    from(rootProject.file('../pulse_core.js'), rootProject.file('../theme.js'))
+    into "$buildDir/sharedAssets"
+}
+preBuild.dependsOn copySharedAssets

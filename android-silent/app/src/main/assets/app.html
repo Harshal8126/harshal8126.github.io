@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silent calm</title>
+<script src="theme.js"></script>
+<style>
+  :root { color-scheme: light; --bg: #fafafa; --card: #fff; --text: #191919; --muted: #666; --line: #ddd; --red: #c0392b; --glow: 110, 180, 255; --accent: #1a7f37; }
+  :root[data-theme=dark] { color-scheme: dark; --bg: #111316; --card: #1b1e22; --text: #e4e7ea; --muted: #9aa4ae; --line: #2d3238; --red: #ff6b5e; --accent: #3fb950; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--text); font-size: 15px; }
+  h1 { font-size: 20px; margin: 4px 0 12px; } h2 { font-size: 16px; margin: 18px 0 6px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  button { font-size: 16px; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  button.go { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 8px 0; } .bar > div { height: 100%; width: 0; background: var(--accent); }
+  #status { font-size: 22px; margin: 6px 0; }
+  .meter { display: flex; gap: 2px; height: 14px; margin: 6px 0; } .meter span { flex: 1; background: var(--line); border-radius: 2px; } .meter span.on { background: #e0a030; } .meter span.need { outline: 2px solid var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; } td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  canvas { width: 100%; height: 70px; display: block; }
+  #glow { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 60px 26px rgba(var(--glow), 0.95); z-index: 10; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div id="glow"></div>
+<h1>Silent calm</h1>
+
+<div id="start">
+  <div class="card">
+    <p style="margin-top:0">No sound, no questions. Start it, then put the phone in your pocket or on the desk and get on with your work – it keeps watching with the screen off. When your movement turns restless for a couple of minutes, it calms you by itself:</p>
+    <ol style="padding-left:20px;margin:6px 0">
+      <li>a soft heartbeat buzz, a little slower than your resting pulse (3 min), with a glow at the screen edges at a slowing breath pace;</li>
+      <li>a buzz that fades through each longer breath-out, then a still pause (1.5 min).</li>
+    </ol>
+    <p class="muted">A 30-second fingertip pulse check once a day sets the heartbeat speed.</p>
+    <div class="row"><button class="go" id="startBtn">Start</button><button id="redoBtn" style="display:none">Redo pulse check</button></div>
+    <div id="restLine" class="muted" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<div id="pulse" style="display:none">
+  <div class="card">
+    <b>Pulse check</b> <span class="muted">· fingertip lightly over the back camera and its light</span>
+    <div id="pulseMsg" style="margin-top:8px">Starting the camera…</div>
+    <div class="bar"><div id="pulseBar"></div></div>
+    <canvas id="pulseWave"></canvas>
+    <div id="pulseNote" class="muted"></div>
+    <div class="row"><button id="pulseSkip">Skip (use 56 a minute)</button></div>
+  </div>
+</div>
+
+<div id="watch" style="display:none">
+  <div class="card">
+    <div id="status">Watching quietly</div>
+    <div id="sub" class="muted"></div>
+    <div class="meter" id="meter"></div>
+    <div class="muted" id="meterNote"></div>
+    <div class="row"><button id="testBtn">Try the calm now (test)</button><button id="stopBtn">Stop</button></div>
+  </div>
+  <div class="card" id="overlayCard" style="display:none">
+    The glow can also show over other apps while you work. Android needs you to allow that once in its settings.
+    <div class="row"><button id="overlayBtn">Allow the glow over other apps</button></div>
+  </div>
+</div>
+
+<h2>Today</h2>
+<div class="card" id="today"><span class="muted">Nothing yet.</span></div>
+<div class="row"><button id="csvBtn">Save CSV to Downloads</button></div>
+<div id="saveMsg" class="muted" style="margin-top:6px"></div>
+<p class="muted">Restless = small movements of the phone (fidgeting, shifting, picking it up), compared with your own usual over the last half hour; walking is left out. It needs about 10 minutes to learn your usual before anything starts. <span id="ver"></span></p>
+
+<script src="pulse_core.js"></script>
+<script>
+const $ = id => document.getElementById(id), N = window.Silent;
+const st = () => { try { return JSON.parse(N.state()); } catch (e) { return {}; } };
+let pulsing = false;
+$('ver').textContent = 'App ' + N.version() + '.';
+
+function render() {
+  const s = st();
+  if (pulsing) return;
+  $('start').style.display = s.watching ? 'none' : ''; $('watch').style.display = s.watching ? '' : 'none';
+  $('restLine').textContent = s.restHr ? `Today's resting pulse: ${Math.round(s.restHr)} a minute.` : '';
+  $('redoBtn').style.display = s.restHr ? '' : 'none';
+  $('overlayCard').style.display = s.watching && !s.overlay ? '' : 'none';
+  if (s.watching) {
+    const lv = s.level || 0, need = s.need > 0 ? Math.round(s.need) : null, M = 30;
+    $('meter').innerHTML = Array.from({ length: M }, (_, i) => `<span class="${i < Math.round(lv / 2) ? 'on' : ''}${need && i === Math.min(M - 1, Math.round(need / 2) - 1) ? ' need' : ''}"></span>`).join('');
+    $('meterNote').textContent = `Restless seconds in the last minute: ${lv}` + (need ? ` · calm starts after 2 minutes at ${need}+ (your usual: ${Math.round(s.base)})` : '');
+    if (s.calm) {
+      $('status').textContent = 'Calm';
+      $('sub').textContent = s.calm.phase === 'heartbeat' ? `Slow heartbeat · ${s.calm.rate} a minute · breathe with the glow if you like` : s.calm.phase === 'breath-out' ? 'Long breath-out · glow up as you breathe in, let it fade as you breathe out, then rest' : 'Ending';
+    } else {
+      $('status').textContent = 'Watching quietly';
+      $('sub').textContent = s.kind === 3 ? 'Walking or carrying the phone – not counted.'
+        : s.usual < 0 ? `Learning your usual movement (${Math.min(s.learned || 0, s.needHist || 8)} of ${s.needHist || 8} minutes).`
+        : s.why === 'resting after a calm' ? 'Resting after the last calm (20 min).' : `Heartbeat buzz ready at ${s.buzzRate} a minute${s.amp ? '' : ' (this phone can only buzz at full strength)'}.`;
+    }
+  }
+  $('glow').style.opacity = s.calm && !s.overlay ? s.calm.glow.toFixed(3) : 0;
+  renderToday(s.events || []);
+}
+function renderToday(E) {
+  const day = new Date().toDateString(), T = E.filter(e => new Date(e.at).toDateString() === day);
+  if (!T.length) { $('today').innerHTML = '<span class="muted">Nothing yet.</span>'; return; }
+  const avg = a => a && a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : '–', auto = T.filter(e => e.trigger === 'restless').length;
+  let h = `<div style="margin-bottom:6px">${auto} calm${auto === 1 ? '' : 's'} started by itself today.</div><table><tr><th>Time</th><th>Started by</th><th>Restless before</th><th>After</th></tr>`;
+  for (const e of T.slice().reverse()) h += `<tr><td>${new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td><td>${e.trigger === 'restless' ? 'restlessness' : 'test'}${e.done || !e.endM ? '' : ' (stopped)'}</td><td>${avg(e.before)}/min</td><td>${e.after ? avg(e.after) + '/min' : '…'}</td></tr>`;
+  $('today').innerHTML = h + '</table><div class="muted" style="margin-top:6px">Restless seconds a minute, in the 2 minutes before and after.</div>';
+}
+let fast = null;
+setInterval(render, 1000);
+window.__resume = render;
+// while a calm plays, refresh the in-app glow smoothly
+setInterval(() => { if (!pulsing && $('watch').style.display === '') { const s = st(); $('glow').style.opacity = s.calm && !s.overlay ? s.calm.glow.toFixed(3) : 0; } }, 80);
+
+$('startBtn').onclick = async () => { if (!st().restHr) await pulseCheck(); N.start(); setTimeout(render, 300); };
+$('redoBtn').onclick = async () => { await pulseCheck(); render(); };
+$('stopBtn').onclick = () => { N.stop(); setTimeout(render, 300); };
+$('testBtn').onclick = () => { N.test(); setTimeout(render, 300); };
+$('overlayBtn').onclick = () => N.askOverlay();
+$('csvBtn').onclick = () => { $('saveMsg').textContent = N.saveCsv(); };
+
+// ---------- pulse check (the app's own camera, as in Breathe: light off at first, on when the room light isn't enough) ----------
+function pulseCheck() {
+  return new Promise(resolve => {
+    pulsing = true; $('start').style.display = 'none'; $('watch').style.display = 'none'; $('pulse').style.display = ''; $('pulseNote').textContent = '';
+    const run = { P: new PulseCore.Pulse({ seconds: 30, settle: 4 }), t0: performance.now(), done: false, light: false };
+    const finish = r => { if (run.done) return; run.done = true; clearInterval(run.iv); N.ppgStop(); window.__ppgIn = null;
+      if (r && r.hr) N.saveRest(r.hr, r.quality || ''); pulsing = false; $('pulse').style.display = 'none'; resolve(r); };
+    $('pulseSkip').onclick = () => finish(null);
+    const relight = (on, why) => { N.ppgTorch(on); run.light = on; run.P = new PulseCore.Pulse({ seconds: 30, settle: 4 }); run.darkSince = run.readSince = null; if (why) $('pulseNote').textContent = why; };
+    window.__ppgIn = o => { if (run.done) return;
+      if (o.perm) { run.err = null; const r = N.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; }
+      if (o.err) run.err = 'Camera: ' + o.err;
+      if (o.ppg) { run.err = null; for (const q of o.ppg) run.P.push(q[0], q[1], q[2]); } };
+    N.ppgTorch(false);
+    const r0 = N.ppgStart(); if (r0 && !/^no torch/.test(r0)) run.err = r0 === 'camera permission needed' ? 'Please allow the camera for the pulse check.' : r0; else if (r0) { $('pulseNote').textContent = r0; run.noTorch = true; }
+    run.iv = setInterval(() => {
+      const s = run.P.status(), el = (performance.now() - run.t0) / 1000, n = run.P.T.length;
+      $('pulseBar').style.width = Math.min(100, 100 * s.good / s.need) + '%';
+      $('pulseMsg').textContent = run.err ? run.err : !n ? 'Starting the camera…' : !s.finger ? (s.dark ? 'Cover the camera and the light next to it with your fingertip' : s.clipped ? 'Too bright – cover the light fully' : 'Cover the camera fully with your fingertip')
+        : s.settling ? 'Good – hold still, light touch…' : `Reading your pulse · ${Math.max(0, Math.ceil(s.need - s.good))} s left${s.hr ? ` · ♥ ${Math.round(s.hr)}/min` : ''}`;
+      if (!run.light && !run.noTorch) {
+        run.darkSince = n && !s.finger && s.dark ? run.darkSince ?? el : null; run.readSince = s.finger && !s.settling ? run.readSince ?? el : null;
+        if (run.darkSince != null && el - run.darkSince > 1.5) relight(true, 'Too dark through the finger – the camera light is now on.');
+        else if (run.readSince != null && el - run.readSince > 8 && !s.hr) relight(true, 'The pulse was too faint in this light – the camera light is now on.');
+      }
+      drawWave(s);
+      if (s.done) { clearInterval(run.iv); N.ppgStop(); const r = run.P.result(); $('pulseMsg').textContent = r.hr ? `♥ ${Math.round(r.hr)} a minute – starting` : 'Couldn’t read a clear pulse – using 56 a minute.'; setTimeout(() => finish(r.hr ? r : null), 1500); }
+      else if (el > 90 && !run.slow) { run.slow = true; $('pulseNote').textContent = 'Warm hands help; rest the hand on something; touch lightly.'; }
+    }, 200);
+  });
+}
+function drawWave(s) {
+  const c = $('pulseWave'), W = c.clientWidth, H = c.clientHeight; if (!W) return; const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const y = s.wave; if (!y || y.length < 10) return; let lo = Infinity, hi = -Infinity; for (const q of y) { lo = Math.min(lo, q); hi = Math.max(hi, q); }
+  g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--red'); g.lineWidth = 2; g.beginPath();
+  y.forEach((q, i) => { const X = i / (y.length - 1) * W, Y = H - 6 - (q - lo) / Math.max(1e-6, hi - lo) * (H - 12); i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.stroke();
+}
+render();
+</script>
+</body>
+</html>

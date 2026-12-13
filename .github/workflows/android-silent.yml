@@ -1,0 +1,58 @@
+name: Android Silent calm app
+
+# Builds the Silent calm app on every push that touches it, and publishes the APK at a fixed link:
+# https://github.com/Harshal8126/harshal8126.github.io/releases/download/silent-app/silent.apk
+# (Its screen and the pulse helper are bundled into the app, so changes to pulse_core.js or theme.js rebuild it too.)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android-silent/**'
+      - '.github/workflows/android-silent.yml'
+      - 'pulse_core.js'
+      - 'theme.js'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Build APK
+        working-directory: android-silent
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleDebug 2>&1 | tee build.log
+
+      - name: Report build errors
+        if: failure()
+        working-directory: android-silent
+        run: |
+          grep -E "error:|^e: |What went wrong|^> |FAILURE" build.log | head -30 | while IFS= read -r line; do
+            line="${line//'%'/'%25'}"
+            echo "::error::${line}"
+          done
+
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android-silent/app/build/outputs/apk/debug/app-debug.apk silent.apk
+          gh release delete silent-app --yes --cleanup-tag || true
+          gh release create silent-app silent.apk \
+            --title "Silent calm app – build ${{ github.run_number }}" \
+            --notes "Silent calm, Android app: watches restless movement with the screen off and starts a silent heartbeat buzz, breathing glow and breath-out buzz by itself. Built from ${{ github.sha }}." \
+            --latest=false
