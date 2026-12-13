@@ -135,7 +135,7 @@
       <li><b>Rock and settle:</b> the sound swings gently left and right like a pendulum and comes to rest – it keeps swinging while you still move, and settles as you settle. A soft rain fades as you become still and comes back gently if you move a lot (one twitch changes nothing).</li>
       <li><b>Body tour:</b> one soft tone on each breath-out, rising step by step from the feet to the crown, then one chord for the whole body. Just let each part soften as the tone sounds.</li>
       <li><b>Listening and mirroring:</b> it learns your pace, then the sound rises as you breathe in and falls as you breathe out. In “Garden”, birds and a stream; they thin out – fewer, lower, sparser – as your breath slows and your body is still.</li>
-      <li><b>Guiding:</b> the sound arrives a little slower than you, with the same short rest after each breath-out that you take. After 3 breaths that follow (or 2 that follow closely) it slows by 5% and that rest grows a little (it eases back if your rest stays much shorter); if you don’t follow for 4 breaths it eases back; a pace you can’t follow twice becomes today’s limit. A flute phrase falls home on each breath-out. A long, unhurried breath-out makes the sound warmer, a layer at a time; a hurried one just pauses that. A spontaneous sigh gets a soft shimmer.</li>
+      <li><b>Guiding:</b> the sound arrives a little slower than you, with the same short rest after each breath-out that you take. After 3 breaths that follow (or 2 that follow closely) it slows by 5% and that rest grows a little (it eases back if your rest stays much shorter, and meets yours if yours is clearly longer). Whether you follow is read from the breathing model’s rate (whole breaths only when the model isn’t sure), so a breath the sonar splits in two doesn’t count; the guide never goes faster than your starting pace. If you don’t follow for 4 breaths it eases back; a pace you can’t follow twice becomes today’s limit. A flute phrase falls home on each breath-out. A long, unhurried breath-out makes the sound warmer, a layer at a time; a hurried one just pauses that. A spontaneous sigh gets a soft shimmer.</li>
       <li><b>Safety:</b> if your breaths get much bigger (more air per minute than at the start, which can make you dizzy) the sound turns gentler and the pace holds. If you seem tense (quick shallow breaths, or fine shaking when the phone is on you) a soft falling wind plays and the pace holds.</li>
       <li><b>Releasing (≈1 min):</b> the guide fades; the sound follows you again and sinks as you stay still. Once you’ve followed the slowest pace for 8 breaths, releasing starts then – the silence gets the time left. Next session the guide gets back to the slowest pace and rest you followed sooner.</li>
       <li><b>Silence (≈2 min):</b> almost no sound (a faint bed stays). How you breathe here is the honest result.</li>
@@ -998,23 +998,29 @@ class Coach {
       if (ref.length >= 3 && still && this._quality() >= CFG.minQuality && med(R.map(x => x.T)) <= CFG.braceRate * med(ref.map(x => x.T)) && med(R.map(x => x.depth)) <= CFG.braceDepth * med(ref.map(x => x.depth))) this._brace(t, 'quicker, shallower breaths');
     }
     if (this.phase !== P.LEAD || !this.pacer || this.openLoop || this.calSilent || !this.base || this.state === 'moving' || this.state === 'none' || this.state === 'lost') return;
-    const p = this.pacer, last2 = this.breaths.slice(-2), ratio = mean(last2.map(x => x.T)) / p.T, ok = Math.abs(ratio - 1) <= CFG.followTol, tight = Math.abs(ratio - 1) <= CFG.tightTol;
-    const R = this.breaths.slice(-3), V = mean(R.map(x => x.depth / x.T));
+    const p = this.pacer, mT = this._mlT(t);
+    if (mT && this.lastDecideT !== undefined && t - this.lastDecideT < 0.8 * p.T) return;   // the model reads the rhythm, so one look per guide breath (split breaths don't count twice)
+    this.lastDecideT = t;
+    const last2 = this.breaths.slice(-2), ratio = (mT ?? mean(last2.map(x => x.T))) / p.T, ok = Math.abs(ratio - 1) <= CFG.followTol, tight = Math.abs(ratio - 1) <= CFG.tightTol;
+    const R = this.breaths.slice(-3), V = mT ? mean(R.map(x => x.depth)) / mT : mean(R.map(x => x.depth / x.T));   // with the model, a split breath doesn't look like twice the breathing
     const wasGuard = this.guard; this.guard = R.length >= 2 && !!this.base.V && V > CFG.guardV * this.base.V;
     if (this.guard && !wasGuard) this.ev(t, 'breaths much bigger than at the start – sound gentler, pace held');
     this.follow.push({ t, ok, ratio, pacerT: p.T, pz: b.pz, guidePz: (p.pz || 0) * p.T });
     // the pause after breathing out: is it held? (only read when breaths are clear against the noise)
     const gPz = (p.pz || 0) * p.T, pzRead = b.pz !== undefined && this._quality() >= CFG.minQuality;
     if (pzRead && gPz > 0.6) this.pzShort = b.pz < 0.5 * gPz ? this.pzShort + 1 : 0;
+    this.pzLong = pzRead && b.pz >= 1.3 * Math.max(gPz, 0.3) ? (this.pzLong || 0) + 1 : 0;
+    if (this.pzLong >= CFG.pzMissN) { const own = med(this.follow.slice(-3).map(f => f.pz).filter(x => x !== undefined)), pz2 = Math.min(CFG.pzMax, own / p.T); if (pz2 > (p.pz || 0)) { p.pendingPz = pz2; this.ev(t, `your pause after breathing out is longer than the guide's (you ${own.toFixed(1)} s, guide ${gPz.toFixed(1)} s) – the guide's pause meets yours`); } this.pzLong = 0; }
     if (this.pzShort >= CFG.pzMissN && p.pz > 0) { p.pendingPz = Math.max(0, p.pz - CFG.pzStep); this.pzShort = 0; this.ev(t, `the pause after breathing out is shorter than the guide's (you ${b.pz.toFixed(1)} s, guide ${gPz.toFixed(1)} s) – guide's pause eases to ${(p.pendingPz * p.T).toFixed(1)} s`); }
     if (ok) { if (this.bestT === null || p.T > this.bestT) this.bestT = p.T; if (!pzRead || b.pz >= 0.5 * gPz) this.bestPz = Math.max(this.bestPz, p.pz || 0); }
     const catchUp = this.prev && this.prev.rate && 60 / p.T > 1.05 * this.prev.rate;   // still faster than the slowest pace you followed last time
     if (ok) { this.fc++; this.nf = 0; this.ft = tight ? this.ft + 1 : 0; } else { this.nf++; this.fc = 0; this.ft = 0; }
     const hold = this.guard || (this.bracing && this.braceHold);
-    const cap = Math.min(60 / this.targetRate, this.ceilT ?? Infinity), userT = med(this.breaths.slice(-3).map(x => x.T)), rU = userT / p.T;   // median of 3: one sigh doesn't count
+    const cap = Math.min(60 / this.targetRate, this.ceilT ?? Infinity), userT = mT ?? med(this.breaths.slice(-3).map(x => x.T)), rU = userT / p.T;   // median of 3: one sigh doesn't count
     this.farFast = rU < 0.8 ? (this.farFast || 0) + 1 : 0; this.farSlow = rU > 1.2 ? (this.farSlow || 0) + 1 : 0;
     if (this.farFast >= 2) {   // breathing much faster than the guide: it is too far ahead – meet them just below their pace
-      const T2 = Math.max(1.5, userT * 1.03, p.T / 1.25), key = Math.round(p.T * 10); this.backs[key] = (this.backs[key] || 0) + 1;   // ≤25% faster per move
+      const T2 = Math.max(1.5, userT * 1.03, p.T / 1.12, Math.min(p.T, this.base.T)), key = Math.round(p.T * 10); this.backs[key] = (this.backs[key] || 0) + 1;   // ≤25% faster per move
+      if (T2 >= p.T - 0.05) { this.farFast = this.nf = this.fc = 0; return; }   // already at your starting pace: the guide holds there, it never speeds past it
       p.pendingT = T2; p.pendingFi = p.fi; this.farFast = this.nf = this.fc = 0;
       this.ev(t, `breathing faster than the guide (you ${(60 / userT).toFixed(1)}/min, guide ${(60 / p.T).toFixed(1)}) – guide moved to ${(60 / T2).toFixed(1)}/min`); return;
     }
@@ -1029,7 +1035,7 @@ class Coach {
       const T2 = Math.min(cap, p.T * (catchUp ? CFG.catchUp : CFG.stepUp)); p.pendingT = T2; p.pendingFi = p.fi + 0.3 * (CFG.fiEnd - p.fi); this.fc = 0; this.ft = 0;
       const pzCap = Math.min(CFG.pzMax, this.prev && this.prev.pzf && catchUp ? Math.max(this.prev.pzf, (p.pz || 0)) : CFG.pzMax);   // the pause grows very slowly – only while you hold it
       const held = this.follow.slice(-2).every(f => f.pz === undefined || f.guidePz <= 0.6 || f.pz >= 0.75 * f.guidePz);   // your last pauses matched the guide's
-      if (this.pzShort === 0 && held) p.pendingPz = Math.min(pzCap, (p.pz || 0) + CFG.pzStep * (catchUp && this.prev && (p.pz || 0) < this.prev.pzf ? 2 : 1));
+      if (this.pzShort === 0 && held) p.pendingPz = Math.min(Math.max(pzCap, p.pendingPz ?? 0), Math.max(p.pz || 0, p.pendingPz ?? 0) + CFG.pzStep * (catchUp && this.prev && (p.pz || 0) < this.prev.pzf ? 2 : 1));
       else p.pendingPz = (p.pendingPz ?? p.pz ?? 0) * p.T / T2;   // not held: the pause keeps its length in seconds as the breath gets longer
       this.ev(t, `following – guiding slower: ${(60 / T2).toFixed(1)}/min${catchUp ? ' (back towards last time\'s pace)' : ''}, pause after breathing out ${((p.pendingPz ?? p.pz ?? 0) * T2).toFixed(1)} s`);
     } else if (this.nf >= CFG.missN) {
@@ -1109,6 +1115,9 @@ class Coach {
     if (R && Math.abs(Math.log(m.rate / R.med)) <= 0.15) { R.rs.push(m.rate); R.last = t; R.med = med(R.rs.slice(-20)); }
     else this.mlRun = { from: t, last: t, rs: [m.rate], med: m.rate };
   }
+  _mlT(t) {   // the guide steers by the breathing model: its breath period over the last 10 s (≥5 sure readings), else null (then whole breaths are used)
+    const R = (this.mlHist || []).filter(x => x.t >= t - 10); return R.length >= 5 ? 60 / med(R.map(x => x.rate)) : null;
+  }
   _mlSteady(t) {   // 15 s of model readings within 15% of each other (22 s if no usual rate was typed); the usual rate, if typed, must be within 20%. Readings count from the opening on
     const R = this.mlRun, ur = this.usualRate; if (!R || this.state === 'moving' || this.state === 'none') return false;
     const need = ur ? 15 : 22; if (t - R.from < need || R.rs.length < 0.7 * need) return false;
@@ -1139,6 +1148,7 @@ class Coach {
     if (this.bracing && t > this.braceUntil) { this.bracing = false; this.ev(t, 'tension eased'); }
     if (this.rnAt === undefined || t - this.rnAt >= 1) { this.rnAt = t; this.rn = this.liveRate(t);
       this.ml = null; if (this.mlModel && this.unit !== '°' && this.lockId !== null && this.sig.length >= 20) { try { const o = mlPredict(this.mlModel, mlFeatures(this.sig, this.ampSig, this.sig[this.sig.length - 1].t)); this.ml = { ...o, shown: o.conf >= 0.6 && o.none < 0.5 }; } catch (e) { this.ml = null; } }
+      if (this.ml && this.ml.shown) { (this.mlHist = this.mlHist || []).push({ t, rate: this.ml.rate }); while (this.mlHist[0].t < t - 30) this.mlHist.shift(); }
       this._mlRunStep(t); try { this._phaseStep(); } catch (e) { this.phNow = null; } try { this._shallowStep(t); } catch (e) { this.shKind = null; } }
     const go = (ph, msg) => { this.phase = ph; this.phaseStart = t; this.phaseTimes[ph] = t; this.ev(t, msg); };
     if (this.calib) {   // calibration: opening → fixed guide paces in turn → closing; the guide never adapts
@@ -1390,7 +1400,7 @@ class Conductor {
         const p = coach.pacer; let T, start;
         if (p && (ph === 'guiding' || ph === 'releasing')) { T = p.T; start = p.start; }
         else { const B = coach.breaths.slice(-3); if (st.known && !st.moving && B.length >= 2) { T = med(B.map(b => b.T)); start = B[B.length - 1].t; } else { T = 60 / 14; if (this.beat.anchor === null) this.beat.anchor = t; start = this.beat.anchor; } }
-        let nb = BEATS(this.u); while (nb > 1 && T / nb < 0.32) nb /= 2;
+        let nb = BEATS(this.u); while (nb > 1 && T / nb < 0.6) nb /= 2;   // ≤100 beats a minute: faster beats pushed breathing up (12 Dec, 15 → 17–18/min)
         const step = T / nb, k = Math.ceil((Math.max(t, this.beat.lastAt + 0.25) - start) / step - 1e-6), at = start + k * step;
         if (at <= t + 0.25) {
           const accent = ((k % nb) + nb) % nb === 0, w = 1 - 0.7 * clamp(this.u / DROP_U, 0, 1);   // wide dynamics first (strong accents, soft off-beats); both soften as it winds down
