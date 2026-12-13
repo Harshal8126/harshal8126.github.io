@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silent calm</title>
+<script src="theme.js"></script>
+<style>
+  :root { color-scheme: light; --bg: #fafafa; --card: #fff; --text: #191919; --muted: #666; --line: #ddd; --red: #c0392b; --glow: 120, 190, 255; --accent: #1a7f37; }
+  :root[data-theme=dark] { color-scheme: dark; --bg: #111316; --card: #1b1e22; --text: #e4e7ea; --muted: #9aa4ae; --line: #2d3238; --red: #ff6b5e; --glow: 110, 180, 255; --accent: #3fb950; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 640px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .top select { font-size: 13px; padding: 2px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+  h1 { font-size: 20px; margin: 4px 0 12px; } h2 { font-size: 16px; margin: 18px 0 6px; }
+  a { color: #79b8ff; } :root[data-theme=light] a { color: #1a5fb4; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  button { font-size: 16px; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  button.go { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 8px 0; } .bar > div { height: 100%; width: 0; background: var(--accent); }
+  #status { font-size: 22px; margin: 6px 0; }
+  .meter { display: flex; gap: 2px; height: 14px; margin: 6px 0; } .meter span { flex: 1; background: var(--line); border-radius: 2px; } .meter span.on { background: #e0a030; } .meter span.need { outline: 2px solid var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; } td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  canvas { width: 100%; height: 70px; display: block; }
+  #glow { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 60px 26px rgba(var(--glow), 0.95); z-index: 10; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div id="glow"></div>
+<div class="top"><h1>Silent calm</h1><select id="themeSel" aria-label="Light or dark"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
+
+<!-- start -->
+<div id="start">
+  <div class="card">
+    <p style="margin-top:0">No sound, no questions. Keep the phone in your pocket or on the desk while you work. When your movement turns restless for a couple of minutes, it calms you by itself:</p>
+    <ol style="padding-left:20px;margin:6px 0">
+      <li>a soft heartbeat buzz, a little slower than your resting pulse (3 min), while the screen edges glow at a slowing breath pace;</li>
+      <li>a buzz that fades through each longer breath-out, then a still pause (1.5 min).</li>
+    </ol>
+    <p class="muted">First a 30-second fingertip pulse check (once a day) sets the heartbeat speed. Test version: the page has to stay open with the screen on (it keeps the screen awake). Buzzing works in Chrome on Android; an iPhone gets the glow only.</p>
+    <div class="row"><button class="go" id="startBtn">Start</button><button id="redoBtn" style="display:none">Redo pulse check</button></div>
+    <div id="restLine" class="muted" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<!-- pulse check -->
+<div id="pulse" style="display:none">
+  <div class="card">
+    <b>Pulse check</b> <span class="muted">· fingertip lightly over the back camera</span>
+    <div id="pulseMsg" style="margin-top:8px">Starting the camera…</div>
+    <div class="bar"><div id="pulseBar"></div></div>
+    <canvas id="pulseWave"></canvas>
+    <div id="pulseNote" class="muted"></div>
+    <div class="row"><button id="pulseSkip">Skip (use 56 a minute)</button></div>
+  </div>
+</div>
+
+<!-- watching -->
+<div id="watch" style="display:none">
+  <div class="card">
+    <div id="status">Watching quietly</div>
+    <div id="sub" class="muted"></div>
+    <div class="meter" id="meter"></div>
+    <div class="muted" id="meterNote">Restless seconds in the last minute</div>
+    <div class="row"><button id="testBtn">Try the calm now (test)</button><button id="stopBtn">Stop</button></div>
+  </div>
+</div>
+
+<h2>Today</h2>
+<div class="card" id="today"><span class="muted">Nothing yet.</span></div>
+<div class="row"><button id="csvBtn">Download CSV</button></div>
+<p class="muted">Restless = small movements of the phone (fidgeting, shifting, picking it up), compared with your own usual over the last half hour; walking is left out. It needs about 10 minutes to learn your usual before anything starts.</p>
+
+<script src="pulse_core.js"></script>
+<script src="silent_core.js"></script>
+<script>
+const $ = id => document.getElementById(id), S = SilentCore;
+const KEY = { rest: 'silent.rest', mins: 'silent.mins', events: 'silent.events', last: 'silent.lastCalm' };
+const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
+const nowS = () => Date.now() / 1000, today = () => new Date().toDateString();
+const CAN_BUZZ = typeof navigator.vibrate === 'function';
+const DEFAULT_HR = 70;   // 0.8 × 70 = 56 a minute, about the trial's average beat
+
+let rest = load(KEY.rest, null), events = load(KEY.events, []);
+let R = new S.Restless({ mins: load(KEY.mins, []).filter(q => q.m > nowS() / 60 - 720), lastCalm: load(KEY.last, -Infinity) });
+let watching = false, calm = null, wakeLock = null, secTimer = null;
+
+function restText() { return rest && rest.date === today() ? `Today's resting pulse: ${Math.round(rest.hr)} a minute → heartbeat buzz ${S.beatRate(rest.hr)} a minute.` : ''; }
+function showStart() { $('start').style.display = ''; $('pulse').style.display = 'none'; $('watch').style.display = 'none'; $('restLine').textContent = restText(); $('redoBtn').style.display = rest && rest.date === today() ? '' : 'none'; }
+
+// ---------- motion (same sensors and thresholds as Breathe) ----------
+const mo = { avail: false, last: 0, g: null, maxR: 0, maxA: 0, sumR: 0, sumA: 0, n: 0 };
+window.addEventListener('devicemotion', e => {
+  const r = e.rotationRate, a = e.acceleration, ag = e.accelerationIncludingGravity;
+  const hasR = r && r.alpha != null, hasA = a && a.x != null, hasG = ag && ag.x != null; if (!hasR && !hasA && !hasG) return;
+  mo.avail = true; mo.last = performance.now(); const rot = hasR ? Math.hypot(r.alpha, r.beta, r.gamma) : 0; let acc = 0;
+  if (hasA) acc = Math.hypot(a.x, a.y, a.z); else { if (!mo.g) mo.g = [ag.x, ag.y, ag.z]; [ag.x, ag.y, ag.z].forEach((v, k) => mo.g[k] += 0.02 * (v - mo.g[k])); acc = Math.hypot(ag.x - mo.g[0], ag.y - mo.g[1], ag.z - mo.g[2]); }
+  mo.maxR = Math.max(mo.maxR, rot); mo.maxA = Math.max(mo.maxA, acc); mo.sumR += rot; mo.sumA += acc; mo.n++;
+});
+function takeSecond() {
+  const o = { avail: mo.avail && performance.now() - mo.last < 1500 && mo.n > 0, rotMax: mo.maxR, accMax: mo.maxA, rotMean: mo.n ? mo.sumR / mo.n : 0, accMean: mo.n ? mo.sumA / mo.n : 0 };
+  mo.maxR = mo.maxA = mo.sumR = mo.sumA = 0; mo.n = 0; return o;
+}
+
+// ---------- each second while watching ----------
+function tick() {
+  // during a calm and 30 s after it the phone's own buzzing moves it: those seconds aren't counted
+  const t = nowS(), quiet = calm || t - (R.calmEnd || 0) < 30, k = quiet ? (takeSecond(), 'none') : S.kind(takeSecond()), before = R.mins.length;
+  R.push(t, k);
+  if (R.mins.length !== before) {   // a minute closed
+    save(KEY.mins, R.mins.slice(-600)); fillAfter();
+    const c = R.check(t); R.lastCheck = c;
+    if (c.go && !calm) startCalm('restless', c.last);
+  }
+  renderWatch(k);
+}
+function renderWatch(k) {
+  const lv = R.level(), c = R.lastCheck || {}, need = c.need ? Math.round(c.need) : null, N = 30;
+  $('meter').innerHTML = Array.from({ length: N }, (_, i) => `<span class="${i < Math.round(lv / 2) ? 'on' : ''}${need && i === Math.min(N - 1, Math.round(need / 2) - 1) ? ' need' : ''}"></span>`).join('');
+  $('meterNote').textContent = `Restless seconds in the last minute: ${lv}` + (need ? ` · calm starts after 2 minutes at ${need}+ (your usual: ${Math.round(c.base)})` : '');
+  if (calm) return;
+  const u = R.usual(Math.floor(nowS() / 60)), learned = R.mins.filter(q => q.use).length;
+  $('status').textContent = 'Watching quietly';
+  $('sub').textContent = !mo.avail ? 'No motion sensor on this device – only the test button works here.'
+    : k === 'big' ? 'Walking or carrying the phone – not counted.'
+    : u === null ? `Learning your usual movement (${Math.min(learned, S.CFG.needHist)} of ${S.CFG.needHist} minutes).`
+    : c.why === 'resting after a calm' ? 'Resting after the last calm (20 min).' : `Heartbeat buzz ready at ${S.beatRate(hr())} a minute.`;
+}
+const hr = () => rest && rest.date === today() ? rest.hr : DEFAULT_HR;
+
+// ---------- the calm ----------
+function startCalm(trigger, before) {
+  const P = S.plan(hr()), t0 = performance.now(), ev = { at: new Date().toISOString(), m: Math.floor(nowS() / 60), trigger, buzz: P.rate, before: before || null, after: null, endM: null, done: false };
+  events.push(ev); if (events.length > 500) events.shift(); save(KEY.events, events);
+  calm = { P, t0, ev, sent: 0, raf: 0 };
+  $('status').textContent = 'Calm';
+  const step = () => {
+    if (!calm) return; const t = (performance.now() - calm.t0) / 1000, ph = S.phase(P, t);
+    $('glow').style.opacity = S.glow(P, t).toFixed(3);
+    if (CAN_BUZZ) { for (const b of S.buzzes(P, calm.sent, t + 0.02)) navigator.vibrate(b.pattern); calm.sent = t + 0.02; }
+    $('sub').textContent = ph === 'heartbeat' ? `Slow heartbeat · ${P.rate} a minute${CAN_BUZZ ? '' : ' (no buzz on this phone)'} · breathe with the glow if you like` : ph === 'breath-out' ? 'Long breath-out · glow up as you breathe in, let it fade as you breathe out, then rest' : 'Ending';
+    if (ph === 'done') return endCalm(true);
+    cancelAnimationFrame(calm.raf); calm.raf = requestAnimationFrame(step);
+  };
+  // a hidden page gets no animation frames; a timer keeps the buzz going on the screen-on page while another tab is in front
+  calm.iv = setInterval(() => { if (document.hidden && calm) step(); }, 100);
+  step();
+}
+function endCalm(finished) {
+  if (!calm) return; cancelAnimationFrame(calm.raf); clearInterval(calm.iv); if (CAN_BUZZ) navigator.vibrate(0);
+  $('glow').style.opacity = 0; const ev = calm.ev; ev.done = finished; ev.endM = Math.floor(nowS() / 60);
+  R.calmEnd = nowS(); if (ev.trigger === 'restless') { R.lastCalm = nowS(); save(KEY.last, R.lastCalm); }
+  save(KEY.events, events); calm = null; renderToday();
+}
+function fillAfter() {   // restless seconds in the 2 whole minutes after each calm
+  let ch = false;
+  for (const ev of events) if (ev.endM !== null && !ev.after) { const A = R.mins.filter(q => q.m > ev.endM && q.m <= ev.endM + 2); if (A.length === 2) { ev.after = A.map(q => q.fid); ch = true; } }
+  if (ch) { save(KEY.events, events); renderToday(); }
+}
+function renderToday() {
+  const T = events.filter(e => new Date(e.at).toDateString() === today());
+  if (!T.length) { $('today').innerHTML = '<span class="muted">Nothing yet.</span>'; return; }
+  const avg = a => a && a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : '–';
+  let h = `<div style="margin-bottom:6px">${T.filter(e => e.trigger === 'restless').length} calm${T.filter(e => e.trigger === 'restless').length === 1 ? '' : 's'} started by itself today.</div>`;
+  h += '<table><tr><th>Time</th><th>Started by</th><th>Restless before</th><th>After</th></tr>';
+  for (const e of T.slice().reverse()) h += `<tr><td>${new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td><td>${e.trigger === 'restless' ? 'restlessness' : 'test'}${e.done ? '' : ' (stopped)'}</td><td>${avg(e.before)}/min</td><td>${e.after ? avg(e.after) + '/min' : '…'}</td></tr>`;
+  $('today').innerHTML = h + '</table><div class="muted" style="margin-top:6px">Restless seconds a minute, in the 2 minutes before and after.</div>';
+}
+
+// ---------- start, stop ----------
+async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { } }
+document.addEventListener('visibilitychange', () => { if (watching && document.visibilityState === 'visible') wake(); });
+async function begin(redo) {
+  if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
+  if (CAN_BUZZ) navigator.vibrate(30);   // first buzz from the tap: the browser allows buzzing from then on
+  if (redo || !rest || rest.date !== today()) { const r = await pulseCheck(); if (r && r.hr) { rest = { hr: r.hr, rmssd: r.rmssd ?? null, quality: r.quality, date: today() }; save(KEY.rest, rest); } }
+  watching = true; await wake();
+  $('start').style.display = 'none'; $('pulse').style.display = 'none'; $('watch').style.display = '';
+  takeSecond(); secTimer = setInterval(tick, 1000); renderWatch('none');
+}
+$('startBtn').onclick = () => begin(false);
+$('redoBtn').onclick = () => begin(true);
+$('testBtn').onclick = () => { if (!calm) startCalm('test', R.mins.slice(-2).map(q => q.fid)); };
+$('stopBtn').onclick = () => { endCalm(false); watching = false; clearInterval(secTimer); if (R.cur) { R.close(); save(KEY.mins, R.mins.slice(-600)); } if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; } showStart(); };
+
+// ---------- pulse check (as in Breathe: camera light only when the room light isn't enough) ----------
+function pulseCheck() {
+  return new Promise(resolve => {
+    $('start').style.display = 'none'; $('pulse').style.display = '';
+    const run = { P: new PulseCore.Pulse({ seconds: 30, settle: 4 }), t0: performance.now(), done: false, stop: () => { }, light: false, setLight: null };
+    const finish = r => { if (run.done) return; run.done = true; clearInterval(run.iv); run.stop(); resolve(r); };
+    $('pulseSkip').onclick = () => finish(null);
+    camera(run);
+    run.iv = setInterval(() => {
+      const st = run.P.status(), el = (performance.now() - run.t0) / 1000, n = run.P.T.length;
+      $('pulseBar').style.width = Math.min(100, 100 * st.good / st.need) + '%';
+      $('pulseMsg').textContent = run.err ? run.err : !n ? 'Starting the camera…' : !st.finger ? (st.dark ? 'Cover the camera and the light next to it with your fingertip' : st.clipped ? 'Too bright – cover the light fully' : 'Cover the camera fully with your fingertip')
+        : st.settling ? 'Good – hold still, light touch…' : `Reading your pulse · ${Math.max(0, Math.ceil(st.need - st.good))} s left${st.hr ? ` · ♥ ${Math.round(st.hr)}/min` : ''}`;
+      if (run.setLight && !run.light) {
+        run.darkSince = n && !st.finger && st.dark ? run.darkSince ?? el : null; run.readSince = st.finger && !st.settling ? run.readSince ?? el : null;
+        if ((run.darkSince != null && el - run.darkSince > 1.5) || (run.readSince != null && el - run.readSince > 8 && !st.hr)) { run.setLight(true); run.light = true; run.P = new PulseCore.Pulse({ seconds: 30, settle: 4 }); run.darkSince = run.readSince = null; $('pulseNote').textContent = 'The camera light is now on.'; }
+      }
+      drawWave(st);
+      if (st.done) { const r = run.P.result(); $('pulseMsg').textContent = r.hr ? `♥ ${Math.round(r.hr)} a minute – starting` : 'Couldn’t read a clear pulse – using 56 a minute.'; setTimeout(() => finish(r.hr ? r : null), 1500); clearInterval(run.iv); }
+      else if (el > 90 && !run.slow) { run.slow = true; $('pulseNote').textContent = 'Warm hands help; rest the hand on something; touch lightly.'; }
+    }, 200);
+  });
+}
+function camera(run) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { run.err = 'This browser gives no camera access – skip to use 56 a minute.'; return; }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }, audio: false }).then(async stream => {
+    if (run.done) { stream.getTracks().forEach(t => t.stop()); return; }
+    const track = stream.getVideoTracks()[0], v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream;
+    run.stop = () => { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; };
+    try { const caps = track.getCapabilities ? track.getCapabilities() : {}; if (caps.torch) run.setLight = on => { track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => { }); }; else $('pulseNote').textContent = 'No camera light here – hold the fingertip toward a lamp or window.'; } catch (e) { }
+    await v.play().catch(() => { });
+    const cv = document.createElement('canvas'); cv.width = 32; cv.height = 24; const g = cv.getContext('2d', { willReadFrequently: true });
+    const grab = (now, meta) => { if (run.done) return;
+      if (v.videoWidth) { g.drawImage(v, 0, 0, 32, 24); const d = g.getImageData(8, 6, 16, 12).data; let r = 0, gg = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; } const n = d.length / 4;
+        run.P.push(meta && meta.captureTime ? meta.captureTime : meta && meta.expectedDisplayTime ? meta.expectedDisplayTime : performance.now(), r / n, gg / n); }
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(grab); else setTimeout(() => grab(performance.now()), 33); };
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(grab); else grab(performance.now());
+  }).catch(e => { run.err = 'Camera not available (' + (e && e.name === 'NotAllowedError' ? 'permission denied' : e.message) + ') – skip to use 56 a minute.'; });
+}
+function drawWave(st) {
+  const c = $('pulseWave'), W = c.clientWidth, H = c.clientHeight; if (!W) return; const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const y = st.wave; if (!y || y.length < 10) return; let lo = Infinity, hi = -Infinity; for (const q of y) { lo = Math.min(lo, q); hi = Math.max(hi, q); }
+  g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--red'); g.lineWidth = 2; g.beginPath();
+  y.forEach((q, i) => { const X = i / (y.length - 1) * W, Y = H - 6 - (q - lo) / Math.max(1e-6, hi - lo) * (H - 12); i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.stroke();
+}
+
+// ---------- CSV ----------
+$('csvBtn').onclick = () => {
+  const L = [`# silent calm export ${new Date().toISOString()}`, `# resting pulse ${rest ? `${rest.hr.toFixed(1)}/min on ${rest.date} (${rest.quality})` : 'none – 70 used'}`, '', '# calms', 'time,started_by,buzz_per_min,finished,restless_before_1,restless_before_2,restless_after_1,restless_after_2'];
+  for (const e of events) L.push([e.at, e.trigger, e.buzz, e.done ? 1 : 0, ...(e.before || ['', '']).slice(0, 2), ...(e.after || ['', ''])].join(','));
+  L.push('', '# each minute (fidget = seconds with a small movement; big = walking or carrying; counted = used for your usual)', 'minute_utc,fidget_s,big_s,sensor_s,counted');
+  for (const q of R.mins) L.push([new Date(q.m * 60000).toISOString(), q.fid, q.big, q.n, q.use ? 1 : 0].join(','));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n') + '\n'], { type: 'text/csv' })); a.download = `silent_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`; a.click();
+};
+
+Theme.picker($('themeSel'));
+showStart(); renderToday();
+</script>
+</body>
+</html>
