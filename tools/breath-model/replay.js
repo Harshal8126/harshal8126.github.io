@@ -62,7 +62,8 @@ let mi = 0; live.motionQuery = () => { const m = T.motion[mi++]; return m ? { av
 live.onCycle = res => coach.onCycle(res, live); live.onAnalysis = () => coach.onAnalysis(live);
 
 const t0 = Date.now(); let checked = null;
-const check = () => { const C = T.check, log = coach.log.map(r => fnv(JSON.stringify(r)));
+const rnd = (k, v) => typeof v === 'number' && Number.isFinite(v) ? +v.toPrecision(T.check.round) : v;
+const check = () => { const C = T.check, log = coach.log.map(r => fnv(T.check.round ? JSON.stringify(r, rnd) : JSON.stringify(r)));
   let same = 0, first = null; for (let i = 0; i < Math.max(log.length, C.log.length); i++) { if (log[i] === C.log[i]) same++; else if (first === null) first = i; }
   return { rows: C.log.length, replayRows: log.length, same, first, breaths: [C.breaths, coach.allBreaths.length], moves: [C.moves.length, coach.moveEvents.length], events: [C.events, coach.events.length] }; };
 T.ev.forEach((e, i) => {
@@ -81,7 +82,19 @@ console.log(`session ${T.startedAt} · ${T.native ? 'app ' + (T.app || '') : 'br
 if (checked) {
   const ok = checked.same === checked.rows && checked.replayRows === checked.rows;
   console.log(ok ? `MATCH: all ${checked.rows} seconds of the coach's log are the same as in the app; breaths ${checked.breaths[1]}, movements ${checked.moves[1]}`
-    : `DIFFERS: ${checked.same} of ${checked.rows} seconds the same (first difference at second ${checked.first}); breaths app ${checked.breaths[0]} / replay ${checked.breaths[1]}; movements app ${checked.moves[0]} / replay ${checked.moves[1]}`);
+    : `DIFFERS: ${checked.same} of ${checked.rows} seconds the same (first difference at second ${checked.first}); breaths app ${checked.breaths[0]} / replay ${checked.breaths[1]}; movements app ${checked.moves[0]} / replay ${checked.moves[1]}${T.check.round ? '' : ' – an older save checks the exact last digits, which the phone and this computer can differ in; the CSV line below is the fair check'}`);
+}
+// what the app showed (the CSV inside the info file), column by column at its printed precision: works for every telemetry version
+if (meta.csv) {
+  const c = meta.csv.split('\n'), hi = c.findIndex(l => l.startsWith('time_s,phase')), H = hi >= 0 ? c[hi].split(',') : [];
+  const parse = l => { const o = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === ',' && !q) { o.push(cur); cur = ''; } else cur += ch; } o.push(cur); return o; };
+  const cols = { live_pos: 'live', state: 'state', dist_cm: 'dist', movements: 'moves', rate_now: 'rn', rate_now_note: 'rwhy', model_rate: 'ml', model_sure: 'mlc', your_rate: 'rate', depth_mm: 'depth', breath_vs_noise: 'q', phase: 'phase', guide_rate: 'pacerRate' };
+  let n = 0, cells = 0, off = 0, first = null; const byE = new Map(coach.log.map(r => [r.e, r]));
+  for (let i = hi + 1; hi >= 0 && i < c.length && c[i] && !c[i].startsWith('#'); i++) { const r = parse(c[i]), L = byE.get(+r[0]); if (!L) continue; n++;
+    for (const [col, k] of Object.entries(cols)) { const j = H.indexOf(col); if (j < 0) continue; const a = r[j], b = L[k]; cells++;
+      const same = b === null || b === undefined || b === '' || Number.isNaN(b) ? a === '' || a === 'NaN' : typeof b === 'number' ? a !== '' && Math.abs(+a - b) <= 0.6 * 10 ** -((a.split('.')[1] || '').length) + 1e-9 : String(b) === a;
+      if (!same) { off++; if (!first) first = `second ${r[0]} ${col}: app ${a}, replay ${b}`; } } }
+  if (n) console.log(off ? `CSV: ${off} of ${cells} values differ from what the app showed (first: ${first})` : `CSV: all ${cells} values in ${n} seconds match what the app showed`);
 }
 const tS = coach.t0 || 0;
 if (coach.moveLog && coach.moveLog.length) { console.log('\nmovements counted:'); for (const m of coach.moveLog) console.log(`  ${(m.t - tS).toFixed(1)} s  ${m.kind}  ${m.text}${m.db !== undefined && m.db !== null ? " (" + (+m.db).toFixed(0) + " dB)" : ""}`); }

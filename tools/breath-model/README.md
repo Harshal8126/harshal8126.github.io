@@ -175,3 +175,6 @@ Checked on a simulated 90 s session (app path, fast beeps, one real movement): M
 The app saves it as `…_info.json` (telemetry + CSV) and audio parts of 4.5 min (about 26 MB, under 30 MB upload limits); a big WAV
 saved before that can be cut the same way with `split.html`. Replay the parts with `node replay.js stem_info.json stem_part*.wav`
 (checked: the split 90 s session still matches; a missing part is reported).
+First real session (14 Dec 17:18, app 0.1.10, 8 min, 25 beeps/s): every value of the per-second CSV (6,292) and all 9 movement times came out
+the same. Its bit-level check failed from second 25 (the breathing model: the phone and Node differ in the last digits), so saves from
+now on check each second rounded to 6 digits, and the replay also compares against the CSV.

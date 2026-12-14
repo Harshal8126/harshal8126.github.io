@@ -2101,7 +2101,7 @@ async function loadEngine() {
 // replayed exactly from the saved recording (node tools/breath-model/replay.js rec.wav). The WAV holds the raw mic audio; this holds the rest:
 // settings, the code and model versions, each audio chunk's frame, each beep's position, each coach tick, the phone's motion sensors as the
 // engine read them (one per beep), the page's notes to the coach, and a check of what the coach ended with (to confirm the replay matches).
-const TEL_V = 1, TEL_MAX = 600000;
+const TEL_V = 2, TEL_MAX = 600000;
 let tel = null;
 function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); }
 const CODE_HASH = { coach: fnv(document.getElementById('coach').textContent) }, MODEL_HASH = { ml: null, ph: null };
@@ -2111,8 +2111,9 @@ function telPush(a) {
   if (a[0] === 'f' && p && p[0] === 'f' && p[1] + p[2] === a[1]) { p[2] += a[2]; return; }   // audio that follows on: one entry
   if (L.length < TEL_MAX) L.push(a); else tel.cut = true;
 }
+const telRound = (k, v) => typeof v === 'number' && Number.isFinite(v) ? +v.toPrecision(6) : v;   // 6 digits: the phone's browser and the replay may differ in the last bits of exp/log
 function telCheck() {   // what the coach ended with: the replay must reach the same
-  if (!tel || !coach) return; tel.check = { atEv: tel.ev.length, log: coach.log.map(r => fnv(JSON.stringify(r))), breaths: coach.allBreaths.length, moves: coach.moveEvents.slice(), events: coach.events.length };
+  if (!tel || !coach) return; tel.check = { atEv: tel.ev.length, round: 6, log: coach.log.map(r => fnv(JSON.stringify(r, telRound))), breaths: coach.allBreaths.length, moves: coach.moveEvents.slice(), events: coach.events.length };
 }
 function cev(t, text) { telPush(['e', t, text]); return coach.ev(t, text); }   // the page's notes to the coach (prompts, volume, song…), logged for the replay
 function telInfo(t) {   // once a second, for reading the session later (not needed to replay it): mic level, volumes, and in the app every 5 s what the audio is routed to
