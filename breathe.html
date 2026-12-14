@@ -170,7 +170,7 @@
   <div class="box" id="sumRateBox" style="display:none"><b>Breathing rate through the session</b>
     <canvas id="sumRate" style="height:170px;margin-top:6px"></canvas>
     <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> rate each second (darker = clearer rhythm) · <span style="color:#8a8a8a">●</span> whole breaths · <span style="color:#00b894">╍</span> guide pace · <span style="color:#f47230">■</span> model (test)</div></div>
-  <div class="row"><button id="movesBtn">Check each movement</button><button id="csvBtn">Save CSV</button><button id="wavBtn">Save recording (last 2 min)</button><button id="againBtn">New session</button></div>
+  <div class="row"><button id="movesBtn">Check each movement</button><button id="csvBtn">Save CSV</button><button id="wavBtn">Save whole session (for replay)</button><button id="againBtn">New session</button></div>
   <div class="muted" id="saveMsg"></div>
   <div class="muted">The recording (WAV) opens in the <a href="inspector.html">Sonar inspector</a>: every beep, the echo profile, and each echo’s strength, fine distance and phase.</div>
   <div id="movesView" style="display:none;position:fixed;inset:0;z-index:50;background:var(--bg,#fafafa)">
@@ -201,7 +201,7 @@
   <div id="prompt" style="margin:10px 18px 0;color:#f2c48d;font-size:16px;text-align:center;min-height:1.2em"></div>
   <div id="lvl" style="margin:6px 18px 0;opacity:.6;font-size:13px;text-align:center;min-height:1em"></div>
   <button id="stopHold"><div class="fill"></div><span>Hold to stop</span></button>
-  <button id="recNow" style="display:none;position:absolute;left:8px;bottom:22px;background:transparent;color:#5d7184;border:1px solid #2a3a4a;font-size:13px">Save last 2 min</button>
+  <button id="recNow" style="display:none;position:absolute;left:8px;bottom:22px;background:transparent;color:#5d7184;border:1px solid #2a3a4a;font-size:13px">Save session so far</button>
 </div>
 
 <script src="pulse_core.js"></script>
@@ -2071,7 +2071,7 @@ function clockNow() { if (CONTACT) { lastClock = Math.max(lastClock, performance
   if (!NATIVE) return ctx.currentTime; lastClock = Math.max(lastClock, micEndF / nativeFs + (performance.now() - micEndPerf) / 1000); return lastClock; }
 function onNative(m) {
   if (!running || !live) return;
-  if (m.err) { coach && coach.ev(clockNow(), 'app: ' + m.err); return; }
+  if (m.err) { coach && cev(clockNow(), 'app: ' + m.err); return; }
   if (m.b) for (const F of m.b) { if (live.alt === 2) { live.addBeep(F, 0); live.addBeep(F + live.E, 1); } else live.addBeep(F); }   // alternating: the app marks each 2-beep period
   if (m.d) {
     const bin = atob(m.d), n = bin.length >> 1, x = new Float32Array(n); let pk = 0;
@@ -2095,7 +2095,30 @@ async function loadEngine() {
   if (Sonar) return;
   const html = await (await fetch('sonar.html', { cache: 'no-cache' })).text(), m = html.match(/<script id="core">([\s\S]*?)<\/script>/);
   if (!m) throw new Error('could not find the sonar engine in sonar.html');
-  Sonar = new Function(m[1] + '\nreturn Sonar;')();
+  CODE_HASH.core = fnv(m[1]); Sonar = new Function(m[1] + '\nreturn Sonar;')();
+}
+// ---------- full-session telemetry: every input the sonar engine and the coach get, in the order they got them, so a whole session can be
+// replayed exactly from the saved recording (node tools/breath-model/replay.js rec.wav). The WAV holds the raw mic audio; this holds the rest:
+// settings, the code and model versions, each audio chunk's frame, each beep's position, each coach tick, the phone's motion sensors as the
+// engine read them (one per beep), the page's notes to the coach, and a check of what the coach ended with (to confirm the replay matches).
+const TEL_V = 1, TEL_MAX = 600000;
+let tel = null;
+function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); }
+const CODE_HASH = { coach: fnv(document.getElementById('coach').textContent) }, MODEL_HASH = { ml: null, ph: null };
+function pageSettings() { const o = {}; document.querySelectorAll('input[id],select[id]').forEach(el => { if (el.type === 'file') return; o[el.id] = el.type === 'checkbox' ? el.checked : el.value; }); return o; }
+function telPush(a) {
+  if (!tel) return; const L = tel.ev, p = L[L.length - 1];
+  if (a[0] === 'f' && p && p[0] === 'f' && p[1] + p[2] === a[1]) { p[2] += a[2]; return; }   // audio that follows on: one entry
+  if (L.length < TEL_MAX) L.push(a); else tel.cut = true;
+}
+function telCheck() {   // what the coach ended with: the replay must reach the same
+  if (!tel || !coach) return; tel.check = { atEv: tel.ev.length, log: coach.log.map(r => fnv(JSON.stringify(r))), breaths: coach.allBreaths.length, moves: coach.moveEvents.slice(), events: coach.events.length };
+}
+function cev(t, text) { telPush(['e', t, text]); return coach.ev(t, text); }   // the page's notes to the coach (prompts, volume, song…), logged for the replay
+function telInfo(t) {   // once a second, for reading the session later (not needed to replay it): mic level, volumes, and in the app every 5 s what the audio is routed to
+  const o = { t, micPeak: +micPeak.toFixed(4), bvol: +$('bvol').value, vol: appVolInfo ? { level: appVolInfo.level, max: appVolInfo.max, g: appVolInfo.g, held: appVolInfo.held } : null };
+  if (NATIVE && Math.round(t) % 5 === 0 && typeof NativeSonar.audioInfo === 'function') { try { o.audio = JSON.parse(NativeSonar.audioInfo()); } catch (e) { } }
+  if (tel.info.length < 20000) tel.info.push(o);
 }
 const WORKLET = `class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0;this.f=0}process(i){const c=i[0]&&i[0][0];if(!c)return true;if(this.n===0)this.f=currentFrame;this.b.set(c,this.n);this.n+=c.length;if(this.n>=1024){this.port.postMessage({frame:this.f,data:this.b},[this.b.buffer]);this.b=new Float32Array(1024);this.n=0}return true}}registerProcessor('breathe-rec',R);`;
 
@@ -2108,7 +2131,7 @@ window.__volIn = v => {
   const el = document.getElementById('lvl');
   if (el) el.textContent = v.held ? `Music and voice: ${v.level === 0 ? 'off' : 'step ' + v.level + ' of ' + v.max} (volume buttons) · beeps at full${v.beepStep < v.max ? ' − ' + (v.max - v.beepStep) : ''}` : '';
   if (coach && running && (!was || was.level !== v.level || was.held !== v.held || was.beepStep !== v.beepStep))
-    coach.ev(clockNow(), v.held ? `volume: music and voice at step ${v.level}/${v.max} (gain ${v.g.toFixed(4)}), beeps at step ${v.beepStep}` : `volume: not held (${v.earphones ? 'earphones' : 'no session'}) – the music follows the media volume`);
+    cev(clockNow(), v.held ? `volume: music and voice at step ${v.level}/${v.max} (gain ${v.g.toFixed(4)}), beeps at step ${v.beepStep}` : `volume: not held (${v.earphones ? 'earphones' : 'no session'}) – the music follows the media volume`);
 };
 let bedSrc = null, bedFilter = null, bedGain = null, master = null, beepGain = null, omGain = null, micPeak = 0, micHot = 0, volScale = 1, startT = 0;
 let cond = null, bedPan = null, layers = {}, padV = null, humV = null, fx = null, noiseBuf = null;
@@ -2182,9 +2205,9 @@ function motionQuery() {
   motion.maxRot = 0; motion.maxAcc = 0; motion.sumRot = 0; motion.sumAcc = 0; motion.nEv = 0; motion.sawMove = false; return out;
 }
 
-// ---------- per-beep log (CSV) and raw audio (WAV for the Sonar inspector): the last 2 min, or the whole test for calibration and the rhythm test (training data) ----------
+// ---------- per-beep log (CSV) and raw audio (WAV for the Sonar inspector and the replay): every sonar session is kept whole ----------
 let beepLog = [], sessBand = [17000, 20000], recRing = null, recEnd = 0, recFs = 48000, recMarks = [];
-function recInit(fs, sec = 125) { recFs = fs; recRing = new Int16Array(Math.round(Math.min(sec, 900) * fs)); recEnd = 0; recMarks = []; }
+function recInit(fs, sec = 125) { recFs = fs; recRing = new Int16Array(Math.round(Math.min(sec, 1500) * fs)); recEnd = 0; recMarks = []; }
 function recPush(data, frame) {   // browser only; in the app the app keeps the audio
   if (!recRing) return; const N = recRing.length;
   for (let i = 0; i < data.length; i++) { const v = Math.round(data[i] * 32767); recRing[(frame + i) % N] = v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
@@ -2200,24 +2223,26 @@ function makeWav(x, fs, meta) {   // 16-bit mono WAV; meta as JSON in a LIST/INF
   return buf;
 }
 const APK_URL = 'https://github.com/Harshal8126/harshal8126.github.io/releases/download/breathe-app/breathe.apk';
-const wholeRec = () => CALIB && !CONTACT;   // calibration and the rhythm test: the whole test is saved – it is training data for the breathing model
+const wholeRec = () => !CONTACT;   // every sonar session is saved whole, with its telemetry, so it can be replayed
 function saveRecording(sec) {
   if (!live) return 'Nothing recorded yet.';
   if (CONTACT) return 'Contact mode uses no sound, so there is no recording – the CSV has the motion-sensor data.';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-'), name = `breathe_rec_${stamp}.wav`;
   const meta = { source: 'Breathe with sound', band: sessBand, chirpMs: 10, every: live.every, beepEvery: live.E, ...(live.alt === 2 ? { alt: 2 } : {}), mode: live.mode, maxRange: live.maxRange, savedAt: new Date().toISOString(),
-    ...(wholeRec() ? { test: RHYTHM ? 'rhythm' : 'calibration', plan: CAL_PLAN } : {}) };
+    ...(CALIB ? { test: RHYTHM ? 'rhythm' : 'calibration', plan: CAL_PLAN } : {}) };
+  if (tel) { if (!tel.check || tel.check.atEv !== tel.ev.length) telCheck(); meta.telemetry = tel; try { meta.csv = makeCsv().join('\n'); } catch (e) { meta.csvError = e.message; } }   // everything for the replay, and what the app showed
   if (NATIVE) {
     try {
+      meta.startFrame = 0;   // the app's recording starts at mic frame 0
       if (wholeRec() && typeof NativeSonar.saveWavAll === 'function') return NativeSonar.saveWavAll(JSON.stringify(meta), name);
       const r = NativeSonar.saveWav(wholeRec() ? 180 : sec, JSON.stringify(meta), name);
-      return wholeRec() ? r + ' Only the last 3 minutes: this app is an older build. Install the new one to save whole tests: ' + APK_URL : r;
+      return wholeRec() ? r + ' Only the last 3 minutes: this app is an older build. Install the new one to save whole sessions: ' + APK_URL : r;
     } catch (e) { return 'The app could not save it (update the app?): ' + e.message; }
   }
   if (!recRing || !recEnd) return 'Nothing recorded yet.';
   const N = recRing.length, n = Math.min(wholeRec() ? recEnd : Math.round(sec * recFs), recEnd, N), start = recEnd - n, x = new Int16Array(n);
   for (let i = 0; i < n; i++) x[i] = recRing[(start + i) % N];
-  meta.beepsAtSample = recMarks.filter(F => F >= start && F < recEnd - 1000).map(F => F - start);
+  meta.beepsAtSample = recMarks.filter(F => F >= start && F < recEnd - 1000).map(F => F - start); meta.startFrame = start;
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([makeWav(x, recFs, meta)], { type: 'audio/wav' })); a.download = name; a.click();
   return `Saved ${name} (${(n / recFs).toFixed(0)} s, ${meta.beepsAtSample.length} beeps) – open it in the Sonar inspector.`;
 }
@@ -2552,7 +2577,7 @@ $('bed').addEventListener('change', songRowShow); songRowShow();
 $('songFile').addEventListener('change', () => Song.pick($('songFile').files[0]));
 let CALIB = false, RHYTHM = false, calCue = { ph: null, idx: -1, said: -2 };
 async function start(calib = false, plan = null) {
-  CALIB = calib; RHYTHM = !!plan; calCue = { ph: null, idx: -1, said: -2 }; if (plan) CAL_PLAN = plan; else if (CALIB) calPaceChanged();
+  CALIB = calib; RHYTHM = !!plan; calCue = { ph: null, idx: -1, said: -2 }; tel = null; if (plan) CAL_PLAN = plan; else if (CALIB) calPaceChanged();
   $('err').textContent = '';
   if (!calib && !plan && $('bed').value === 'song' && !Song.info) { $('err').textContent = Song.busy ? 'Your song is still getting ready – a moment.' : 'Pick your song first (under Sound).'; return; }
   await loadEngine();
@@ -2571,7 +2596,7 @@ async function start(calib = false, plan = null) {
     live.onBin = b => { binLog.push(b); if (binLog.length > 9000) binLog.shift(); coach.onBin(b, live); };
     live.onAnalysis = () => coach.onAnalysis(live);
     running = true;
-    setTimeout(() => { if (running && CONTACT && live && !live.nSamples) { const m = motion.avail ? 'this browser gives motion data without gravity' : 'no motion-sensor data from this phone/browser'; coach.ev(clockNow(), `contact mode can’t work here: ${m}`); $('detail').textContent = 'No motion-sensor data – contact mode can’t work on this phone.'; } }, 3000);
+    setTimeout(() => { if (running && CONTACT && live && !live.nSamples) { const m = motion.avail ? 'this browser gives motion data without gravity' : 'no motion-sensor data from this phone/browser'; cev(clockNow(), `contact mode can’t work here: ${m}`); $('detail').textContent = 'No motion-sensor data – contact mode can’t work on this phone.'; } }, 3000);
   } else {
   const fs = NATIVE ? NativeSonar.sampleRate() : ctx.sampleRate; nativeFs = fs; if (f1 > 0.47 * fs) throw new Error(`sample rate ${fs} Hz too low for this band`);
   // beep spacing: standard = aligned to every audio block size (0.32 s at 48 kHz); the faster test options (app only) are whole 20 ms bursts
@@ -2579,9 +2604,16 @@ async function start(calib = false, plan = null) {
   if (want < 0.3 && !NATIVE) $('err').textContent = 'Faster beeps are a test option for the app only – using the standard 3 a second here.';
   const alt = $('beepCode').value === 'alt';
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode, alt });
-  sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs, CALIB ? len + 60 : 125);
-  live.motionQuery = motionQuery;
+  sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs, len + 120);   // the whole session (for the replay)
   coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, every, ...coachOpts }); coach.mlModel = ML_MODEL; coach.phModel = PH_MODEL; coach.usualRate = roughRate();   // breathing-rate model: shown and logged, and it helps search nearby echoes for you (usual rate breaks ties)
+  tel = { v: TEL_V, startedAt: new Date().toISOString(), native: NATIVE, app: NATIVE && typeof NativeSonar.version === 'function' ? NativeSonar.version() : null, ua: navigator.userAgent,
+    code: { ...CODE_HASH }, models: { ml: ML_MODEL ? MODEL_HASH.ml : null, ph: PH_MODEL ? MODEL_HASH.ph : null }, settings: pageSettings(), calib: CALIB, rhythm: RHYTHM, plan: CALIB ? CAL_PLAN : null,
+    live: { fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode, alt }, coach: { lengthS: len, targetRate: +$('target').value, every, ...coachOpts }, usualRate: coach.usualRate,
+    ev: [], motion: [], info: [] };
+  { const addB = live.addBeep.bind(live), feedL = live.feed.bind(live);
+    live.addBeep = (F, c) => { telPush(['b', F, c ?? null]); addB(F, c); };
+    live.feed = (x, f) => { telPush(['f', f, x.length]); feedL(x, f); };
+    live.motionQuery = () => { const m = motionQuery(); if (tel && tel.motion.length < TEL_MAX) tel.motion.push([m.avail ? 1 : 0, m.moving ? 1 : 0, m.rotMax, m.accMax, m.rotMean, m.accMean, m.jolt ? 1 : 0]); return m; }; }
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
     if (beepLog.length > 6000 * Math.max(1, 0.32 / every)) beepLog.shift();
@@ -2628,7 +2660,7 @@ async function start(calib = false, plan = null) {
   if (cond.on.rain) layers.rain = loop(Sound.rain(ctx, 15, 33, 0.12));
   padV = cond.on.reward || cond.on.brace ? Sound.pad(ctx, master) : null;
   humV = cond.conv ? Sound.hum(ctx, master, Conductor.HUM_SA, Conductor.SOLF) : cond.song ? Sound.hum(ctx, master, cond.songF, 0, true) : null;
-  Song.clear(); if (cond.song) try { await Song.attach(ctx, bedPan); } catch (er) { coach.ev(clockNow(), 'your song could not play here: ' + er.message); $('err').textContent = 'This browser could not play your song – the session goes on with its closing tone.'; }
+  Song.clear(); if (cond.song) try { await Song.attach(ctx, bedPan); } catch (er) { cev(clockNow(), 'your song could not play here: ' + er.message); $('err').textContent = 'This browser could not play your song – the session goes on with its closing tone.'; }
   fx = ctx.createGain(); fx.gain.value = 1; fx.connect(master); noiseBuf = Sound.noise(ctx, 2);
   omGain = ctx.createGain();
   // tests: only the pace's tap and bell (guided steps), straight to the limiter at the set volume – the rest of the sound is off
@@ -2694,14 +2726,14 @@ function nativeAudioInfo() { try { return NATIVE && typeof NativeSonar.audioInfo
 function say(key, loud = false) {
   const lang = $('voice').value, P0 = PROMPTS[key], txt = P0[lang] || P0.en, e = coach && coach.t0 !== null ? coach.lastTickT - coach.t0 : 0;
   $('prompt').textContent = txt; promptLast[key] = e; promptN[key] = (promptN[key] || 0) + 1; duckUntil = performance.now() + 9000;
-  if (CALIB) { promptLog.push({ e, key, how: 'screen only (silent test)' }); coach.ev(coach.lastTickT, `shown: “${P0.en}” (silent test)`); return; }   // tests are silent: the line is only shown
+  if (CALIB) { promptLog.push({ e, key, how: 'screen only (silent test)' }); cev(coach.lastTickT, `shown: “${P0.en}” (silent test)`); return; }   // tests are silent: the line is only shown
   let how = 'chime';
   if (lang !== 'off') {
     if (NATIVE && typeof NativeSonar.speak === 'function') { try { const r = NativeSonar.speak(txt, lang, loud); how = r === 'ok' ? 'voice' : 'chime (' + r + ')'; } catch (er) { } }
     else if (window.speechSynthesis && window.SpeechSynthesisUtterance) { try { const u = new SpeechSynthesisUtterance(txt); u.lang = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN' }[lang]; u.rate = 0.85; u.volume = Math.min(1, Math.pow($('vol').value / 70, 2)); if (u.volume > 0) { speechSynthesis.cancel(); speechSynthesis.speak(u); how = 'voice (browser)'; } } catch (er) { } }
   }
   if (!how.startsWith('voice')) chime(); else setTimeout(() => { }, 0);
-  promptLog.push({ e, key, how }); coach.ev(coach.lastTickT, `asked: “${P0.en}” (${how})`);
+  promptLog.push({ e, key, how }); cev(coach.lastTickT, `asked: “${P0.en}” (${how})`);
 }
 // called every step: does the sonar hear its own beeps? is a person's breathing found? – ask if not
 function checkAndAsk(st, e) {
@@ -2713,10 +2745,10 @@ function checkAndAsk(st, e) {
       if (deafSince === null) deafSince = e;
       if (e - deafSince >= 4 && e - (promptLast.deaf ?? promptLast.deafVol ?? -1e9) > 45 && (promptN.deaf || 0) + (promptN.deafVol || 0) < 4) {
         const ai = nativeAudioInfo(); say(ai && ai.mediaMax && ai.mediaVol / ai.mediaMax < 0.35 ? 'deafVol' : 'deaf', true);
-        if (ai) coach.ev(coach.lastTickT, `audio: media volume ${ai.mediaVol}/${ai.mediaMax}${ai.micMuted ? ', mic muted' : ''}${ai.connected && ai.connected.length ? ', connected: ' + ai.connected.join(', ') : ''} · ${ai.routes}`);
+        if (ai) cev(coach.lastTickT, `audio: media volume ${ai.mediaVol}/${ai.mediaMax}${ai.micMuted ? ', mic muted' : ''}${ai.connected && ai.connected.length ? ', connected: ' + ai.connected.join(', ') : ''} · ${ai.routes}`);
       }
       return;
-    } else if (deafSince !== null) { deafSince = null; if ((promptN.deaf || 0) + (promptN.deafVol || 0)) { chime(true); $('prompt').textContent = ''; coach.ev(coach.lastTickT, 'the sonar hears itself again'); } }
+    } else if (deafSince !== null) { deafSince = null; if ((promptN.deaf || 0) + (promptN.deafVol || 0)) { chime(true); $('prompt').textContent = ''; cev(coach.lastTickT, 'the sonar hears itself again'); } }
     // heard, but quietly: at about 40 dB few echoes rise above the noise and the chest is often missed (6 Dec: 40–42 dB, found late or never) – usually the speaker's own volume
     // the bar depends on the beep speed: faster beeps overlap the room's echoes of the previous beep, so 'above noise' reads lower at the same
     // loudness (11 Dec, full volume: 57–70 dB with a beep every 0.32 s, 35–42 dB every 0.04 s – breathing found at 34 s). 50 dB at 0.32 s → 28 at 0.04 s
@@ -2725,9 +2757,9 @@ function checkAndAsk(st, e) {
       if (quietSince === null) quietSince = e;
       if (e - quietSince >= 6 && e - (promptLast.quiet ?? promptLast.quietHp ?? -1e9) > 90 && (promptN.quiet || 0) + (promptN.quietHp || 0) < 2) {
         const ai = nativeAudioInfo(), hp = !!(ai && ai.connected && ai.connected.length); say(hp ? 'quietHp' : 'quiet');
-        coach.ev(coach.lastTickT, `beeps quiet: the phone hears them at ${sig.toFixed(0)} dB (sessions that worked: ${worked})${hp ? ' – headphones connected, so the volume buttons only reach the headphones' : ''}`);
+        cev(coach.lastTickT, `beeps quiet: the phone hears them at ${sig.toFixed(0)} dB (sessions that worked: ${worked})${hp ? ' – headphones connected, so the volume buttons only reach the headphones' : ''}`);
       }
-    } else if (quietSince !== null) { quietSince = null; if ((promptN.quiet || 0) + (promptN.quietHp || 0)) coach.ev(coach.lastTickT, `beeps loud enough again (${sig.toFixed(0)} dB)`); }
+    } else if (quietSince !== null) { quietSince = null; if ((promptN.quiet || 0) + (promptN.quietHp || 0)) cev(coach.lastTickT, `beeps loud enough again (${sig.toFixed(0)} dB)`); }
   }
   // listening: no steady pace yet – but not in the first minute after an echo was found (it is then reading the rhythm, not lost)
   const justFound = st.locked && coach.lockT !== null && coach.lockT !== undefined && coach.lastTickT - coach.lockT < 60;
@@ -2755,7 +2787,8 @@ function playCue(c, at) {
 }
 function step() {
   if (!running || !ctx) return;
-  const now = ctx.currentTime, tS = clockNow(), st = coach.tick(tS), e = st.e;
+  const now = ctx.currentTime, tS = clockNow(); telPush(['t', tS]); const st = coach.tick(tS), e = st.e;
+  if (tel && tS - (tel.lastInfo || -1e9) >= 1) { tel.lastInfo = tS; telInfo(tS); }
   // every layer's level comes from the conductor (breath, guide, stillness, phase); cues are on the coach clock → audio clock
   const { lv, cues } = cond.update(coach, st, tS), aOff = now - tS, mix = st.swell * st.pos + (1 - st.swell) * 0.35;
   bedGain.gain.setTargetAtTime(lv.bed, now, 0.2);
@@ -2768,17 +2801,17 @@ function step() {
   const sv = Song.nodes;
   if (sv && cond.song) {   // your song, shaped by how far the session has wound down; while the beat is audible a whole number of beats fits each breath (the guide's, or yours)
     const T = coach.pacer && (st.phase === 'guiding' || st.phase === 'releasing') ? coach.pacer.T : st.lastRate ? 60 / st.lastRate : 60 / 14, a = SongDSP.arc(cond.u, Song.info.bpm, T);
-    if (lv.song > 0 && !sv.started) { sv.started = true; Song.go(); coach.ev(tS, `your song starts: ${Song.info.name} (${Math.round(Song.info.bpm)}/min, ${Song.info.key})`); }
+    if (lv.song > 0 && !sv.started) { sv.started = true; Song.go(); cev(tS, `your song starts: ${Song.info.name} (${Math.round(Song.info.bpm)}/min, ${Song.info.key})`); }
     Song.set(a); sv.lp.frequency.setTargetAtTime(a.cut, now, 1);
     sv.g.gain.setTargetAtTime(0.8 * lv.song * a.level * (1 - a.swell + a.swell * lv.mix), now, lv.song > 0.01 ? 0.3 : 1.3);
-    if (Math.floor(e) % 30 === 0 && Math.floor(e) !== sv.logged) { sv.logged = Math.floor(e); coach.ev(tS, `song: u ${cond.u.toFixed(2)}, tempo ×${a.rate.toFixed(2)}${a.beats ? ` (${a.beats} beats a breath)` : ''}, drums ${Math.round(100 * a.hits)}%, wash ${Math.round(100 * a.wash)}%, low-pass ${Math.round(a.cut)} Hz`); }
+    if (Math.floor(e) % 30 === 0 && Math.floor(e) !== sv.logged) { sv.logged = Math.floor(e); cev(tS, `song: u ${cond.u.toFixed(2)}, tempo ×${a.rate.toFixed(2)}${a.beats ? ` (${a.beats} beats a breath)` : ''}, drums ${Math.round(100 * a.hits)}%, wash ${Math.round(100 * a.wash)}%, low-pass ${Math.round(a.cut)} Hz`); }
   }
   if (humV) { humV.g.gain.setTargetAtTime(0.55 * lv.hum, now, 0.3); humV.lp.frequency.setTargetAtTime(lv.humCut, now, 0.5); humV.sg.gain.setTargetAtTime(0.07 * lv.solf, now, 0.5); humV.setDet(lv.humDet, now); }
   for (const c of cues) playCue(c, Math.max(now + 0.03, c.at + aOff));
   Tinn.step(st, tS, now);
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
   // (in the app with the speaker held at full, the app steps the beeps down itself instead)
-  if (micPeak > 0.98 && !(NATIVE && appVolInfo && appVolInfo.held)) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
+  if (micPeak > 0.98 && !(NATIVE && appVolInfo && appVolInfo.held)) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; cev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
   master.gain.setTargetAtTime(CALIB ? 0 : therapyVol(), now, 0.5);
   checkAndAsk(st, e);
   // screen
@@ -2866,8 +2899,8 @@ function calibCues(st) {
   else if (prev < p.fi && ph >= p.fi) Sound.outBell(ctx, omGain, t, 0.1, 2 * (1 - p.fi) * p.T);   // bell: stop breathing in, breathe out while it rings
 }
 // the breathing-rate model (test): loaded from breath-model.json next to this page; without it everything works as before
-let PH_MODEL = null; fetch('breath-phase.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j) PH_MODEL = Coach.mlLoad(j); }).catch(() => { });   // breath-phase model (test, logged only)
-let ML_MODEL = null; fetch('breath-model.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j) ML_MODEL = Coach.mlLoad(j); }).catch(() => { });
+let PH_MODEL = null; fetch('breath-phase.json', { cache: 'no-cache' }).then(r => r.ok ? r.text() : null).then(j => { if (j) { MODEL_HASH.ph = fnv(j); PH_MODEL = Coach.mlLoad(JSON.parse(j)); } }).catch(() => { });   // breath-phase model (test, logged only)
+let ML_MODEL = null; fetch('breath-model.json', { cache: 'no-cache' }).then(r => r.ok ? r.text() : null).then(j => { if (j) { MODEL_HASH.ml = fnv(j); ML_MODEL = Coach.mlLoad(JSON.parse(j)); } }).catch(() => { });
 const CFG_Q = Coach.CFG.minQuality;
 function liveBox(st) {
   const c = coach, unit = c.unit === '°' ? '°' : 'mm', lb = c.breaths[c.breaths.length - 1];
@@ -2959,7 +2992,7 @@ function teardown() {
 }
 function endSession(early) {
   if (!coach || !ctx) return;
-  const sum = coach.finish(clockNow()); try { Tinn.finish(sum, early); } catch (e) { coach.ev(clockNow(), 'ringing score failed: ' + e.message); } teardown(); showSummary(sum, early);
+  const tF = clockNow(); telPush(['x', tF]); const sum = coach.finish(tF); telCheck(); try { Tinn.finish(sum, early); } catch (e) { cev(clockNow(), 'ringing score failed: ' + e.message); } teardown(); showSummary(sum, early);
 }
 // rhythm test results as summary rows (+ the headline)
 function rhythmRows(R) {
@@ -2989,7 +3022,7 @@ function rhythmRows(R) {
 }
 function showSummary(s, early) {
   $('setup').style.display = 'none'; $('session').style.display = 'none'; $('summary').style.display = '';
-  $('wavBtn').textContent = wholeRec() ? 'Save recording (whole test)' : 'Save recording (last 2 min)'; $('saveMsg').textContent = '';
+  $('wavBtn').textContent = wholeRec() ? 'Save whole session (for replay)' : 'Save recording (last 2 min)'; $('saveMsg').textContent = '';
   const pctTxt = v => (100 * v).toFixed(0) + '%', rows = [];
   saveProgress(s);
   if (!CALIB && s.followedRate) rows.push(['Guide', `you followed it down to ${s.followedRate.toFixed(1)} /min${s.followedPzS ? ` · pause after breathing out ${s.followedPzS.toFixed(1)} s` : ''}${s.arrivedS ? ` · settled at the slowest pace after ${fmt(s.arrivedS)} – the rest went to the silence` : ''} (next time the guide gets back there sooner)`]);
@@ -3175,7 +3208,7 @@ function pulseCsv(L) {
 if (window.Theme) { Theme.picker($('themeSel')); Theme.onChange(() => { if (coach && $('summary').style.display === '' && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); }); }
 $('againBtn').onclick = showSetup;
 $('wavBtn').onclick = () => { $('saveMsg').textContent = 'Saving…'; setTimeout(() => { $('saveMsg').textContent = saveRecording(120); }, 30); };   // a whole test can take a few seconds
-$('recNow').onclick = () => { if (coach) coach.ev(clockNow(), saveRecording(120)); };
+$('recNow').onclick = () => { if (coach) cev(clockNow(), saveRecording(120)); };
 function makeCsv() {
   const L = [], s = coach.summary || {};
   L.push(`# breathe-with-sound export ${new Date().toISOString()}`, `# length_s ${coach.L}; slowest_pace ${coach.targetRate}; sound ${$('bed').value}; ideas ${cond ? cond.only + ' (' + Object.keys(cond.on).filter(k => cond.on[k]).join(' ') + ')' : ''}; phone ${CONTACT ? 'on the body (contact mode; depths in degrees of tilt)' : (live ? live.mode : '') + ` (sonar; depths in mm; a beep every ${(live && live.every ? live.every : coach.every).toFixed(3)} s${coach.every < 0.3 ? ' – faster test option' : ''}${live && live.alt === 2 ? ' – alternating rising/falling beeps' : ''})`}; in_direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc})`);

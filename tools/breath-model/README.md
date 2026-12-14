@@ -163,3 +163,12 @@ CSV: per-second `depth_now_mm,shallow_kind`; summary `calm_/tense_/between_/unsu
 | Rate model fine-tuned on made-up breaths over his real wobble, half fast and small (16–32/min, 0.08–0.4 mm) (`rgen.py`, `breath-model-small.json`, not used by the app) | held-out leg wobble, fast small breaths: within 20% 62% → 94%, wrong but shown 31% → 5%; his usual breathing 90% → 98%; wobble with no breathing, a rate shown anyway 79% → 44%; normal made-up sessions unchanged. But the real 06:44 leg session against his usual rate (15): within 20% 98% → 89%. Kept out of the app until a paced recording says which reads him right |
 
 Rate-model data: `python3 rgen.py tr s0608,s1657,s1434,e1406 0 500` (training wobble), `python3 rgen.py te leg0644 9000 9120` (held-out), then `dump.js` and `finetune.py tr.jsonl --syn syn.jsonl`.
+
+**Whole-session replay** (`replay.js`, from 14 Dec 2026): every sonar session can be saved whole with "Save whole session (for replay)"
+on the summary screen. The WAV holds the raw mic audio of the whole session (the app keeps up to 40 min; the browser up to 25 min), and its
+metadata holds the telemetry: settings, the code and model versions (hashes), and every input the sonar engine and the coach got, in order –
+each audio chunk, beep position, coach tick, motion-sensor reading (one per beep) and page note – plus the CSV the app showed and a check of
+where the coach ended. `node replay.js rec.wav` finds the commit that ran the session, feeds the same inputs to the same code and prints
+MATCH when every second of the coach's log comes out the same, then lists each counted movement with its reason. `CFG='{"fadeSlip":false}'`
+replays with a setting changed, `--dump out.json` writes the replayed logs, `--csv out.csv` writes the CSV saved inside the WAV.
+Checked on a simulated 90 s session (app path, fast beeps, one real movement): MATCH on all 90 seconds.

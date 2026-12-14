@@ -1,0 +1,83 @@
+// Replay a whole Breathe session exactly, from the WAV that "Save whole session (for replay)" writes.
+// The WAV holds the raw mic audio; its metadata holds the telemetry: the settings, the code and model versions, every audio
+// chunk, beep, coach tick, motion-sensor reading (one per beep) and page note, in the order the app got them. This feeds the
+// same sonar engine (sonar.html) and coach (breathe.html) with the same inputs in the same order, then checks that the coach ends
+// where the app ended (per-second log, breaths, movements).
+//
+//   node replay.js rec.wav                  replay and check; prints the movements with their reasons and the breath-vs-noise trace
+//   node replay.js rec.wav --dump out.json  also write the replayed coach's logs (per second, per beep, movements, events)
+//   node replay.js rec.wav --at <commit>    use breathe.html / sonar.html / models from that git commit (default: the one that matches)
+//   node replay.js rec.wav --csv out.csv    write the CSV the app showed (saved inside the WAV)
+// Experiments: change Coach CFG values with env CFG='{"fadeSlip":false}' – the check then shows where the result changes.
+const fs_ = require('fs'), path = require('path'), { execSync } = require('child_process'), REPO = path.join(__dirname, '../../');
+const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
+if (!args[0]) { console.log('usage: node replay.js rec.wav [--dump out.json] [--at commit] [--csv out.csv]'); process.exit(1); }
+const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
+const fileAt = (commit, f) => commit ? execSync(`git -C "${REPO}" show ${commit}:${f}`, { encoding: 'utf8', maxBuffer: 64 << 20 }) : fs_.readFileSync(REPO + f, 'utf8');
+const block = (html, id) => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`)); return m ? m[1] : null; };
+// the page hashes the coach block as the element's text (between the tags) and the engine block as the regex match: the same text
+const hashesAt = c => { try { return { coach: fnv(block(fileAt(c, 'breathe.html'), 'coach')), core: fnv(block(fileAt(c, 'sonar.html'), 'core')) }; } catch (e) { return null; } };
+
+const buf = fs_.readFileSync(args[0]), ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+let Sonar = (() => { const mod = { exports: {} }; new Function('module', block(fileAt(null, 'sonar.html'), 'core'))(mod); return mod.exports; })();
+const W = Sonar.parseWav(ab), meta = W.meta || {}, T = meta.telemetry;
+if (opt('--csv')) { if (!meta.csv) { console.log('no CSV in this recording'); process.exit(1); } fs_.writeFileSync(opt('--csv'), meta.csv); console.log('wrote', opt('--csv')); }
+if (!T) { console.log('This recording has no telemetry (saved before 14 Dec 2026, or a calibration WAV from an older page). Use wav_rates.js for it.'); process.exit(1); }
+
+// which code to run: the commit given, else the working copy if it matches, else the newest commit that matches
+let at = opt('--at');
+if (!at) {
+  const now = hashesAt(null);
+  if (!now || now.coach !== T.code.coach || now.core !== T.code.core) {
+    try {
+      const revs = execSync(`git -C "${REPO}" log --format=%H -n 400 -- breathe.html sonar.html`, { encoding: 'utf8' }).trim().split('\n');
+      at = revs.find(r => { const h = hashesAt(r); return h && h.coach === T.code.coach && h.core === T.code.core; }) || null;
+    } catch (e) { }
+    if (!at) console.log(`WARNING: no commit has the code this session ran (coach ${T.code.coach}, engine ${T.code.core}); replaying with the working copy – results may differ.`);
+    else console.log(`code this session ran: commit ${at.slice(0, 10)}`);
+  }
+}
+const load = (f, id, ret) => { const mod = { exports: {} }; new Function('module', block(fileAt(at, f), id))(mod); return mod.exports; };
+Sonar = load('sonar.html', 'core'); const CoachM = load('breathe.html', 'coach');
+if (process.env.CFG) { Object.assign(CoachM.CFG, JSON.parse(process.env.CFG)); console.log('CFG changed:', process.env.CFG); }
+const model = (f, want) => { if (!want) return null; try { const t = fileAt(at, f); if (fnv(t) !== want) console.log(`WARNING: ${f} differs from the one the app used`); return CoachM.mlLoad(JSON.parse(t)); } catch (e) { return null; } };
+
+// the audio: WAV sample i is mic frame startFrame + i (the app's int16 samples, read as the page reads them)
+const x0 = W.x || W.data || W.samples, F0 = meta.startFrame || 0, scale = T.native ? 1 : 32768 / 32767;   // parseWav reads v/32768, as the app page does; the browser stored round(x·32767)
+const audio = (f, n) => { const out = new Float32Array(n); for (let i = 0; i < n; i++) { const j = f - F0 + i; out[i] = j >= 0 && j < x0.length ? x0[j] * scale : 0; } return out; };
+
+const L = T.live, live = new Sonar.Live({ fs: L.fs, f0: L.f0, f1: L.f1, every: L.every, maxRange: L.maxRange, gapM: L.gapM, mode: L.mode, alt: L.alt });
+const coach = new CoachM.Coach(T.coach); coach.mlModel = model('breath-model.json', T.models.ml); coach.phModel = model('breath-phase.json', T.models.ph); coach.usualRate = T.usualRate;
+let mi = 0; live.motionQuery = () => { const m = T.motion[mi++]; return m ? { avail: !!m[0], moving: !!m[1], rotMax: m[2], accMax: m[3], rotMean: m[4], accMean: m[5], jolt: !!m[6] } : { avail: false, moving: false, rotMax: 0, accMax: 0, rotMean: 0, accMean: 0, jolt: false }; };
+live.onCycle = res => coach.onCycle(res, live); live.onAnalysis = () => coach.onAnalysis(live);
+
+const t0 = Date.now(); let checked = null;
+const check = () => { const C = T.check, log = coach.log.map(r => fnv(JSON.stringify(r)));
+  let same = 0, first = null; for (let i = 0; i < Math.max(log.length, C.log.length); i++) { if (log[i] === C.log[i]) same++; else if (first === null) first = i; }
+  return { rows: C.log.length, replayRows: log.length, same, first, breaths: [C.breaths, coach.allBreaths.length], moves: [C.moves.length, coach.moveEvents.length], events: [C.events, coach.events.length] }; };
+T.ev.forEach((e, i) => {
+  if (T.check && i === T.check.atEv) checked = check();
+  switch (e[0]) {
+    case 'b': live.addBeep(e[1], e[2] ?? undefined); break;
+    case 'f': { const step = 4096; for (let f = e[1]; f < e[1] + e[2]; f += step) { const n = Math.min(step, e[1] + e[2] - f); live.feed(audio(f, n), f); } break; }   // order is what matters, not the chunk size
+    case 't': coach.tick(e[1]); break;
+    case 'e': coach.ev(e[1], e[2]); break;
+    case 'x': coach.finish(e[1]); break;
+  }
+});
+if (T.check && !checked) checked = check();
+
+console.log(`session ${T.startedAt} · ${T.native ? 'app ' + (T.app || '') : 'browser'} · ${L.mode} mode · beep every ${L.every.toFixed(3)} s · ${(x0.length / L.fs).toFixed(0)} s of audio · ${T.ev.length} inputs, ${T.motion.length} motion readings${T.cut ? ' · TELEMETRY CUT SHORT' : ''} · replayed in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+if (checked) {
+  const ok = checked.same === checked.rows && checked.replayRows === checked.rows;
+  console.log(ok ? `MATCH: all ${checked.rows} seconds of the coach's log are the same as in the app; breaths ${checked.breaths[1]}, movements ${checked.moves[1]}`
+    : `DIFFERS: ${checked.same} of ${checked.rows} seconds the same (first difference at second ${checked.first}); breaths app ${checked.breaths[0]} / replay ${checked.breaths[1]}; movements app ${checked.moves[0]} / replay ${checked.moves[1]}`);
+}
+const tS = coach.t0 || 0;
+if (coach.moveLog && coach.moveLog.length) { console.log('\nmovements counted:'); for (const m of coach.moveLog) console.log(`  ${(m.t - tS).toFixed(1)} s  ${m.kind}  ${m.text}${m.db !== undefined && m.db !== null ? " (" + (+m.db).toFixed(0) + " dB)" : ""}`); }
+let q = null; try { q = coach._quality(); } catch (e) { }
+console.log(`\nbreath vs noise at the end: ${q === null || q === undefined ? '–' : q.toFixed(1) + '×'} · whole breaths ${coach.allBreaths.filter(b => !b.half).length}`);
+if (opt('--dump')) {
+  fs_.writeFileSync(opt('--dump'), JSON.stringify({ check: checked, log: coach.log, moveLog: coach.moveLog, events: coach.events, beepLog: coach.beepLog, breaths: coach.allBreaths, info: T.info, settings: T.settings }));
+  console.log('wrote', opt('--dump'));
+}
