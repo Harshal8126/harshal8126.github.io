@@ -83,7 +83,7 @@
     </div>
     <div class="row">
       <label>Slowest pace <select id="target"><option value="5">5 /min</option><option value="6" selected>6 /min</option><option value="7">7 /min</option><option value="8">8 /min</option></select></label>
-      <label>Sound volume <input id="vol" type="range" min="10" max="100" value="70" style="width:100px;vertical-align:middle"></label>
+      <label>Sound volume <input id="vol" type="range" min="0" max="100" value="70" style="width:100px;vertical-align:middle"></label>
       <label>Voice prompts <select id="voice"><option value="en" selected>English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option><option value="off">Chime only</option></select></label>
     </div>
     <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="showLive" checked> show live breathing on the session screen – rate every second and the breath wave (for testing)</label>
@@ -195,6 +195,7 @@
   <div id="phase">Opening</div>
   <div id="detail"></div>
   <div id="prompt" style="margin:10px 18px 0;color:#f2c48d;font-size:16px;text-align:center;min-height:1.2em"></div>
+  <div id="lvl" style="margin:6px 18px 0;opacity:.6;font-size:13px;text-align:center;min-height:1em"></div>
   <button id="stopHold"><div class="fill"></div><span>Hold to stop</span></button>
   <button id="recNow" style="display:none;position:absolute;left:8px;bottom:22px;background:transparent;color:#5d7184;border:1px solid #2a3a4a;font-size:13px">Save last 2 min</button>
 </div>
@@ -2049,8 +2050,8 @@ const PLACE = {
 function updatePlace() {
   const m = document.getElementById('sonarMode').value; document.getElementById('placeNote').innerHTML = PLACE[m];
   document.getElementById('spkNote').innerHTML = m === 'contact' ? 'Media volume up. <b>Earphones are fine</b> – this mode uses no sonar sound.'
-    : NATIVE ? 'Media volume up. <b>Earphones are fine</b> – the music plays in them, while the silent beeps come from the phone speaker.'
-    : 'Media volume up. <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath. (In the Android app, earphones work.)';
+    : NATIVE ? 'Set the volume where you like the music – even 0. On the phone speaker the app plays the silent beeps at full and keeps the music and voice at your level; the volume buttons then change only those. <b>Earphones are fine</b> – the music plays in them, the beeps come from the phone speaker.'
+    : 'Media volume up – the silent beeps need it. Set the music with the Sound volume slider (0 = silent). <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath. (In the Android app, earphones work, and the volume buttons set the music while the beeps stay at full.)';
 }
 document.addEventListener('DOMContentLoaded', () => { document.getElementById('sonarMode').addEventListener('change', updatePlace); updatePlace(); });
 // The sonar engine lives in sonar.html (one source for both pages): load its <script id="core"> block.
@@ -2063,6 +2064,16 @@ async function loadEngine() {
 const WORKLET = `class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0;this.f=0}process(i){const c=i[0]&&i[0][0];if(!c)return true;if(this.n===0)this.f=currentFrame;this.b.set(c,this.n);this.n+=c.length;if(this.n>=1024){this.port.postMessage({frame:this.f,data:this.b},[this.b.buffer]);this.b=new Float32Array(1024);this.n=0}return true}}registerProcessor('breathe-rec',R);`;
 
 let ctx = null, stream = null, live = null, coach = null, beepTimer = null, paramTimer = null, wakeLock = null, running = false;
+// app only: the beeps play at full media volume, and the app sends the gain that brings the page's sound and voice down to the person's own volume step
+let appVol = 1, appVolInfo = null, outVol = null;
+window.__volIn = v => {
+  const was = appVolInfo; appVolInfo = v; appVol = v.g;
+  if (outVol && ctx) { outVol.gain.cancelScheduledValues(ctx.currentTime); outVol.gain.setTargetAtTime(appVol, ctx.currentTime, 0.03); }
+  const el = document.getElementById('lvl');
+  if (el) el.textContent = v.held ? `Music and voice: ${v.level === 0 ? 'off' : 'step ' + v.level + ' of ' + v.max} (volume buttons) · beeps at full${v.beepStep < v.max ? ' − ' + (v.max - v.beepStep) : ''}` : '';
+  if (coach && running && (!was || was.level !== v.level || was.held !== v.held || was.beepStep !== v.beepStep))
+    coach.ev(clockNow(), v.held ? `volume: music and voice at step ${v.level}/${v.max} (gain ${v.g.toFixed(4)}), beeps at step ${v.beepStep}` : `volume: not held (${v.earphones ? 'earphones' : 'no session'}) – the music follows the media volume`);
+};
 let bedSrc = null, bedFilter = null, bedGain = null, master = null, beepGain = null, omGain = null, micPeak = 0, micHot = 0, volScale = 1, startT = 0;
 let cond = null, bedPan = null, layers = {}, padV = null, humV = null, fx = null, noiseBuf = null;
 // ---- 'My song': get the song ready once (decode here; Song check's analysis and the split in a worker), then in a session the worker
@@ -2562,10 +2573,12 @@ async function start(calib = false, plan = null) {
   schedule(); beepTimer = setInterval(schedule, 200);
   }
   }
+  // everything the page plays except its own beeps (browser only) goes through outVol: the app's gain for the person's level (1 in a browser)
+  outVol = ctx.createGain(); outVol.gain.value = NATIVE && !CONTACT ? appVol : 1; outVol.connect(ctx.destination);
   // therapy sound: layers → master → limiter (the app's own loudness ceiling) → two 7 kHz low-passes (keeps the sonar band clean)
   const lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter(); lp1.type = lp2.type = 'lowpass'; lp1.frequency.value = lp2.frequency.value = 7000; lp1.Q.value = lp2.Q.value = 0.7;
   const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -10; lim.knee.value = 3; lim.ratio.value = 12; lim.attack.value = 0.005; lim.release.value = 0.3;
-  master = ctx.createGain(); master.gain.value = CALIB ? 0 : therapyVol(); master.connect(lim); lim.connect(lp1); lp1.connect(lp2); lp2.connect(ctx.destination);   // tests are silent: no bed, no music
+  master = ctx.createGain(); master.gain.value = CALIB ? 0 : therapyVol(); master.connect(lim); lim.connect(lp1); lp1.connect(lp2); lp2.connect(outVol);   // tests are silent: no bed, no music
   // the bed (breathes with you / the guide) → brightness filter → level → pan (rock and settle)
   const bedKind = $('bed').value, loop = buf => { const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(master); s.start(ctx.currentTime + 0.5); return { s, g }; };
   bedPan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain(); bedPan.connect(master);
@@ -2584,7 +2597,7 @@ async function start(calib = false, plan = null) {
   omGain = ctx.createGain();
   // tests: only the pace's tap and bell (guided steps), straight to the limiter at the set volume – the rest of the sound is off
   if (CALIB) { omGain.gain.value = 0.75 * therapyVol(); omGain.connect(lim); } else { omGain.gain.value = 0.75; omGain.connect(master); }
-  if (!CALIB && $('tinnOn').checked) Tinn.begin(ctx, ctx.destination); else Tinn.off();   // ringing in the ears (test): its own path, past the 7 kHz filters
+  if (!CALIB && $('tinnOn').checked) Tinn.begin(ctx, outVol); else Tinn.off();   // ringing in the ears (test): its own path, past the 7 kHz filters
   // opening: three Oms and a bell (sessions only)
   const t0 = ctx.currentTime + 1; startT = t0;
   if (!CALIB) { for (let i = 0; i < 3; i++) Sound.om(ctx, omGain, t0 + 11.5 * i, 9.5, cond.song ? cond.songBase : undefined); Sound.bell(ctx, omGain, t0 + 34.5, cond.song ? 2 * cond.songBase : undefined); }   // your song: the Oms on its home note
@@ -2649,7 +2662,7 @@ function say(key, loud = false) {
   let how = 'chime';
   if (lang !== 'off') {
     if (NATIVE && typeof NativeSonar.speak === 'function') { try { const r = NativeSonar.speak(txt, lang, loud); how = r === 'ok' ? 'voice' : 'chime (' + r + ')'; } catch (er) { } }
-    else if (window.speechSynthesis && window.SpeechSynthesisUtterance) { try { const u = new SpeechSynthesisUtterance(txt); u.lang = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN' }[lang]; u.rate = 0.85; speechSynthesis.cancel(); speechSynthesis.speak(u); how = 'voice (browser)'; } catch (er) { } }
+    else if (window.speechSynthesis && window.SpeechSynthesisUtterance) { try { const u = new SpeechSynthesisUtterance(txt); u.lang = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN' }[lang]; u.rate = 0.85; u.volume = Math.min(1, Math.pow($('vol').value / 70, 2)); if (u.volume > 0) { speechSynthesis.cancel(); speechSynthesis.speak(u); how = 'voice (browser)'; } } catch (er) { } }
   }
   if (!how.startsWith('voice')) chime(); else setTimeout(() => { }, 0);
   promptLog.push({ e, key, how }); coach.ev(coach.lastTickT, `asked: “${P0.en}” (${how})`);
@@ -2728,7 +2741,8 @@ function step() {
   for (const c of cues) playCue(c, Math.max(now + 0.03, c.at + aOff));
   Tinn.step(st, tS, now);
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
-  if (micPeak > 0.98) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
+  // (in the app with the speaker held at full, the app steps the beeps down itself instead)
+  if (micPeak > 0.98 && !(NATIVE && appVolInfo && appVolInfo.held)) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; coach.ev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
   master.gain.setTargetAtTime(CALIB ? 0 : therapyVol(), now, 0.5);
   checkAndAsk(st, e);
   // screen
@@ -2904,7 +2918,7 @@ const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.f
 function teardown() {
   if (NATIVE && running && !CONTACT) { try { NativeSonar.stop(); } catch (e) { } }
   running = false; if (beepTimer) clearInterval(beepTimer); if (paramTimer) clearInterval(paramTimer); beepTimer = paramTimer = null;
-  if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close().catch(() => { }); ctx = stream = null;
+  if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close().catch(() => { }); ctx = stream = null; outVol = null; const lv_ = document.getElementById('lvl'); if (lv_) lv_.textContent = '';
   if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; }
 }
 function endSession(early) {
@@ -3151,7 +3165,7 @@ $('csvBtn').onclick = () => {
   { const F = coach.log.filter(r => r.flame !== null && r.flame !== undefined).map(r => r.flame), Z = coach.allBreaths.filter(b => !b.half && b.pz !== undefined).map(b => b.pz);
     L.push(`flame_median,${F.length ? Coach.med(F).toFixed(3) : ''}`, `distracted_seconds,${coach.log.filter(r => r.vik).length}`, `exhale_pause_median_s,${Z.length ? Coach.med(Z).toFixed(2) : ''}`); }
   const sigAll = !CONTACT && beepLog.length ? Coach.med(beepLog.map(b => b[1] ?? 0)) : null;
-  L.push(`sonar_signal_median_db,${sigAll !== null ? sigAll.toFixed(1) : ''}`, `beep_volume,${$('bvol').value}`, `voice_prompts,${$('voice').value}`, `prompts_given,${promptLog.length}`);
+  L.push(`sonar_signal_median_db,${sigAll !== null ? sigAll.toFixed(1) : ''}`, `beep_volume,${$('bvol').value}`, `app_volume,"${appVolInfo ? (appVolInfo.held ? `held: music step ${appVolInfo.level}/${appVolInfo.max}, beeps step ${appVolInfo.beepStep}` : 'not held') : ''}"`, `voice_prompts,${$('voice').value}`, `prompts_given,${promptLog.length}`);
   if (audioInfo0) L.push(`media_volume_at_start,${audioInfo0.mediaVol}/${audioInfo0.mediaMax}`, `mic_muted,${audioInfo0.micMuted ? 1 : 0}`, `connected_outputs,"${(audioInfo0.connected || []).join(' ')}"`, `routes,"${audioInfo0.routes || ''}"`);
   const cs = cond ? cond.summary() : {}; L.push(`flute_phrases,${cs.phrase ?? ''}`, `birds,${cs.bird ?? ''}`, `body_tour_tones,${cs.tour ?? ''}`, `sigh_blooms,${cs.bloom ?? ''}`, `softenings,${cs.soften ?? ''}`, `rewarded_breaths,${cs.rewarded ?? ''}`, `reward_paused_breaths,${cs.paused ?? ''}`, `rock_came_to_rest_s,${cs.rockSettleS ? cs.rockSettleS.toFixed(0) : ''}`, `beats,${cs.beat ?? ''}`, `drop_into_one_tone_s,${cs.dropS ? cs.dropS.toFixed(0) : ''}`);
   const cl = {}; if (cond) for (const r of cond.log) cl[r.e] = r; const f3 = v => v === null || v === undefined ? '' : v.toFixed(3);

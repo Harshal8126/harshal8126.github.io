@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -18,8 +19,10 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -46,6 +49,8 @@ public class MainActivity extends Activity {
     static final String PAGE = "https://harshal8126.github.io/breathe.html?app=1";
     WebView web;
     SonarAudio sonar;
+    TherapyVolume vol;   // beeps at full volume, therapy sound and voice at the person's own level (see TherapyVolume)
+    AudioDeviceCallback devCb;
     PulseCam pulse;   // pulse check: fingertip on the back camera, torch on
     TextToSpeech tts; volatile boolean ttsReady = false;   // spoken prompts (e.g. "I can't find your breathing – bring the phone closer")
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -105,6 +110,16 @@ public class MainActivity extends Activity {
         sonar = new SonarAudio((AudioManager) getSystemService(Context.AUDIO_SERVICE),
                 json -> ui.post(() -> { if (web != null) web.evaluateJavascript("window.__nativeIn&&window.__nativeIn(" + json + ")", null); }));
         sonar.recDir = getCacheDir();
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        vol = new TherapyVolume(am, getSharedPreferences("volume", MODE_PRIVATE), ui,
+                json -> ui.post(() -> { if (web != null) web.evaluateJavascript("window.__volIn&&window.__volIn(" + json + ")", null); }));
+        sonar.onOverload = () -> ui.post(() -> vol.micOverload());
+        devCb = new AudioDeviceCallback() {   // earphones in or out: the beeps and the therapy sound part or meet again
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { vol.update(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { vol.update(); }
+        };
+        am.registerAudioDeviceCallback(devCb, ui);
+        vol.update();   // a full speaker left over from a session the app didn't finish goes back to the person's step
         pulse = new PulseCam(this, json -> ui.post(() -> { if (web != null) web.evaluateJavascript("window.__ppgIn&&window.__ppgIn(" + json + ")", null); }));
         web.addJavascriptInterface(new Bridge(), "NativeSonar");
         setContentView(web);
@@ -136,8 +151,25 @@ public class MainActivity extends Activity {
             web.evaluateJavascript("window.__ppgIn&&window.__ppgIn({\"perm\":\"ok\"})", null);   // the page starts the pulse check again
     }
 
+    /** While a session holds the speaker at full for the beeps, the volume buttons set the therapy sound and voice instead. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && vol != null && vol.held()) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) vol.key(k == KeyEvent.KEYCODE_VOLUME_UP);
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    protected void onResume() { super.onResume(); if (vol != null) vol.setFront(true); }
+
     @Override
     protected void onPause() {   // leaving the app frees the camera (the torch would stay on otherwise)
+        // another app on screen: the media volume goes back to the person's step (screen off only: the session keeps its full beeps)
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (vol != null && pm != null && pm.isInteractive()) vol.setFront(false);
         if (pulse != null && pulse.running()) { pulse.stop(); if (web != null) web.evaluateJavascript("window.__ppgIn&&window.__ppgIn({\"err\":\"paused – the app left the screen\"})", null); }
         super.onPause();
     }
@@ -146,6 +178,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (pulse != null) pulse.stop();
         if (sonar != null) sonar.stop();
+        if (vol != null) { vol.sessionStop(); ((AudioManager) getSystemService(Context.AUDIO_SERVICE)).unregisterAudioDeviceCallback(devCb); }
         if (tts != null) { tts.shutdown(); tts = null; }
         if (web != null) { web.destroy(); web = null; }
         super.onDestroy();
@@ -191,11 +224,16 @@ public class MainActivity extends Activity {
                 JSONArray a = o.getJSONArray("chirp");
                 float[] c = new float[a.length()];
                 for (int i = 0; i < c.length; i++) c[i] = (float) a.getDouble(i);
-                return sonar.start(o.getInt("E"), c);
+                String r = sonar.start(o.getInt("E"), c);
+                if ("ok".equals(r)) ui.post(() -> vol.sessionStart());
+                return r;
             } catch (Exception e) { return "could not start the sonar: " + e.getMessage(); }
         }
 
-        @JavascriptInterface public void stop() { sonar.stop(); }
+        @JavascriptInterface public void stop() { sonar.stop(); ui.post(() -> vol.sessionStop()); }
+
+        /** {g: gain for the page's sound and voice, held, level, max, beepStep, earphones} – also pushed as window.__volIn(…) on every change. */
+        @JavascriptInterface public String therapyVolume() { return vol.json(); }
 
         /** Pulse check: back camera (torch as ppgTorch last set, on by default); frames arrive as window.__ppgIn({ppg:[[ms, red, green, luma], …]}). "" = started, else why not
          *  (a message starting "no torch" is a warning: it still runs). */
@@ -214,15 +252,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public String routes() { return sonar.routes(); }
 
-        /** Speaks a prompt. lang: "en", "hi", "gu". loud = play on the alarm stream (heard even when the media volume is down). Returns "ok" or why not. */
+        /** Speaks a prompt. lang: "en", "hi", "gu". Always on the media stream at the person's own level, like the therapy sound
+         *  (loud is ignored: prompts no longer use the alarm stream). Returns "ok" or why not. */
         @JavascriptInterface public String speak(String text, String lang, boolean loud) {
             if (tts == null || !ttsReady) return "no voice yet";
             Locale loc = "hi".equals(lang) ? new Locale("hi", "IN") : "gu".equals(lang) ? new Locale("gu", "IN") : new Locale("en", "IN");
             int r = tts.isLanguageAvailable(loc);
             if (r < TextToSpeech.LANG_AVAILABLE) { loc = Locale.US; if (!"en".equals(lang)) return "no " + lang + " voice on this phone"; }
             tts.setLanguage(loc); tts.setSpeechRate(0.85f);
-            tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(loud ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-            return tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "p" + System.nanoTime()) == TextToSpeech.SUCCESS ? "ok" : "could not speak";
+            tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            double g = vol.gain();
+            if (g <= 0) return "volume at 0";
+            Bundle p = new Bundle(); p.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (float) Math.min(1, g));
+            return tts.speak(text, TextToSpeech.QUEUE_FLUSH, p, "p" + System.nanoTime()) == TextToSpeech.SUCCESS ? "ok" : "could not speak";
         }
 
         /** Media volume, mic mute and what is connected – to explain why the sonar can't hear itself. */

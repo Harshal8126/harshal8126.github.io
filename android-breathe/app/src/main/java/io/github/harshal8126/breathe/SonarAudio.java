@@ -64,6 +64,10 @@ final class SonarAudio {
     private long sessFrames = 0;
     private final ArrayList<Long> allMarks = new ArrayList<>();
 
+    /** Called (on the mic thread) when the mic keeps clipping – the beeps are too loud for it at this volume step. */
+    volatile Runnable onOverload = null;
+    private int hotChunks = 0;
+
     SonarAudio(AudioManager am, Sink sink) { this.am = am; this.sink = sink; }
 
     synchronized String start(int E, float[] chirp) {
@@ -97,7 +101,7 @@ final class SonarAudio {
             closeSession(); sessFrames = 0; allMarks.clear();
             if (recDir != null) { try { sessFile = new File(recDir, "session.pcm"); sessOut = new BufferedOutputStream(new FileOutputStream(sessFile, false), 1 << 16); } catch (Exception e) { sessOut = null; sessFile = null; } }
         }
-        running = true; offset = Double.NaN; nextBeep = 0; routeTick = 0; reroutes = 0; routeNote = "";
+        running = true; hotChunks = 0; offset = Double.NaN; nextBeep = 0; routeTick = 0; reroutes = 0; routeNote = "";
         rec.startRecording(); recStartNano = System.nanoTime();
         track.play(); playStartNano = System.nanoTime();
 
@@ -136,7 +140,8 @@ final class SonarAudio {
             if (!running) break;
             long chunkStart = micFrame; micFrame += got;
             if (++routeTick % 12 == 0) keepRoutes(r, t);   // every ~2 s: earphones can pull the mic or the beeps away from the phone
-            bb.clear(); for (int i = 0; i < got; i++) bb.putShort(buf[i]);
+            bb.clear(); int clip = 0; for (int i = 0; i < got; i++) { bb.putShort(buf[i]); if (buf[i] >= 32600 || buf[i] <= -32600) clip++; }
+            if (clip > 16) { if (++hotChunks >= 12) { hotChunks = 0; Runnable o = onOverload; if (o != null) o.run(); } } else hotChunks = 0;   // ~2 s of clipping
             synchronized (ringLock) {
                 int N = ring.length; for (int i = 0; i < got; i++) ring[(int) ((chunkStart + i) % N)] = buf[i]; ringEnd = micFrame;
                 if (sessOut != null && sessFrames + got <= SESS_MAX) { try { sessOut.write(bb.array(), 0, got * 2); sessFrames += got; } catch (Exception e) { closeSession(); } }
