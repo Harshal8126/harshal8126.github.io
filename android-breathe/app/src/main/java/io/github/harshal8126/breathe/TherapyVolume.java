@@ -63,7 +63,7 @@ final class TherapyVolume {
         return false;
     }
 
-    void sessionStart() { session = true; drops = 0; update(); }
+    void sessionStart() { session = true; drops = 0; devOk = null; update(); }
     void sessionStop() { session = false; update(); }
     void setFront(boolean f) { front = f; update(); }
 
@@ -132,13 +132,30 @@ final class TherapyVolume {
         return Math.pow(10, (db(user) - db(hold)) / 20.0);
     }
 
+    /** The phone's own dB for a step on the speaker, or NaN. */
+    private double devDb(int idx) {
+        if (Build.VERSION.SDK_INT < 28) return Double.NaN;
+        try {
+            float v = am.getStreamVolumeDb(MUSIC, idx, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+            if (!Float.isNaN(v) && !Float.isInfinite(v)) return v;
+        } catch (Exception ignored) { }
+        return Double.NaN;
+    }
+
+    private Boolean devOk = null;
+    /** Some phones report a flat curve (0 dB at every step, volume done in the hardware): step 1 would then play at full.
+     *  Use the phone's curve only when it rises step by step and spans at least 25 dB from step 1 to full. */
+    private boolean devCurveOk() {
+        if (devOk != null) return devOk;
+        int m = max(); boolean ok = m >= 2; double prev = -1e9;
+        for (int i = 1; ok && i <= m; i++) { double v = devDb(i); if (Double.isNaN(v) || v > 6 || v < prev - 0.01) ok = false; prev = v; }
+        if (ok) ok = devDb(m) - devDb(1) >= 25;
+        devOk = ok;
+        return ok;
+    }
+
     private double db(int idx) {
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                float v = am.getStreamVolumeDb(MUSIC, idx, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
-                if (!Float.isNaN(v) && !Float.isInfinite(v)) return v;
-            } catch (Exception ignored) { }
-        }
+        if (devCurveOk()) { double v = devDb(idx); if (!Double.isNaN(v)) return v; }
         // Android's default media curve: 1% −58 dB, 20% −40, 60% −17, 100% 0
         double p = 100.0 * idx / Math.max(1, max());
         double[][] c = {{1, -58}, {20, -40}, {60, -17}, {100, 0}};
@@ -148,8 +165,8 @@ final class TherapyVolume {
     }
 
     String json() {
-        return String.format(Locale.US, "{\"g\":%.6f,\"held\":%b,\"level\":%d,\"max\":%d,\"beepStep\":%d,\"earphones\":%b}",
-                gain(), held, Math.max(0, user), max(), held ? hold : -1, earphones());
+        return String.format(Locale.US, "{\"g\":%.6f,\"held\":%b,\"level\":%d,\"max\":%d,\"beepStep\":%d,\"earphones\":%b,\"curve\":\"%s\"}",
+                gain(), held, Math.max(0, user), max(), held ? hold : -1, earphones(), devCurveOk() ? "phone" : "default");
     }
 
     private void send() { out.send(json()); }
