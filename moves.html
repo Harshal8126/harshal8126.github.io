@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Movement check</title>
+<script src="theme.js"></script>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --grid: #e6e6e6;
+          --blue: #257de0; --red: #d03b2f; --orange: #e07a10; --green: #1a7f37; --gray: #8a8a8a; --purple: #8250df; }
+  :root[data-theme=dark] { color-scheme: dark; --surface: #1b1e22; --bg: #111316; --text: #e4e7ea; --text2: #9aa4ae; --grid: #2a2f35;
+          --blue: #5aa2f0; --red: #ff7b72; --orange: #f0a04b; --green: #3fb950; --gray: #8b949e; --purple: #b392f0; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 10px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 760px; }
+  h1 { font-size: 18px; margin: 4px 0 6px; }
+  .muted { color: var(--text2); font-size: 13px; }
+  .box { background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  button { font-size: 15px; padding: 7px 12px; border: 1px solid var(--gray); border-radius: 6px; background: var(--surface); color: var(--text); }
+  button.on { outline: 3px solid var(--blue); }
+  canvas { width: 100%; display: block; }
+  .mv { display: grid; grid-template-columns: 4.2em 1fr; gap: 2px 8px; padding: 8px 4px; border-top: 1px solid var(--grid); cursor: pointer; }
+  .mv.sel { background: color-mix(in srgb, var(--blue) 10%, transparent); }
+  .mv .t { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 6px; border-radius: 10px; color: #fff; margin-right: 4px; }
+  .marks { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .marks button { font-size: 13px; padding: 4px 9px; }
+  .key { font-size: 12px; color: var(--text2); } .key i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin: 0 3px 0 8px; }
+</style>
+</head>
+<body>
+<h1>Movement check</h1>
+<div class="muted" id="intro">Every movement Breathe counted in a session, with the signal behind it, so you can mark each one: did you move, or not? Open a saved Breathe CSV, or press “Check each movement” after a session.</div>
+<div class="box"><input type="file" id="file" accept=".csv,text/csv,text/plain"> <span class="muted" id="fname"></span></div>
+<div id="out" style="display:none">
+  <div class="box"><div id="head"></div>
+    <canvas id="strip" height="70"></canvas>
+    <div class="key"><i style="background:var(--red)"></i>likely false <i style="background:var(--orange)"></i>unsure <i style="background:var(--green)"></i>likely real <i style="background:var(--gray)"></i>flagged, not counted · shaded = measured through small movement · tap the strip or a row</div>
+  </div>
+  <div class="box" id="zoomBox">
+    <div id="zoomHead" style="font-weight:600"></div>
+    <div class="muted" id="zoomWhy"></div>
+    <canvas id="zoom" height="300"></canvas>
+    <div class="key"><i style="background:var(--blue)"></i>echo distance (mm, breathing = the slow waves) <i style="background:var(--purple)"></i>echo strength (dB) <i style="background:var(--orange)"></i>phone motion sensor · <span style="color:var(--red)">●</span> jump <span style="color:var(--gray)">●</span> fade (ignored) <span style="color:var(--orange)">▮</span> distance step changed</div>
+    <div class="marks" id="zoomMarks"></div>
+  </div>
+  <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>Each movement</b><button id="saveMarks">Save my marks</button></div><div class="muted" id="markSum"></div><div id="list"></div></div>
+  <div class="box"><b>Breath vs noise</b><div class="muted" id="qualNote"></div><canvas id="qual" height="110"></canvas></div>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const med = a => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const fmtT = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const NATIVE = window.NativeSonar || (window.parent && window.parent !== window && window.parent.NativeSonar) || null;
+
+// ---- CSV sections ----
+function parseLine(l) { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"') { if (l[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; }
+function sections(txt) {
+  const L = txt.split(/\r?\n/), S = {}; let i = 0;
+  while (i < L.length) {
+    if (L[i].startsWith('# ') && L[i + 1] !== undefined && L[i + 1] && !L[i + 1].startsWith('#')) {
+      const title = L[i].slice(2), hdr = parseLine(L[i + 1]), rows = []; let j = i + 2;
+      while (j < L.length && L[j] && !L[j].startsWith('# ')) { const v = parseLine(L[j]), o = {}; hdr.forEach((h, k) => o[h] = v[k]); rows.push(o); j++; }
+      S[title] = rows; i = j;
+    } else i++;
+  }
+  return S;
+}
+const sec = (S, start) => { for (const k in S) if (k.startsWith(start)) return S[k]; return null; };
+const num = v => v === undefined || v === '' ? null : +v;
+
+// ---- read a session ----
+let D = null, sel = 0, KEY = '';
+function load(txt, name) {
+  const S = sections(txt);
+  const sec1 = sec(S, 'each second') || [], ev = sec(S, 'events') || [], counted = sec(S, 'movements counted');
+  const echo = (sec(S, 'breathing echo, each beep') || []).map(r => ({ t: +r.time_s, raw: +r.repaired_mm, step: +r.step_mm, j: r.jump === '1', busy: r.busy === '1', sh: r.shift === '1', db: +r.echo_db, k: +r.bin, slip: r.fade_slip === '1' }));
+  const sens = (sec(S, 'each beep (sonar') || []).map(r => ({ t: +r.time_s, mv: r.phone_moving === '1' || r.phone_moved === '1', shake: r.shake === '1', acc: num(r.acc_max) || 0, rot: num(r.rot_max) || 0 }));
+  if (!sec1.length) { $('fname').textContent = 'No Breathe session found in this file.'; return; }
+  const per = sec1.map(r => ({ t: +r.time_s, state: r.state, moves: num(r.movements), bm: num(r.body_move_db), bmCm: num(r.body_move_at_cm), bmShare: num(r.body_move_breath_share), dist: num(r.dist_cm), phase: r.phase, q: num(r.breath_vs_noise) }));
+  const sighs = ev.filter(e => /a sigh/.test(e.event)).map(e => +e.time_s);
+  // 10-s running reference of echo strength (for fades)
+  const dbRef = i => { const t = echo[i].t, a = []; for (let k = i - 1; k >= 0 && echo[k].t > t - 10; k -= 2) a.push(echo[k].db); return a.length >= 10 ? med(a) : echo[i].db; };
+  const moves = [];
+  if (counted) for (const r of counted) moves.push({ t: +r.time_s, counted: true, kind: r.kind, why: r.why, given: true });
+  else {
+    // older files: each second where the count went up, then look at the beeps just before it
+    let prev = 0; for (const r of per) { if (r.moves !== null && r.moves > prev) for (let n = prev; n < r.moves; n++) moves.push({ t: r.t, counted: true }); if (r.moves !== null) prev = r.moves; }
+  }
+  // far-echo flags that did not add to the count (the events list)
+  for (const e of ev) if (/you moved a little/.test(e.event)) { const t = +e.time_s; if (!moves.some(m => Math.abs(m.t - t) < 1.5)) moves.push({ t, counted: false, kind: 'far' }); }
+  moves.sort((a, b) => a.t - b.t);
+  for (const m of moves) classify(m, echo, sens, per, sighs, dbRef);
+  D = { name, per, echo, sens, moves, sighs, len: Math.max(per.length ? per[per.length - 1].t : 0, echo.length ? echo[echo.length - 1].t : 0) };
+  KEY = 'moveMarks:' + (txt.split('\n')[0] || name);
+  sel = moves.length ? 0 : -1;
+  $('out').style.display = ''; $('fname').textContent = name;
+  renderAll();
+}
+
+// what most likely made each count: the same checks the analysis of 14 Dec used
+function classify(m, E, M, P, sighs, dbRef) {
+  const w = []; let verdict = 'unsure';
+  const sensW = M.filter(x => x.t > m.t - 1.5 && x.t < m.t + 1.5), phone = sensW.some(x => x.mv || x.shake), accMax = Math.max(0, ...sensW.map(x => x.acc));
+  const i0 = E.findIndex(x => x.t >= m.t - 1.5), i1 = E.findIndex(x => x.t > m.t + 0.5);
+  const win = i0 < 0 ? [] : E.slice(i0, i1 < 0 ? E.length : i1).map((x, n) => ({ ...x, i: i0 + n }));
+  const jumps = win.filter(x => x.j || x.slip);
+  const fadeJ = jumps.filter(x => { let mn = x.db; for (let k = x.i - 3; k <= x.i + 2; k++) if (E[k]) mn = Math.min(mn, E[k].db); return dbRef(x.i) - mn >= 8; });
+  const hops = win.filter((x, n) => n > 0 && Math.abs(x.k - win[n - 1].k) >= 2);
+  const sec = P.find(r => r.t === Math.round(m.t)) || P.find(r => Math.abs(r.t - m.t) <= 1) || {};
+  const near = P.filter(r => Math.abs(r.t - m.t) <= 1.5 && r.bm !== null), bm = near.length ? Math.max(...near.map(r => r.bm)) : null, bmR = near.find(r => r.bm === bm) || {};
+  const afterSigh = sighs.find(s => m.t - s >= 0 && m.t - s < 15);
+  if (phone) { w.push(`the phone itself moved or shook (motion sensor ${accMax.toFixed(2)} m/s²)`); verdict = 'real'; }
+  if (m.given && m.why) w.push(m.why);
+  if (fadeJ.length) { const x = fadeJ[0]; w.push(`the echo faded to ${x.db.toFixed(0)} dB (its usual ${dbRef(x.i).toFixed(0)}) and its reading spun ${Math.abs(x.step).toFixed(1)} mm in one beep – a dip into the noise, faster than a body moves`); if (!phone) verdict = 'false'; }
+  else if (jumps.length && !m.given) { const x = jumps[0]; w.push(`a sudden ${Math.abs(x.step).toFixed(1)} mm jump of the echo at full strength (${x.db.toFixed(0)} dB)`); if (!phone) verdict = 'real'; }
+  if (hops.length) { const h = hops[0], before = E[h.i - 1], dd = Math.abs(h.db - before.db);
+    w.push(`the followed echo switched ${Math.abs(h.k - before.k)} distance steps (about ${(Math.abs(h.k - before.k) * 0.36).toFixed(1)} cm) at ${dd < 3 ? 'the same strength' : `${dd.toFixed(0)} dB different strength`}`);
+    if (!phone && !fadeJ.length && !(jumps.length && !m.given)) verdict = dd < 3 ? 'false' : 'unsure'; }
+  if (bm !== null && bm >= 6) { w.push(`echoes ${bmR.bmCm !== null && bmR.bmCm !== undefined ? bmR.bmCm.toFixed(0) + ' cm ' : ''}beyond the followed one moved out of step with your breath (${bm.toFixed(1)} dB over their usual; ${bmR.bmShare !== null && bmR.bmShare !== undefined ? Math.round(100 * Math.max(0, bmR.bmShare)) + '% of it followed the breath' : ''})`);
+    if (afterSigh !== undefined) w.push(`${(m.t - afterSigh).toFixed(0)} s after a sigh – a bigger breath moves those echoes more`);
+    if (!phone && !fadeJ.length && !hops.length && !(jumps.length && !m.given)) verdict = afterSigh !== undefined ? 'false' : 'unsure'; }
+  if (m.given && !phone && !fadeJ.length) verdict = { jump: 'real', hop: 'unsure', strength: 'unsure', fast: 'unsure', far: 'unsure', gesture: 'unsure' }[m.kind] || verdict;
+  if (!w.length) w.push(sec.state === 'busy' ? 'fast small movement of the echo (measured through)' : 'nothing clear in the logged signals around this moment');
+  if (!phone) w.push('the phone’s motion sensors stayed flat');
+  m.why2 = w; m.verdict = m.counted ? verdict : 'flag'; m.state = sec.state;
+}
+
+// ---- marks (kept on this phone, per session) ----
+const marks = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } };
+const setMark = (t, v) => { const M = marks(); if (M[t.toFixed(2)] === v) delete M[t.toFixed(2)]; else M[t.toFixed(2)] = v; try { localStorage.setItem(KEY, JSON.stringify(M)); } catch (e) { } renderList(); renderZoom(); drawStrip(); };
+function markButtons(m) {
+  const M = marks(), v = M[m.t.toFixed(2)], b = (val, txt) => `<button data-t="${m.t}" data-v="${val}" class="${v === val ? 'on' : ''}">${txt}</button>`;
+  return b('moved', 'I moved') + b('still', 'I was still') + b('unsure', 'Not sure');
+}
+document.addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { e.stopPropagation(); setMark(+b.dataset.t, b.dataset.v); } });
+
+const VC = { false: '--red', unsure: '--orange', real: '--green', flag: '--gray' }, VT = { false: 'likely false', unsure: 'unsure', real: 'likely real', flag: 'flagged, not counted' };
+function renderAll() { renderHead(); drawStrip(); renderList(); renderZoom(); drawQual(); }
+function renderHead() {
+  const c = D.moves.filter(m => m.counted), n = v => c.filter(m => m.verdict === v).length, phoneN = c.filter(m => m.why2.some(w => w.startsWith('the phone itself'))).length;
+  $('head').innerHTML = `<b>${c.length} movements counted</b> in ${fmtT(D.len)} · my guess: ${n('false')} likely false, ${n('unsure')} unsure, ${n('real')} likely real${D.moves.length > c.length ? ` · ${D.moves.length - c.length} more flagged but not counted` : ''}<div class="muted">The phone itself ${phoneN ? `moved at ${phoneN} of them` : 'did not move at any of them (motion sensors flat)'}.</div>`;
+}
+function setupCanvas(cv) { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1, H = +cv.getAttribute('height'); cv.width = r.width * dpr; cv.height = H * dpr; cv.style.height = H + 'px'; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); return { c, W: r.width, H }; }
+function drawStrip() {
+  const { c, W, H } = setupCanvas($('strip')), x = t => 6 + (W - 12) * t / D.len;
+  c.fillStyle = css('--surface'); c.fillRect(0, 0, W, H);
+  // busy / moving seconds shaded
+  for (const r of D.per) if (r.state === 'busy' || r.state === 'moving') { c.fillStyle = r.state === 'moving' ? 'rgba(224,122,16,.25)' : 'rgba(138,138,138,.18)'; c.fillRect(x(r.t), 8, Math.max(1, x(1) - x(0)), H - 30); }
+  c.strokeStyle = css('--grid'); c.beginPath(); c.moveTo(6, H - 22); c.lineTo(W - 6, H - 22); c.stroke();
+  c.fillStyle = css('--text2'); c.font = '11px system-ui'; for (let t = 0; t <= D.len; t += 60) { c.fillText(fmtT(t), x(t) - 8, H - 6); c.fillRect(x(t), H - 24, 1, 4); }
+  const M = marks();
+  D.moves.forEach((m, i) => { c.fillStyle = css(VC[m.verdict]); const X = x(m.t); c.fillRect(X - (i === sel ? 2.5 : 1.5), 6, i === sel ? 5 : 3, H - 30);
+    const v = M[m.t.toFixed(2)]; if (v) { c.fillStyle = css('--text'); c.fillText(v === 'moved' ? '✓' : v === 'still' ? '✗' : '?', X - 3, 6 + 10); } });
+  $('strip').onclick = e => { const r = $('strip').getBoundingClientRect(), t = (e.clientX - r.left - 6) / (r.width - 12) * D.len; let b = -1, bd = 1e9; D.moves.forEach((m, i) => { const d = Math.abs(m.t - t); if (d < bd) { bd = d; b = i; } }); if (b >= 0 && bd < D.len / 25) { sel = b; renderAll(); } };
+}
+function renderList() {
+  const M = marks(), c = D.moves.filter(m => m.counted), done = c.filter(m => M[m.t.toFixed(2)]);
+  $('markSum').textContent = `${done.length} of ${c.length} marked · you said moved: ${done.filter(m => M[m.t.toFixed(2)] === 'moved').length}, still: ${done.filter(m => M[m.t.toFixed(2)] === 'still').length}. Marks stay on this phone.`;
+  $('list').innerHTML = D.moves.map((m, i) => `<div class="mv${i === sel ? ' sel' : ''}" data-i="${i}"><div class="t">${fmtT(m.t)}<div class="muted">${m.t.toFixed(1)} s</div></div><div><span class="tag" style="background:${css(VC[m.verdict])}">${VT[m.verdict]}</span><span class="muted">${m.state || ''}</span><div>${m.why2[0]}</div>${m.counted ? `<div class="marks">${markButtons(m)}</div>` : ''}</div></div>`).join('') || '<div class="muted">No movements in this session.</div>';
+  for (const el of $('list').querySelectorAll('.mv')) el.onclick = () => { sel = +el.dataset.i; renderAll(); $('zoomBox').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+}
+function renderZoom() {
+  const m = D.moves[sel]; if (!m) { $('zoomBox').style.display = 'none'; return; } $('zoomBox').style.display = '';
+  $('zoomHead').textContent = `${fmtT(m.t)} (${m.t.toFixed(1)} s) · ${VT[m.verdict]}`;
+  $('zoomWhy').innerHTML = m.why2.map(w => '• ' + w).join('<br>');
+  $('zoomMarks').innerHTML = m.counted ? markButtons(m) : '<span class="muted">Not counted as a movement, only flagged.</span>';
+  const { c, W, H } = setupCanvas($('zoom')), t0 = m.t - 10, t1 = m.t + 10, x = t => 40 + (W - 48) * (t - t0) / (t1 - t0);
+  c.fillStyle = css('--surface'); c.fillRect(0, 0, W, H);
+  const E = D.echo.filter(e => e.t >= t0 && e.t <= t1), S = D.sens.filter(e => e.t >= t0 && e.t <= t1);
+  const bands = [[8, 150], [160, 240], [250, 292]];
+  c.font = '11px system-ui'; c.fillStyle = css('--text2'); c.fillText('mm', 4, 20); c.fillText('dB', 4, 172); c.fillText('phone', 2, 262);
+  for (const r of D.per) if (r.t >= t0 - 1 && r.t <= t1 && (r.state === 'busy' || r.state === 'moving')) { c.fillStyle = r.state === 'moving' ? 'rgba(224,122,16,.18)' : 'rgba(138,138,138,.14)'; c.fillRect(x(r.t), 8, x(r.t + 1) - x(r.t), 284); }
+  const line = (pts, band, col, fixed) => { if (pts.length < 2) return; let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1])); if (fixed) { lo = Math.min(lo, fixed[0]); hi = Math.max(hi, fixed[1]); } if (hi - lo < 1e-6) { hi += 0.5; lo -= 0.5; }
+    const y = v => band[1] - (band[1] - band[0]) * (v - lo) / (hi - lo); c.strokeStyle = css(col); c.lineWidth = 1.3; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(x(p[0]), y(p[1])) : c.moveTo(x(p[0]), y(p[1]))); c.stroke();
+    c.fillStyle = css('--text2'); c.fillText(hi.toFixed(1), W - 40, band[0] + 9); c.fillText(lo.toFixed(1), W - 40, band[1] - 2); return y; };
+  const yP = line(E.map(e => [e.t, e.raw]), bands[0], '--blue');
+  line(E.map(e => [e.t, e.db]), bands[1], '--purple');
+  line(S.map(e => [e.t, e.acc + e.rot / 50]), bands[2], '--orange', [0, 0.5]);
+  if (yP) for (let i = 0; i < E.length; i++) { const e = E[i];
+    if (e.j || e.slip) { c.fillStyle = css(e.slip ? '--gray' : '--red'); c.beginPath(); c.arc(x(e.t), yP(e.raw), 4, 0, 7); c.fill(); }
+    if (i && Math.abs(e.k - E[i - 1].k) >= 2) { c.fillStyle = css('--orange'); c.fillRect(x(e.t) - 1.5, 8, 3, 142); } }
+  // fades: echo far below its level
+  c.strokeStyle = css('--text'); c.setLineDash([4, 3]); c.beginPath(); c.moveTo(x(m.t), 4); c.lineTo(x(m.t), 294); c.stroke(); c.setLineDash([]);
+  c.fillStyle = css('--text2'); for (let t = Math.ceil(t0 / 5) * 5; t <= t1; t += 5) c.fillText(fmtT(t), x(t) - 10, 300);
+}
+function drawQual() {
+  const P = D.per.filter(r => r.q !== null);
+  if (!P.length) { $('qualNote').textContent = 'This file has no breath-vs-noise per second (saved before 14 Dec). The analysis of 14 Dec: the sonar’s own jitter was 0.02–0.07 mm all session; breaths were 21–38× that when found, 4–6× in the shallow spell around 3:20–5:40.'; $('qual').style.display = 'none'; return; }
+  $('qual').style.display = ''; $('qualNote').textContent = `Breath depth ÷ the sonar's beep-to-beep jitter, each second (median ${med(P.map(r => r.q)).toFixed(1)}×; below 3× the breath is too faint to judge sighs and tension).`;
+  const { c, W, H } = setupCanvas($('qual')), x = t => 30 + (W - 36) * t / D.len, hi = Math.max(10, ...P.map(r => Math.min(60, r.q))), y = v => H - 16 - (H - 24) * Math.min(v, hi) / hi;
+  c.fillStyle = css('--surface'); c.fillRect(0, 0, W, H); c.strokeStyle = css('--red'); c.setLineDash([3, 3]); c.beginPath(); c.moveTo(30, y(3)); c.lineTo(W, y(3)); c.stroke(); c.setLineDash([]);
+  c.strokeStyle = css('--blue'); c.beginPath(); P.forEach((r, i) => i ? c.lineTo(x(r.t), y(r.q)) : c.moveTo(x(r.t), y(r.q))); c.stroke();
+  c.fillStyle = css('--text2'); c.font = '11px system-ui'; c.fillText(hi.toFixed(0) + '×', 2, 12); c.fillText('3×', 6, y(3) + 4); for (let t = 0; t <= D.len; t += 60) c.fillText(fmtT(t), x(t) - 8, H - 2);
+}
+$('saveMarks').onclick = () => {
+  if (!D) return; const M = marks(), L = ['# movement check marks for ' + D.name, 'time_s,counted,guess,your_mark,why'];
+  for (const m of D.moves) L.push([m.t.toFixed(2), m.counted ? 1 : 0, VT[m.verdict], M[m.t.toFixed(2)] || '', `"${m.why2.join(' | ').replace(/"/g, "'")}"`].join(','));
+  const name = `movement_marks_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+  if (NATIVE && NATIVE.saveText) { $('markSum').textContent = NATIVE.saveText(name, L.join('\n')); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = name; a.click();
+};
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) load(await f.text(), f.name); };
+window.addEventListener('message', e => { if (e.origin === location.origin && e.data && typeof e.data.breatheCsv === 'string') load(e.data.breatheCsv, e.data.name || 'this session'); });
+if (window.Theme) Theme.onChange(() => { if (D) renderAll(); });
+window.addEventListener('resize', () => { if (D) renderAll(); });
+if (new URLSearchParams(location.search).has('embed')) $('intro').textContent = 'Each movement Breathe counted this session, with the signal behind it. Mark each one: did you move, or not?';
+</script>
+</body>
+</html>
