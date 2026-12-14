@@ -88,7 +88,7 @@
     </div>
     <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="showLive" checked> show live breathing on the session screen – rate every second and the breath wave (for testing)</label>
     <label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0 4px;font-size:14px;cursor:pointer"><input type="checkbox" id="tinnOn" style="margin-top:3px">
-      <span><b>Ringing in my ears</b> (test) – a soft pulsing tone at your ringing’s pitch plays under the guide, rises in the minute before the silent ending, and the app learns the pitch from how your breathing settles in the silence. No questions. About 1 session in 5 plays no tone, to compare. Before the guide starts, a few very faint short tones (and some silent moments) play: from whether your breathing pauses after them, the app finds how soft a tone you still hear, and sets the ringing tone just above that, starting softer and rising slowly while you stay calm, with a fixed upper limit. If your ringing is new or sudden, or only in one ear, see a doctor soon.</span></label>
+      <span><b>Ringing in my ears</b> (test) – a soft pulsing tone at your ringing’s pitch plays under the guide, rises in the minute before the silent ending, and the app learns the pitch from how your breathing settles in the silence. No questions. About 1 session in 5 plays no tone, to compare. Before the guide starts, a few very faint short tones (and some silent moments) play: from whether your breathing pauses after them, the app finds how soft a tone you still hear, and sets the ringing tone just above that, starting softer and rising slowly while you stay calm, with a fixed upper limit. In the minute before the silence a soft hiss plays that follows your breathing: some sessions it glides lower on each breath-out, others it brightens on each breath-out (with My song, the song’s bright part too); it gets quieter as your breathing calms and fades out with a long breath-out. Until the faint tones show where your hearing drops, the hiss sweeps slowly over 4–8 kHz. If your ringing is new or sudden, or only in one ear, see a doctor soon.</span></label>
     <label class="muted" style="display:block;margin:4px 0">Your usual breath rate <input id="roughRate" type="number" inputmode="numeric" min="3" max="42" step="1" placeholder="e.g. 16" style="width:4.5em"> /min – optional, for testing the model: the live panel shows whether it agrees with you (within 20%), and Save CSV keeps the rate as a rough label for training. Leave empty if you don't know it.</label>
     <details><summary>Sonar settings</summary>
       <div class="row">
@@ -2101,9 +2101,11 @@ const Song = (() => {
   async function attach(ac, dest) {
     await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([SongDSP.WORKLET], { type: 'application/javascript' })));
     const node = new AudioWorkletNode(ac, 'song-out', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] }), lp = ac.createBiquadFilter(), g = ac.createGain();
-    lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.6; g.gain.value = 0; node.connect(lp); lp.connect(g); g.connect(dest);
+    // pk: the song's 4–8 kHz part (cymbals, breath, shine), 0 dB unless a ringing session lifts it on breath-outs (Tinn, sparkle)
+    const pk = ac.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 5657; pk.Q.value = 1.0; pk.gain.value = 0;
+    lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.6; g.gain.value = 0; node.connect(pk); pk.connect(lp); lp.connect(g); g.connect(dest);
     const ch = new MessageChannel(); worker.postMessage({ port: ch.port2, fs: ac.sampleRate }, [ch.port2]); node.port.postMessage({ port: ch.port1 }, [ch.port1]);
-    lastSet = ''; return (nodes = { node, lp, g, started: false });
+    lastSet = ''; return (nodes = { node, lp, pk, g, started: false });
   }
   function go() { worker.postMessage({ start: true }); }
   function set(a) { const k = [a.rate, a.hits, a.even, a.wash].map(v => v.toFixed(3)).join(); if (k !== lastSet) { lastSet = k; worker.postMessage({ set: { rate: a.rate, hits: a.hits, even: a.even, wash: a.wash } }); } }
@@ -2222,12 +2224,23 @@ const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (
 // Safety: each session starts 10 dB under its level and rises ~1 dB per 20 s only while you are calm; steps back 3 dB if you tense up, move or breathe faster;
 // hard ceilings on every sound. Its own path: low-passed at 11 kHz, not 7 kHz (the 17–20 kHz sonar band stays clear; 14–20 kHz option ~11 dB down at 14 kHz).
 const Tinn = (() => {
-  const KEY = 'breathe.tinn.v1', COARSE = [0, 4000, 8000], CTRL = 0.2, BURST_S = 60;
+  const KEY = 'breathe.tinn.v1', COARSE = ['sweep', 0, 4000, 8000], CTRL = 0.2, BURST_S = 60;
   const FINE = { 4000: [2800, 4000, 5600], 8000: [5600, 8000, 10000] };
-  const PROBE_HZ = [1000, 2000, 4000, 6000, 8000, 10000], OFFS = [-4, 0, 4, 8];   // loudness steps tried on top of the level (dB)
+  const PROBE_HZ = [1000, 2000, 3000, 4000, 6000, 8000, 10000], OFFS = [-4, 0, 4, 8];   // loudness steps tried on top of the level (dB)
   const REF = 0.005;   // 0 dB = output amplitude 0.005 (about the first build's faint test tone at the default volume)
   const DEF_DB = 8, SL_DB = 6, START_DB = 0, STEP_DB = 4, PROBE_MAX = 16, PROBE_MIN = -30, SOFT_MAX = 14, BURST_UP = 10, BURST_MAX = 24, RAMP_DB = 10;
-  const name = hz => hz === 'none' ? 'nothing (comparison)' : hz === 0 ? 'broad hiss' : (hz / 1000) + ' kHz tone';
+  // 14 Dec, six breath-led ideas (untested, to try on someone with ringing; nothing asks the user anything):
+  // (1) glide: in the burst the hiss sits at the pitch on each breath-in and glides down towards 4.5 kHz on each breath-out (attention pulled off the ringing);
+  // (5) sparkle, the opposite: the pitch stays put and the breath-out swells the hiss plus a 4–8 kHz sparkle band (and, with My song, the song's own 4–8 kHz part).
+  //     Each session tries one of the two (Thompson sampling, own scores) and keeps whichever works better for this person.
+  // (4) earn the silence: the burst steps 2 dB quieter (up to 3 steps) as the breathing slows and steadies after it starts.
+  // (2) the burst ends by fading to nothing over a long breath-out, in its last ~12 s.
+  // (3) the silent score compares the breathing in the silence with the breathing just before the burst (no questions).
+  // (6) hidden pitch finder: the faint test tones (now also 3 kHz) give hearing edges; where they drop by 10 dB the ringing likely sits half an octave above,
+  //     tried as its own pitch ('est'); until then a hiss sweeping slowly over 4–8 kHz ('sweep') covers it.
+  const MODES = ['glide', 'sparkle'], SWEEP = [4000, 8000], SWEEP_S = 60, GLIDE_TO = 4500, EARN_DB = 2, EARN_N = 3, END_WIN = 12, SPARK_HZ = 5657, SONG_SPARK_DB = 5;
+  const name = hz => hz === 'none' ? 'nothing (comparison)' : hz === 0 ? 'broad hiss' : hz === 'sweep' ? 'hiss sweeping 4–8 kHz' : hz === 'est' ? 'pitch finder’s guess' : (hz / 1000) + ' kHz tone';
+  const modeName = m => m === 'glide' ? 'glide down on breath-out' : m === 'sparkle' ? 'sparkle up on breath-out' : '–';
   const md = a => { const b = a.slice().sort((x, y) => x - y), n = b.length; return !n ? null : n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
   const dbA = db => REF * Math.pow(10, db / 20);
   let S = null;   // this session
@@ -2262,37 +2275,50 @@ const Tinn = (() => {
   // hearing edge at a pitch: mean of the staircase's last turning points (needs 4)
   const edgeOf = (E, hz) => { const e = E[hz]; return e && e.revs && e.revs.length >= 4 ? e.revs.slice(-6).reduce((a, b) => a + b, 0) / Math.min(6, e.revs.length) : null; };
   const nearestProbe = hz => PROBE_HZ.reduce((b, f) => Math.abs(Math.log(f / hz)) < Math.abs(Math.log(b / hz)) ? f : b, PROBE_HZ[0]);
-  function edgeFor(E, arm) { if (arm === 'none') return null; if (arm === 0) { const v = [2000, 4000, 6000, 8000].map(f => edgeOf(E, f)).filter(x => x !== null); return v.length ? Math.min(...v) : null; } return edgeOf(E, nearestProbe(arm)); }
+  function edgeFor(E, arm, hz) { if (arm === 'none') return null; const minOf = F => { const v = F.map(f => edgeOf(E, f)).filter(x => x !== null); return v.length ? Math.min(...v) : null; };
+    if (arm === 0) return minOf([2000, 4000, 6000, 8000]); if (arm === 'sweep') return minOf([4000, 6000, 8000]); return edgeOf(E, nearestProbe(arm === 'est' ? hz : arm)); }
+  // (6) the pitch finder's guess: the first pitch from 3 kHz up whose hearing edge is ≥ 10 dB worse than the best of 1–3 kHz (a pitch still unheard at the
+  // loudest test tone after 6+ tries counts as worse); the ringing likely sits about half an octave above. Only once tones clearly cause more pauses.
+  const worseOf = (E, hz) => { const v = edgeOf(E, hz), e = E[hz]; return v !== null ? v : e && (e.n || 0) >= 6 && e.db >= PROBE_MAX && (!e.revs || e.revs.length < 2) ? PROBE_MAX + 4 : null; };
+  function estimate(E, ev) {
+    if (!ev || !ev.ok) return null; const lo = [1000, 2000, 3000].map(f => edgeOf(E, f)).filter(x => x !== null); if (!lo.length) return null; const ref = Math.min(...lo);
+    for (const f of [3000, 4000, 6000, 8000, 10000]) { const v = worseOf(E, f); if (v !== null && v >= ref + 10) return { drop: f, hz: Math.min(10000, Math.round(f * 1.41 / 100) * 100), ref: +ref.toFixed(1) }; }
+    return null;
+  }
   function pick() {
-    const P = load(), H = P.hist, A = arms(H), ev = evidence(H);
-    const arm = H.length >= 2 && Math.random() < CTRL ? 'none' : ts(stats(H, A.arms));
-    const off = ts(stats(H.filter(h => h.arm !== 'none'), OFFS, 'off'));
-    const edge = ev.ok ? edgeFor(P.edge, arm) : null, levelDb = Math.min(SOFT_MAX, (edge !== null ? edge + SL_DB : DEF_DB) + off);
-    return { arm, stage: A.stage, off, edge, levelDb, ev, P };
+    const P = load(), H = P.hist, A = arms(H), ev = evidence(H), est = estimate(P.edge, ev), list = est ? A.arms.concat(['est']) : A.arms;
+    // the very first ringing session plays the sweep (it covers 4–8 kHz without knowing the pitch); then Thompson sampling, 1 in 5 nothing
+    const arm = !H.some(h => h.arm !== 'none' && h.arm !== undefined) ? 'sweep' : H.length >= 2 && Math.random() < CTRL ? 'none' : ts(stats(H, list));
+    const off = ts(stats(H.filter(h => h.arm !== 'none'), OFFS, 'off')), mode = arm === 'none' ? null : ts(stats(H.filter(h => h.mode), MODES, 'mode'));
+    const edge = ev.ok ? edgeFor(P.edge, arm, est && est.hz) : null, levelDb = Math.min(SOFT_MAX, (edge !== null ? edge + SL_DB : DEF_DB) + off);
+    return { arm, hz: arm === 'est' ? est.hz : arm, est, mode, stage: A.stage, off, edge, levelDb, ev, P };
   }
   const distF = () => { const d = typeof CONTACT !== 'undefined' && CONTACT ? null : coach && coach.lockDist; return d ? clampT(d / 50, 0.5, 2) : 1; };   // nearer phone → softer
   const clampT = (v, a, b) => Math.max(a, Math.min(b, v));
 
   function begin(ctx, dest) {
     const p = pick();
-    S = { arm: p.arm, stage: p.stage, off: p.off, edge: p.edge, levelDb: p.levelDb, ev: p.ev, edgeState: JSON.parse(JSON.stringify(p.P.edge || {})), curDb: p.levelDb - RAMP_DB, lastBack: -1e9, rates: [],
-      ctx, burstOn: null, burstOff: null, probes: [], nextProbe: null, nProbe: 0, win: null, res: null, lastT: null };
+    S = { arm: p.arm, hz: p.hz, est: p.est, mode: p.mode, stage: p.stage, off: p.off, edge: p.edge, levelDb: p.levelDb, ev: p.ev, edgeState: JSON.parse(JSON.stringify(p.P.edge || {})), curDb: p.levelDb - RAMP_DB, lastBack: -1e9, rates: [],
+      ctx, burstOn: null, burstOff: null, probes: [], nextProbe: null, nProbe: 0, win: null, res: null, lastT: null,
+      earn: 0, earnLog: [], r0: null, preRate: null, fade: null, glides: 0, sparks: 0, songSpark: 0 };
     // own path → limiter → two 11 kHz low-passes → speaker; master only follows ducking for spoken prompts and the overload turn-down, not the Sound volume slider
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -14; lim.knee.value = 3; lim.ratio.value = 12; lim.attack.value = 0.005; lim.release.value = 0.3;
     const a = ctx.createBiquadFilter(), b = ctx.createBiquadFilter(); a.type = b.type = 'lowpass'; a.frequency.value = b.frequency.value = 11000; a.Q.value = b.Q.value = 0.7;
     S.master = ctx.createGain(); S.master.gain.value = mGain(); S.master.connect(lim); lim.connect(a); a.connect(b); b.connect(dest);
     const n = ctx.sampleRate * 4, buf = ctx.createBuffer(1, n, ctx.sampleRate), w = buf.getChannelData(0); for (let i = 0; i < n; i++) w[i] = Math.random() * 2 - 1;
     // each source scaled to about the same loudness as a sine of amplitude 1 (rms ~0.7)
-    const noise = (hz) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; let last = s;
-      if (hz) { const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = hz; bp.Q.value = 4.3; const g = ctx.createGain(); g.gain.value = 3.4; s.connect(bp); bp.connect(g); last = g; }
-      else { const hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), g = ctx.createGain(); hp.type = 'highpass'; hp.frequency.value = 1500; lp.type = 'lowpass'; lp.frequency.value = 9000; g.gain.value = 1.4; s.connect(hp); hp.connect(lp); lp.connect(g); last = g; }
-      return { s, out: last }; };
+    // hz: a 1/3-octave band (Q 4.3) there; 0: broad hiss 1.5–9 kHz; q: other widths (the 4–8 kHz sparkle). f = the filter whose frequency the glide moves
+    const noise = (hz, q = 4.3) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; let last = s, f = null;
+      if (hz) { const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = hz; bp.Q.value = q; const g = ctx.createGain(); g.gain.value = 3.4 * Math.sqrt(q / 4.3); s.connect(bp); bp.connect(g); last = g; f = bp; }
+      else { const hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), g = ctx.createGain(); hp.type = 'highpass'; hp.frequency.value = 1500; lp.type = 'lowpass'; lp.frequency.value = 9000; g.gain.value = 1.4; s.connect(hp); hp.connect(lp); lp.connect(g); last = g; f = lp; }
+      return { s, out: last, f }; };
     if (S.arm !== 'none') {
       const am = ctx.createGain(); am.gain.value = 0.5; const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 40; lg.gain.value = 0.5; lfo.connect(lg); lg.connect(am.gain); lfo.start();
-      if (S.arm) { const o = ctx.createOscillator(); o.frequency.value = S.arm; o.connect(am); o.start(); }
+      if (S.hz) { const o = ctx.createOscillator(); o.frequency.value = S.hz === 'sweep' ? SWEEP[0] : S.hz; o.connect(am); o.start(); S.osc = o; }
       else { const x = noise(0); x.out.connect(am); x.s.start(); }
       S.soft = ctx.createGain(); S.soft.gain.value = 0; am.connect(S.soft); S.soft.connect(S.master);
-      const y = noise(S.arm); S.burst = ctx.createGain(); S.burst.gain.value = 0; y.out.connect(S.burst); S.burst.connect(S.master); y.s.start();
+      const y = noise(S.hz === 'sweep' ? SWEEP[0] : S.hz); S.burst = ctx.createGain(); S.burst.gain.value = 0; y.out.connect(S.burst); S.burst.connect(S.master); y.s.start(); S.bf = y.f;
+      if (S.mode === 'sparkle') { const z = noise(SPARK_HZ, 1.41); S.spark = ctx.createGain(); S.spark.gain.value = 0; z.out.connect(S.spark); S.spark.connect(S.master); z.s.start(); }
     }
     S.probeG = ctx.createGain(); S.probeG.gain.value = 1; S.probeG.connect(S.master);
   }
@@ -2344,15 +2370,45 @@ const Tinn = (() => {
     let left = Infinity;
     if (ph === 'releasing') { const silAt = coach.L - coach.closeS - coach.silenceS; left = silAt - e; if (coach.arrivedAt !== null && coach.silenceS > 0) left = Math.min(left, coach.releaseS - (t - coach.phaseStart)); }
     const burst = ph === 'releasing' && coach.silenceS > 0 && left <= BURST_S + 2;
-    const x = active ? cond.exhale(coach, st, t) : null, out = x && t >= x.on && t <= x.end;
-    if (burst && S.burstOn === null) { S.burstOn = +e.toFixed(1); cond.note(e, 'ringing', `relief burst: ${name(S.arm)}`); }
-    if (!burst && S.burstOn !== null && S.burstOff === null) { S.burstOff = +e.toFixed(1); cond.note(e, 'ringing', 'burst ends'); }
-    // soft: fades by up to 6 dB as you calm; −3 dB on the breath-in. burst: +10 dB over the current level; −4 dB on the breath-in
-    const softDb = S.curDb - 6 * cond.calm - (out ? 0 : 3), burstDb = S.curDb + BURST_UP - (out ? 0 : 4);
-    const soft = active && !burst ? inChain(softDb, SOFT_MAX) : 0, bst = burst ? inChain(burstDb, BURST_MAX) : 0;
+    const x = active ? cond.exhale(coach, st, t) : null, out = !!(x && t >= x.on && t <= x.end), pOut = out ? clampT((t - x.on) / Math.max(1, x.end - x.on), 0, 1) : 0;
+    if (burst && S.burstOn === null) { S.burstOn = +e.toFixed(1); S.r0 = S.preRate = mr; S.lastEarnT = t; cond.note(e, 'ringing', `relief burst: ${name(S.arm)}${S.arm === 'est' ? ` ${(S.hz / 1000).toFixed(1)} kHz` : ''}, ${modeName(S.mode)}`); }
+    if (S.burstOn !== null && S.burstOff === null && (!burst || (S.fade && e >= S.fade.end))) { S.burstOff = +(S.fade ? Math.min(e, S.fade.end) : e).toFixed(1); cond.note(e, 'ringing', S.fade && S.fade.long ? 'burst faded out with the breath-out' : 'burst ends'); }
+    const tB = S.burstOn === null ? 0 : e - S.burstOn;
+    // the pitch now: the sweep (log, 4 → 8 → 4 kHz each 60 s) or fixed; broad hiss: its 9 kHz top is what moves
+    const cHz = S.hz === 'sweep' ? SWEEP[0] * Math.pow(SWEEP[1] / SWEEP[0], 0.5 - 0.5 * Math.cos(2 * Math.PI * e / SWEEP_S)) : S.hz || 9000;
+    if (S.osc && S.hz === 'sweep') S.osc.frequency.setTargetAtTime(cHz, now, 0.3);
+    // (4) earn the silence: from 15 s into the burst, one 2 dB step down (at most every 8 s, never back up) as the breathing slows from where it was
+    // when the burst began and stays even (rates over the last 20 s: 15% slower and perfectly even = all 3 steps)
+    if (burst && !S.fade && tB >= 15 && S.r0 && S.earn < EARN_N && t - S.lastEarnT >= 8) {
+      const R = S.rates.filter(q => q.t >= t - 20).map(q => q.r);
+      if (R.length >= 20) { const m = R.reduce((a, b) => a + b, 0) / R.length, cv = Math.sqrt(R.reduce((a, b) => a + (b - m) ** 2, 0) / R.length) / m, r20 = md(R);
+        const calmB = 0.5 * clampT((S.r0 - r20) / S.r0 / 0.15, 0, 1) + 0.5 * clampT(1 - cv / 0.25, 0, 1), want = calmB >= 0.8 ? 3 : calmB >= 0.6 ? 2 : calmB >= 0.4 ? 1 : 0;
+        if (want > S.earn) { S.earn++; S.lastEarnT = t; S.earnLog.push(+e.toFixed(1)); cond.note(e, 'ringing', `calmer breathing: hiss ${EARN_DB * S.earn} dB quieter (${r20.toFixed(1)}/min, even ${(100 * (1 - cv)).toFixed(0)}%)`); } }
+    }
+    // (1) glide: on the breath-out the hiss slides from the pitch towards 4.5 kHz (from 6 kHz and below: a quarter lower), back with the breath-in
+    const gTo = !S.hz ? 5000 : cHz <= 6000 ? 0.75 * cHz : GLIDE_TO, glide = burst && S.mode === 'glide' && out;
+    const fNow = glide ? cHz * Math.pow(gTo / cHz, pOut) : cHz;
+    if (S.bf) S.bf.frequency.setTargetAtTime(fNow, now, glide ? 0.15 : 0.5);
+    if (out && x.on !== S.lastOn) { S.lastOn = x.on; if (burst && S.mode === 'glide') S.glides++; if (burst && S.mode === 'sparkle') S.sparks++; }
+    // soft: fades by up to 6 dB as you calm; −3 dB on the breath-in. burst: +10 dB over the current level, minus the earned steps;
+    // glide: even level (only the pitch moves); sparkle: −4 dB on the breath-in, and the breath-out adds the 4–8 kHz sparkle band 8 dB under it
+    const softDb = S.curDb - 6 * cond.calm - (out ? 0 : 3), burstDb = S.curDb + BURST_UP - EARN_DB * S.earn - (S.mode === 'sparkle' && !out ? 4 : 0);
+    const soft = active && !burst ? inChain(softDb, SOFT_MAX) : 0, bst = burst ? inChain(burstDb, BURST_MAX) : 0, spk = burst && S.mode === 'sparkle' && out ? inChain(burstDb - 8, BURST_MAX - 8) : 0;
     S.soft.gain.setTargetAtTime(soft, now, soft ? 0.6 : 1.5);
-    S.burst.gain.setTargetAtTime(bst, now, bst ? (S.burstOn !== null && e - S.burstOn < 8 ? 2.5 : 0.6) : 1.2);
-    if (Math.floor(e) !== S.lastLogE) { S.lastLogE = Math.floor(e); if (active) (S.lvLog = S.lvLog || []).push([Math.floor(e), burst ? +burstDb.toFixed(1) : +softDb.toFixed(1), burst ? 1 : 0]); }
+    // (2) the end: in the burst's last 12 s (after 40 s of it), the first long breath-out (≥ 3.5 s; in the last 6 s any ≥ 1.5 s) fades it to nothing as that breath-out ends;
+    // with no breath-out to go by, a 3 s fade as the silence begins
+    if (burst && !S.fade && S.burstOn !== null) {
+      const Te = x ? x.end - t : 0, fresh = out && t - x.on < 1;
+      if (tB >= 40 && left <= END_WIN && fresh && (Te >= 3.5 || (left <= 6 && Te >= 1.5))) S.fade = { at: +e.toFixed(1), end: e + Te, Te: +Te.toFixed(1), long: true };
+      else if (left <= 0.5) S.fade = { at: +e.toFixed(1), end: e + 3, Te: 3, long: false };
+      if (S.fade) { for (const G of [S.burst, S.spark]) if (G) { G.gain.cancelScheduledValues(now); G.gain.setValueAtTime(G.gain.value, now); G.gain.linearRampToValueAtTime(0, now + (S.fade.end - e)); }
+        cond.note(e, 'ringing', S.fade.long ? `fading out over a ${S.fade.Te} s breath-out` : 'fading out (no breath-out to follow)'); }
+    }
+    if (!S.fade) { S.burst.gain.setTargetAtTime(bst, now, bst ? (S.burstOn !== null && tB < 8 ? 2.5 : 0.6) : 1.2); if (S.spark) S.spark.gain.setTargetAtTime(spk, now, spk ? 0.8 : 0.6); }
+    // (5) with My song, the sparkle session also lifts the song's own 4–8 kHz part (cymbals, breath, shine) by 5 dB on each breath-out, all through the guide
+    const pk = typeof Song !== 'undefined' && Song.nodes && Song.nodes.pk;
+    if (pk) { const up = S.mode === 'sparkle' && active && out; pk.gain.setTargetAtTime(up ? SONG_SPARK_DB : 0, now, up ? 0.8 : 0.6); if (up && x.on !== S.lastSongOn) { S.lastSongOn = x.on; S.songSpark++; } }
+    if (Math.floor(e) !== S.lastLogE) { S.lastLogE = Math.floor(e); if (active) (S.lvLog = S.lvLog || []).push([Math.floor(e), burst ? (S.fade ? 'fade' : +burstDb.toFixed(1)) : +softDb.toFixed(1), burst ? 1 : 0, Math.round(fNow), out ? 1 : 0]); }
   }
   // how still the breath signal went just after the moment: spread of its steps 0.5–4 s after ÷ the 3 s before (low = a pause)
   function pauseScore(W) {
@@ -2362,14 +2418,16 @@ const Tinn = (() => {
   }
   // at the end: the score from the silence, saved with the pitch and loudness step tried; the staircases saved
   function finish(s, early) {
-    if (!S) return; const r = { t: Date.now(), arm: S.arm, off: S.arm === 'none' ? null : S.off, levelDb: S.levelDb, raw: null, why: '' };
+    if (!S) return; const r = { t: Date.now(), arm: S.arm, hz: S.arm === 'est' ? S.hz : undefined, mode: S.mode || undefined, off: S.arm === 'none' ? null : S.off, levelDb: S.levelDb, raw: null, why: '',
+      earn: S.earn, fadeLong: S.fade ? S.fade.long : undefined, glides: S.glides, sparks: S.sparks };
     const pt = coach.phaseTimes || {}, sil = pt.silence;
     if (early) r.why = 'stopped early';
     else if (!sil) r.why = 'no silent ending';
     else if (!s.own || s.ownWhere !== 'silence' || s.own.n < 4) r.why = 'too few breaths read in the silence';
     else if (S.arm !== 'none' && (S.burstOn === null || (S.burstOff ?? S.burstOn) - S.burstOn < 30)) r.why = 'burst too short';
     else {
-      const ref = s.followedRate || (s.guided && s.guided.rate) || null;
+      // (3) compared with the breathing just before the burst (its last minute's median), else with the guided pace
+      const ref = S.preRate || s.followedRate || (s.guided && s.guided.rate) || null; r.ref = S.preRate ? 'before the burst' : 'guided pace'; r.refRate = ref ? +ref.toFixed(2) : null;
       if (!ref) r.why = 'no guided pace to compare';
       else {
         const s0 = sil - coach.t0 + 20, F = coach.log.filter(q => q.e >= s0 && q.phase === 'silence' && q.flame !== null && q.flame !== undefined).map(q => q.flame);
@@ -2392,27 +2450,35 @@ const Tinn = (() => {
   function rows() {
     if (!S || !S.result) return []; const r = S.result, P = load(), out = [], f = v => (v >= 0 ? '+' : '') + (100 * v).toFixed(0) + '%';
     const scored = P.hist.filter(h => h.raw !== null && h.raw !== undefined), z = zs(P.hist);
-    out.push(['Ringing (test)', `tried: ${name(r.arm)}${r.arm === 'none' ? '' : ` at ${S.levelDb.toFixed(0)} dB (${S.edge !== null ? `hearing edge ${S.edge.toFixed(0)} + ${SL_DB}` : `default ${DEF_DB}`} ${S.off >= 0 ? '+' : ''}${S.off})`} · ` + (r.raw === null ? `not scored (${r.why})` : `breathing in the silence ${f(r.drift)} vs the guided pace · varied ${(100 * r.cv).toFixed(0)}%${r.flame !== null ? ` · flame ${r.flame.toFixed(2)}` : ''} · score ${z(r.raw) >= 0 ? '+' : ''}${z(r.raw).toFixed(1)}`)]);
-    const A = S.after, St = stats(P.hist, A.arms.concat(['none'])).filter(s => s.n), Lo = stats(P.hist.filter(h => h.arm !== 'none'), OFFS, 'off').filter(s => s.n);
+    out.push(['Ringing (test)', `tried: ${name(r.arm)}${r.arm === 'est' ? ` ${(S.hz / 1000).toFixed(1)} kHz` : ''}${r.arm === 'none' ? '' : ` at ${S.levelDb.toFixed(0)} dB (${S.edge !== null ? `hearing edge ${S.edge.toFixed(0)} + ${SL_DB}` : `default ${DEF_DB}`} ${S.off >= 0 ? '+' : ''}${S.off})`} · ` + (r.raw === null ? `not scored (${r.why})` : `breathing in the silence ${f(r.drift)} vs ${r.ref === 'before the burst' ? 'just before the burst' : 'the guided pace'} · varied ${(100 * r.cv).toFixed(0)}%${r.flame !== null ? ` · flame ${r.flame.toFixed(2)}` : ''} · score ${z(r.raw) >= 0 ? '+' : ''}${z(r.raw).toFixed(1)}`)]);
+    if (r.arm !== 'none') out.push(['Breath-led (test)', `${modeName(S.mode)}${S.mode === 'glide' ? ` (${S.glides} breath-outs)` : ` (${S.sparks} in the burst${S.songSpark ? `, ${S.songSpark} lifting your song` : ''})`} · ` +
+      `${S.earn ? `calmer breathing earned ${S.earn} step${S.earn > 1 ? 's' : ''} quieter (−${EARN_DB * S.earn} dB)` : 'no quieter steps earned'} · ` +
+      (S.fade ? S.fade.long ? `faded out over a ${S.fade.Te} s breath-out` : 'faded out as the silence began (no long breath-out)' : 'no ending fade') ]);
+    const Mo = stats(P.hist.filter(h => h.mode), MODES, 'mode').filter(s => s.n);
+    if (Mo.length) out.push(['Breath-out learning', Mo.map(s => `${modeName(s.arm)} ${s.mu >= 0 ? '+' : ''}${s.mu.toFixed(1)} (${s.n})`).join(', ')]);
+    const A = S.after, St = stats(P.hist, A.arms.concat(['est', 'none'])).filter(s => s.n), Lo = stats(P.hist.filter(h => h.arm !== 'none'), OFFS, 'off').filter(s => s.n);
     out.push(['Pitch learning', `${scored.length} scored session${scored.length === 1 ? '' : 's'} · ${A.stage}${A.lead !== null && A.lead !== undefined ? ' · leading: ' + name(A.lead) : ''}` + (St.length ? ' · ' + St.map(s => `${name(s.arm)} ${s.mu >= 0 ? '+' : ''}${s.mu.toFixed(1)} (${s.n})`).join(', ') : '')]);
     if (Lo.length) out.push(['Loudness learning', Lo.map(s => `${s.arm >= 0 ? '+' : ''}${s.arm} dB ${s.mu >= 0 ? '+' : ''}${s.mu.toFixed(1)} (${s.n})`).join(', ')]);
     const ev = S.evAfter, E = S.edgeAfter || {};
     out.push(['Hearing edge (test)', `breath paused after ${pc(ev.pT)} of tones (${ev.nT}) vs ${pc(ev.pS)} of silent moments (${ev.nS}) – ${ev.ok ? 'clear difference: edges in use' : 'not clear yet: default level in use'} · ` +
       PROBE_HZ.map(hz => { const v = edgeOf(E, hz), e = E[hz]; return `${hz / 1000} kHz ${v !== null ? v.toFixed(0) + ' dB' : e ? '…' + (e.n || 0) : '–'}`; }).join(' · ')]);
+    const g = estimate(E, ev); out.push(['Pitch finder (test)', g ? `hearing drops about ${g.drop / 1000} kHz → ringing guessed near ${(g.hz / 1000).toFixed(1)} kHz (tried as its own pitch)` : 'no guess yet: the hiss sweeps 4–8 kHz until the faint tones show where hearing drops']);
     const cb = checkBest(); if (cb !== null) out.push(['1-minute check (compare)', `its best so far: ${name(cb)}`]);
     return out;
   }
   function csv(L) {
     if (!S) return; const r = S.result || {}, f3 = v => v === undefined || v === null ? '' : (+v).toFixed(3);
-    L.push('', '# ringing (tinnitus test): pitch tried, loudness (dB re 0.005 output at 50 cm), burst, score parts (drift = silence rate vs guided rate; raw = -drift - 0.5·cv + 0.5·flame)', 'what,value');
-    L.push(`pitch_tried,${S.arm}`, `stage,"${S.stage}"`, `level_db,${S.levelDb.toFixed(1)}`, `hearing_edge_db,${S.edge !== null ? S.edge.toFixed(1) : ''}`, `loudness_step_db,${S.off}`,
+    L.push('', '# ringing (tinnitus test): pitch tried, loudness (dB re 0.005 output at 50 cm), burst, score parts (drift = silence rate vs the rate just before the burst, else the guided rate; raw = -drift - 0.5·cv + 0.5·flame)', 'what,value');
+    L.push(`pitch_tried,${S.arm}`, `pitch_hz,${S.hz === 'sweep' ? '4000-8000 sweep' : S.hz}`, `breath_out_mode,${S.mode || ''}`, `earned_steps,${S.earn}`, `earned_at_s,"${S.earnLog.join(' ')}"`,
+      `end_fade,"${S.fade ? (S.fade.long ? 'breath-out ' : 'plain ') + S.fade.at + ' s, ' + S.fade.Te + ' s' : ''}"`, `glide_breaths,${S.glides}`, `sparkle_breaths,${S.sparks}`, `song_sparkle_breaths,${S.songSpark}`,
+      `score_compared_with,"${r.ref || ''}"`, `rate_before_burst,${f3(S.preRate)}`, `pitch_finder_guess_hz,${S.est ? S.est.hz : ''}`, `stage,"${S.stage}"`, `level_db,${S.levelDb.toFixed(1)}`, `hearing_edge_db,${S.edge !== null ? S.edge.toFixed(1) : ''}`, `loudness_step_db,${S.off}`,
       `edge_evidence,"tones ${pc(S.ev.pT)} of ${S.ev.nT} vs silent ${pc(S.ev.pS)} of ${S.ev.nS}${S.ev.z !== null ? ', z ' + S.ev.z.toFixed(1) : ''}"`, `burst_start_s,${S.burstOn ?? ''}`, `burst_end_s,${S.burstOff ?? ''}`,
       `drift,${f3(r.drift)}`, `cv,${f3(r.cv)}`, `flame_in_silence,${f3(r.flame)}`, `raw_score,${f3(r.raw)}`, `not_scored_because,"${r.why || ''}"`);
-    if (S.lvLog && S.lvLog.length) { L.push('', '# ringing tone level each second (dB, after ramp, calm fade and breath swell; burst 1 = relief burst)', 'time_s,level_db,burst'); for (const x of S.lvLog) L.push(x.join(',')); }
+    if (S.lvLog && S.lvLog.length) { L.push('', '# ringing tone level each second (dB, after ramp, calm fade and breath swell; burst 1 = relief burst; hz = hiss pitch now, glide included; out 1 = breath-out)', 'time_s,level_db,burst,hz,out'); for (const x of S.lvLog) L.push(x.join(',')); }
     if (S.probes.length) { L.push('', '# hearing-edge test moments (faint 1.2 s tones before the guide, every 3rd silent; pause_score = breath-signal steps 0.5–4 s after ÷ 3 s before; below 0.5 = paused)', 'time_s,hz,level_db,silent,dist_cm,rate_before,pause_score,moved,signal_after (dt:v ...)');
       for (const p of S.probes) L.push([p.e.toFixed(1), p.sham ? '' : p.hz, p.db ?? '', p.sham ? 1 : 0, p.dist ? p.dist.toFixed(0) : '', p.rate ? p.rate.toFixed(1) : '', p.score === null ? '' : p.score.toFixed(3), p.moved ? 1 : 0, '"' + p.post.map(q => q.dt.toFixed(2) + ':' + q.v.toFixed(4)).join(' ') + '"'].join(',')); }
   }
-  return { begin, off, step, finish, rows, csv, name, _test: { pick, arms, stats, zs, load, evidence, edgeOf, KEY } };
+  return { begin, off, step, finish, rows, csv, name, _test: { pick, arms, stats, zs, load, evidence, edgeOf, estimate, KEY, get S() { return S; } } };
 })();
 try { const v = localStorage.getItem('breathe.tinnOn'); if (v !== null) $('tinnOn').checked = v === '1'; } catch (e) { }
 $('tinnOn').addEventListener('change', () => { try { localStorage.setItem('breathe.tinnOn', $('tinnOn').checked ? '1' : '0'); } catch (e) { } });
