@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Split a recording</title>
+<script src="theme.js"></script>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --grid: #e6e6e6; --blue: #257de0; --red: #d03b2f; }
+  :root[data-theme=dark] { color-scheme: dark; --surface: #1b1e22; --bg: #111316; --text: #e4e7ea; --text2: #9aa4ae; --grid: #2a2f35; --blue: #5aa2f0; --red: #ff7b72; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 10px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 760px; }
+  h1 { font-size: 18px; margin: 4px 0 6px; }
+  .muted { color: var(--text2); font-size: 13px; }
+  .box { background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  button { font-size: 15px; padding: 7px 12px; border: 1px solid var(--gray, #8a8a8a); border-radius: 6px; background: var(--surface); color: var(--text); margin: 4px 4px 0 0; }
+  #err { color: var(--red); }
+</style>
+</head>
+<body>
+<h1>Split a recording into parts under 30 MB</h1>
+<div class="muted">For a Breathe recording (WAV) that is too big to upload. Pick it, and this page saves its audio in parts of 4.5 minutes
+(about 26 MB each) plus one <i>info</i> file with the session's telemetry and CSV. Everything happens on this phone; nothing is uploaded.
+Send all the files: the replay joins them back up. Works best in Chrome (it may ask once to allow several downloads).</div>
+<div class="box">
+  <input type="file" id="file" accept="audio/wav,audio/x-wav,.wav">
+  <div id="out" style="margin-top:8px"></div><div id="err"></div>
+</div>
+<script>
+'use strict';
+const PART_S = 270, $ = id => document.getElementById(id);
+function readWav(buf) {   // the raw 16-bit samples (not re-encoded) and the JSON metadata the app writes in LIST/INFO/ICMT
+  const v = new DataView(buf), tag = o => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (v.byteLength < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('this is not a WAV file');
+  let o = 12, fmt = null, data = null, meta = {};
+  while (o + 8 <= v.byteLength) {
+    const id = tag(o), n = v.getUint32(o + 4, true), b = o + 8;
+    if (id === 'fmt ') fmt = { ch: v.getUint16(b + 2, true), fs: v.getUint32(b + 4, true), bits: v.getUint16(b + 14, true) };
+    else if (id === 'data') data = { off: b, len: Math.min(n, v.byteLength - b) };
+    else if (id === 'LIST' && tag(b) === 'INFO') {
+      for (let p = b + 4; p + 8 <= Math.min(b + n, v.byteLength);) { const sid = tag(p), sn = v.getUint32(p + 4, true);
+        if (sid === 'ICMT') { try { meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, p + 8, Math.min(sn, v.byteLength - p - 8))).replace(/\0+$/, '').trim()); } catch (e) { } }
+        p += 8 + sn + (sn & 1); }
+    }
+    o = b + n + (n & 1);
+  }
+  if (!fmt || !data) throw new Error('no audio in this file');
+  if (fmt.bits !== 16 || fmt.ch !== 1) throw new Error('expected 16-bit mono audio (a Breathe recording)');
+  return { fs: fmt.fs, pcm: new Uint8Array(buf, data.off, data.len - (data.len & 1)), meta };
+}
+function wavBytes(pcm, fs, meta) {
+  let mj = JSON.stringify(meta); if (mj.length % 2) mj += ' ';
+  const mb = new TextEncoder().encode(mj); const pad = mb.length & 1, listLen = 4 + 8 + mb.length + pad, buf = new ArrayBuffer(44 + pcm.length + 8 + listLen), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, buf.byteLength - 8, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, fs, true); v.setUint32(28, fs * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, pcm.length, true);
+  new Uint8Array(buf, 44, pcm.length).set(pcm);
+  const o = 44 + pcm.length; str(o, 'LIST'); v.setUint32(o + 4, listLen, true); str(o + 8, 'INFO'); str(o + 12, 'ICMT'); v.setUint32(o + 16, mb.length + pad, true); new Uint8Array(buf, o + 20, mb.length).set(mb);
+  return buf;
+}
+const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
+$('file').onchange = async () => {
+  $('out').textContent = ''; $('err').textContent = ''; const f = $('file').files[0]; if (!f) return;
+  try {
+    $('out').textContent = 'Reading…';
+    const W = readWav(await f.arrayBuffer()), frames = W.pcm.length / 2, P = PART_S * W.fs, n = Math.max(1, Math.ceil(frames / P));
+    const stem = f.name.replace(/\.wav$/i, ''), m0 = W.meta || {}, F0 = m0.startFrame || 0, marks = m0.beepsAtSample || [];
+    const { telemetry, csv, beepsAtSample, ...base } = m0;   // the big parts go in the info file; each audio part keeps the small settings
+    const lines = [];
+    save(new Blob([JSON.stringify({ ...base, session: stem, startFrame: F0, beepsAtSample: marks, ...(telemetry ? { telemetry } : {}), ...(csv ? { csv } : {}) })], { type: 'application/json' }), `${stem}_info.json`);
+    lines.push(`${stem}_info.json${telemetry ? ' (telemetry and CSV)' : ' (this recording has no telemetry: saved before 14 Dec)'}`);
+    for (let i = 0; i < n; i++) {
+      const a = i * P, b = Math.min(frames, a + P), meta = { ...base, session: stem, part: i + 1, parts: n, startFrame: F0 + a, beepsAtSample: marks.filter(F => F >= a && F < b - 1000).map(F => F - a) };
+      const nm = `${stem}_part${i + 1}of${n}.wav`; save(new Blob([wavBytes(W.pcm.subarray(2 * a, 2 * b), W.fs, meta)], { type: 'audio/wav' }), nm);
+      lines.push(`${nm} – ${((b - a) / W.fs / 60).toFixed(1)} min, ${(((b - a) * 2) / 1e6).toFixed(0)} MB`);
+      await new Promise(r => setTimeout(r, 700));   // browsers drop downloads that come too close together
+    }
+    $('out').innerHTML = `Saved ${n + 1} files to Downloads:<br>` + lines.map(s => '• ' + s).join('<br>') + '<br><span class="muted">Send all of them.</span>';
+  } catch (e) { $('out').textContent = ''; $('err').textContent = 'Could not split it: ' + e.message; }
+};
+</script>
+</body>
+</html>

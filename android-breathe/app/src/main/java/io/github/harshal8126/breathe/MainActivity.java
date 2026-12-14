@@ -301,6 +301,19 @@ public class MainActivity extends Activity {
             } catch (Exception e) { return "Could not save the recording: " + e.getMessage(); }
         }
 
+        /** How many seconds of this session the app has kept (0 = none), so the page can save it in parts. */
+        @JavascriptInterface public double sessionSeconds() { return sonar.sessionFrames() / (double) SonarAudio.FS; }
+
+        /** Saves seconds [fromSec, fromSec + secs) of the session's raw mic audio as a WAV in Downloads – a part of a long session, small enough to upload. */
+        @JavascriptInterface public String saveWavPart(String metaJson, String name, double fromSec, double secs) {
+            try {
+                if (sonar.sessionFrames() == 0) return "Nothing recorded yet.";
+                final long[] n = {0};
+                String r = saveStream(name, "audio/wav", os -> n[0] = sonar.wavRange(metaJson, os, Math.round(fromSec * SonarAudio.FS), Math.round(secs * SonarAudio.FS)));
+                return r + String.format(java.util.Locale.US, " (%.0f s)", n[0] / (double) SonarAudio.FS);
+            } catch (Exception e) { return "Could not save the recording: " + e.getMessage(); }
+        }
+
         /** Saves a text file to Downloads (Android 10+), or offers to share it on older phones. */
         @JavascriptInterface public String saveText(String name, String text) {
             try {

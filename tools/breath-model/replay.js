@@ -4,23 +4,33 @@
 // same sonar engine (sonar.html) and coach (breathe.html) with the same inputs in the same order, then checks that the coach ends
 // where the app ended (per-second log, breaths, movements).
 //
-//   node replay.js rec.wav                  replay and check; prints the movements with their reasons and the breath-vs-noise trace
+//   node replay.js rec.wav                  replay and check (a session saved in parts: node replay.js stem_info.json stem_part*.wav); prints the movements with their reasons and the breath-vs-noise trace
 //   node replay.js rec.wav --dump out.json  also write the replayed coach's logs (per second, per beep, movements, events)
 //   node replay.js rec.wav --at <commit>    use breathe.html / sonar.html / models from that git commit (default: the one that matches)
 //   node replay.js rec.wav --csv out.csv    write the CSV the app showed (saved inside the WAV)
 // Experiments: change Coach CFG values with env CFG='{"fadeSlip":false}' – the check then shows where the result changes.
 const fs_ = require('fs'), path = require('path'), { execSync } = require('child_process'), REPO = path.join(__dirname, '../../');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
-if (!args[0]) { console.log('usage: node replay.js rec.wav [--dump out.json] [--at commit] [--csv out.csv]'); process.exit(1); }
+const files = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
+if (!files.length) { console.log('usage: node replay.js rec.wav | stem_info.json stem_part*.wav  [--dump out.json] [--at commit] [--csv out.csv]'); process.exit(1); }
 const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
 const fileAt = (commit, f) => commit ? execSync(`git -C "${REPO}" show ${commit}:${f}`, { encoding: 'utf8', maxBuffer: 64 << 20 }) : fs_.readFileSync(REPO + f, 'utf8');
 const block = (html, id) => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`)); return m ? m[1] : null; };
 // the page hashes the coach block as the element's text (between the tags) and the engine block as the regex match: the same text
 const hashesAt = c => { try { return { coach: fnv(block(fileAt(c, 'breathe.html'), 'coach')), core: fnv(block(fileAt(c, 'sonar.html'), 'core')) }; } catch (e) { return null; } };
 
-const buf = fs_.readFileSync(args[0]), ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 let Sonar = (() => { const mod = { exports: {} }; new Function('module', block(fileAt(null, 'sonar.html'), 'core'))(mod); return mod.exports; })();
-const W = Sonar.parseWav(ab), meta = W.meta || {}, T = meta.telemetry;
+// one WAV with everything, or an info file (telemetry + CSV) and the audio in parts (each part's startFrame says where it goes)
+let infoMeta = null; const parts = [];
+for (const f of files) {
+  if (/\.json$/i.test(f)) { infoMeta = JSON.parse(fs_.readFileSync(f, 'utf8')); continue; }
+  const buf = fs_.readFileSync(f), W = Sonar.parseWav(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)), m = W.meta || {};
+  parts.push({ F0: m.startFrame || 0, x: W.x, fs: W.fs, m });
+}
+let meta = infoMeta || (parts.find(p => p.m.telemetry) || parts[0] || {}).m;
+if (!parts.length) { console.log('no audio given'); process.exit(1); }
+parts.sort((a, b) => a.F0 - b.F0); meta = meta || {}; const T = meta.telemetry;
+for (let i = 1; i < parts.length; i++) if (parts[i].F0 !== parts[i - 1].F0 + parts[i - 1].x.length) console.log(`WARNING: the parts don't join up at frame ${parts[i].F0} – a part may be missing`);
 if (opt('--csv')) { if (!meta.csv) { console.log('no CSV in this recording'); process.exit(1); } fs_.writeFileSync(opt('--csv'), meta.csv); console.log('wrote', opt('--csv')); }
 if (!T) { console.log('This recording has no telemetry (saved before 14 Dec 2026, or a calibration WAV from an older page). Use wav_rates.js for it.'); process.exit(1); }
 
@@ -43,8 +53,8 @@ if (process.env.CFG) { Object.assign(CoachM.CFG, JSON.parse(process.env.CFG)); c
 const model = (f, want) => { if (!want) return null; try { const t = fileAt(at, f); if (fnv(t) !== want) console.log(`WARNING: ${f} differs from the one the app used`); return CoachM.mlLoad(JSON.parse(t)); } catch (e) { return null; } };
 
 // the audio: WAV sample i is mic frame startFrame + i (the app's int16 samples, read as the page reads them)
-const x0 = W.x || W.data || W.samples, F0 = meta.startFrame || 0, scale = T.native ? 1 : 32768 / 32767;   // parseWav reads v/32768, as the app page does; the browser stored round(x·32767)
-const audio = (f, n) => { const out = new Float32Array(n); for (let i = 0; i < n; i++) { const j = f - F0 + i; out[i] = j >= 0 && j < x0.length ? x0[j] * scale : 0; } return out; };
+const scale = T.native ? 1 : 32768 / 32767, nFrames = parts.reduce((a, p) => a + p.x.length, 0);   // parseWav reads v/32768, as the app page does; the browser stored round(x·32767)
+const audio = (f, n) => { const out = new Float32Array(n); for (const p of parts) { const a = Math.max(f, p.F0), b = Math.min(f + n, p.F0 + p.x.length); for (let g = a; g < b; g++) out[g - f] = p.x[g - p.F0] * scale; } return out; };
 
 const L = T.live, live = new Sonar.Live({ fs: L.fs, f0: L.f0, f1: L.f1, every: L.every, maxRange: L.maxRange, gapM: L.gapM, mode: L.mode, alt: L.alt });
 const coach = new CoachM.Coach(T.coach); coach.mlModel = model('breath-model.json', T.models.ml); coach.phModel = model('breath-phase.json', T.models.ph); coach.usualRate = T.usualRate;
@@ -67,7 +77,7 @@ T.ev.forEach((e, i) => {
 });
 if (T.check && !checked) checked = check();
 
-console.log(`session ${T.startedAt} · ${T.native ? 'app ' + (T.app || '') : 'browser'} · ${L.mode} mode · beep every ${L.every.toFixed(3)} s · ${(x0.length / L.fs).toFixed(0)} s of audio · ${T.ev.length} inputs, ${T.motion.length} motion readings${T.cut ? ' · TELEMETRY CUT SHORT' : ''} · replayed in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+console.log(`session ${T.startedAt} · ${T.native ? 'app ' + (T.app || '') : 'browser'} · ${L.mode} mode · beep every ${L.every.toFixed(3)} s · ${(nFrames / L.fs).toFixed(0)} s of audio in ${parts.length} part${parts.length > 1 ? 's' : ''} · ${T.ev.length} inputs, ${T.motion.length} motion readings${T.cut ? ' · TELEMETRY CUT SHORT' : ''} · replayed in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 if (checked) {
   const ok = checked.same === checked.rows && checked.replayRows === checked.rows;
   console.log(ok ? `MATCH: all ${checked.rows} seconds of the coach's log are the same as in the app; breaths ${checked.breaths[1]}, movements ${checked.moves[1]}`

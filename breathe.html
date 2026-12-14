@@ -2224,27 +2224,43 @@ function makeWav(x, fs, meta) {   // 16-bit mono WAV; meta as JSON in a LIST/INF
 }
 const APK_URL = 'https://github.com/Harshal8126/harshal8126.github.io/releases/download/breathe-app/breathe.apk';
 const wholeRec = () => !CONTACT;   // every sonar session is saved whole, with its telemetry, so it can be replayed
+const PART_S = 270;   // a part of a saved session: 4.5 min of 48 kHz audio ≈ 26 MB, under the 30 MB most chats and mail take
 function saveRecording(sec) {
   if (!live) return 'Nothing recorded yet.';
   if (CONTACT) return 'Contact mode uses no sound, so there is no recording – the CSV has the motion-sensor data.';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-'), name = `breathe_rec_${stamp}.wav`;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-'), stem = `breathe_rec_${stamp}`, name = `${stem}.wav`;
   const meta = { source: 'Breathe with sound', band: sessBand, chirpMs: 10, every: live.every, beepEvery: live.E, ...(live.alt === 2 ? { alt: 2 } : {}), mode: live.mode, maxRange: live.maxRange, savedAt: new Date().toISOString(),
     ...(CALIB ? { test: RHYTHM ? 'rhythm' : 'calibration', plan: CAL_PLAN } : {}) };
-  if (tel) { if (!tel.check || tel.check.atEv !== tel.ev.length) telCheck(); meta.telemetry = tel; try { meta.csv = makeCsv().join('\n'); } catch (e) { meta.csvError = e.message; } }   // everything for the replay, and what the app showed
+  // a whole session is saved as its telemetry (…_info.json: every input the coach got, the settings and the CSV) and its audio in parts under 30 MB
+  const info = tel && wholeRec() ? (() => { if (!tel.check || tel.check.atEv !== tel.ev.length) telCheck(); const o = { ...meta, session: stem, telemetry: tel }; try { o.csv = makeCsv().join('\n'); } catch (e) { o.csvError = e.message; } return o; })() : null;
+  const partMeta = (i, n) => ({ ...meta, session: stem, part: i + 1, parts: n });
   if (NATIVE) {
     try {
       meta.startFrame = 0;   // the app's recording starts at mic frame 0
-      if (wholeRec() && typeof NativeSonar.saveWavAll === 'function') return NativeSonar.saveWavAll(JSON.stringify(meta), name);
+      if (info && typeof NativeSonar.saveWavPart === 'function' && typeof NativeSonar.sessionSeconds === 'function') {
+        const total = NativeSonar.sessionSeconds(); if (!(total > 0)) return 'Nothing recorded yet.';
+        const n = Math.max(1, Math.ceil(total / PART_S)), out = [NativeSonar.saveText(`${stem}_info.json`, JSON.stringify(info))];
+        for (let i = 0; i < n; i++) out.push(NativeSonar.saveWavPart(JSON.stringify(partMeta(i, n)), n > 1 ? `${stem}_part${i + 1}of${n}.wav` : name, i * PART_S, PART_S));
+        return `${out.join(' · ')}. Send all ${n + 1} files (each under 30 MB) for a full replay.`;
+      }
+      if (info) Object.assign(meta, { telemetry: info.telemetry, csv: info.csv });   // an older app: one whole file (may be over 30 MB)
+      if (wholeRec() && typeof NativeSonar.saveWavAll === 'function') return NativeSonar.saveWavAll(JSON.stringify(meta), name) + (info ? ' This app saves one big file; install the new one to save it in parts under 30 MB: ' + APK_URL : '');
       const r = NativeSonar.saveWav(wholeRec() ? 180 : sec, JSON.stringify(meta), name);
       return wholeRec() ? r + ' Only the last 3 minutes: this app is an older build. Install the new one to save whole sessions: ' + APK_URL : r;
     } catch (e) { return 'The app could not save it (update the app?): ' + e.message; }
   }
   if (!recRing || !recEnd) return 'Nothing recorded yet.';
-  const N = recRing.length, n = Math.min(wholeRec() ? recEnd : Math.round(sec * recFs), recEnd, N), start = recEnd - n, x = new Int16Array(n);
-  for (let i = 0; i < n; i++) x[i] = recRing[(start + i) % N];
-  meta.beepsAtSample = recMarks.filter(F => F >= start && F < recEnd - 1000).map(F => F - start); meta.startFrame = start;
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([makeWav(x, recFs, meta)], { type: 'audio/wav' })); a.download = name; a.click();
-  return `Saved ${name} (${(n / recFs).toFixed(0)} s, ${meta.beepsAtSample.length} beeps) – open it in the Sonar inspector.`;
+  const N = recRing.length, len = Math.min(wholeRec() ? recEnd : Math.round(sec * recFs), recEnd, N), start = recEnd - len;
+  const download = (blob, nm) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nm; a.click(); };
+  const P = info ? Math.round(PART_S * recFs) : len, n = Math.max(1, Math.ceil(len / P)); let beeps = 0;
+  if (info) download(new Blob([JSON.stringify(info)], { type: 'application/json' }), `${stem}_info.json`);
+  for (let i = 0; i < n; i++) {
+    const a = start + i * P, b = Math.min(start + len, a + P), x = new Int16Array(b - a); for (let j = 0; j < x.length; j++) x[j] = recRing[(a + j) % N];
+    const m = info ? partMeta(i, n) : { ...meta }; m.beepsAtSample = recMarks.filter(F => F >= a && F < b - 1000).map(F => F - a); m.startFrame = a; beeps += m.beepsAtSample.length;
+    download(new Blob([makeWav(x, recFs, m)], { type: 'audio/wav' }), n > 1 ? `${stem}_part${i + 1}of${n}.wav` : name);
+  }
+  return info ? `Saved ${stem}: info + ${n} audio part${n > 1 ? 's' : ''} (${(len / recFs).toFixed(0)} s, ${beeps} beeps). Send all ${n + 1} files for a full replay.`
+    : `Saved ${name} (${(len / recFs).toFixed(0)} s, ${beeps} beeps) – open it in the Sonar inspector.`;
 }
 
 // ---------- press-and-hold buttons ----------

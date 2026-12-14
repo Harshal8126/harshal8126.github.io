@@ -208,17 +208,22 @@ final class SonarAudio {
     long sessionFrames() { synchronized (ringLock) { return sessFile == null ? 0 : sessFrames; } }
 
     /** The whole session (from the file, streamed – it can be 10+ minutes) as a 16-bit WAV with every beep position, like wav(). Returns the frames written. */
-    long wavAll(String metaJson, OutputStream os) throws Exception {
+    long wavAll(String metaJson, OutputStream os) throws Exception { return wavRange(metaJson, os, 0, Long.MAX_VALUE); }
+
+    /** Part of the session: frames [from, from + count) as a WAV (beep positions relative to the part, startFrame = from), so a long session
+     *  can be saved in pieces small enough to upload. Returns the frames written. */
+    long wavRange(String metaJson, OutputStream os, long from, long count) throws Exception {
         long n; File f; List<Long> ms = new ArrayList<>();
         synchronized (ringLock) {
             if (sessFile == null || sessFrames == 0) return 0;
             if (sessOut != null) sessOut.flush();
-            n = sessFrames; f = sessFile;
-            for (long F : allMarks) if (F < n - 1000) ms.add(F);
+            from = Math.max(0, Math.min(from, sessFrames)); n = Math.min(count, sessFrames - from); f = sessFile;
+            if (n <= 0) return 0;
+            for (long F : allMarks) if (F >= from && F < from + n - 1000) ms.add(F - from);
         }
         JSONObject m = new JSONObject(metaJson == null || metaJson.isEmpty() ? "{}" : metaJson);
         JSONArray arr = new JSONArray(); for (long v : ms) arr.put(v);
-        m.put("beepsAtSample", arr); m.put("app", "Breathe"); m.put("micSource", recSourceName); m.put("beepInterval", E); m.put("routes", routes()); m.put("whole", true);
+        m.put("beepsAtSample", arr); m.put("app", "Breathe"); m.put("micSource", recSourceName); m.put("beepInterval", E); m.put("routes", routes()); m.put("whole", from == 0 && n == sessFrames); m.put("startFrame", from);
         byte[] mb0 = m.toString().getBytes(StandardCharsets.UTF_8), mb = mb0;
         if (mb0.length % 2 == 1) { mb = new byte[mb0.length + 1]; System.arraycopy(mb0, 0, mb, 0, mb0.length); mb[mb0.length] = ' '; }
         long dataLen = 2 * n; int listLen = 4 + 8 + mb.length;
@@ -229,6 +234,7 @@ final class SonarAudio {
         os.write(h.array());
         byte[] cp = new byte[1 << 16]; long left = dataLen;
         try (InputStream in = new FileInputStream(f)) {
+            long skip = 2 * from; while (skip > 0) { long k = in.skip(skip); if (k <= 0) break; skip -= k; }
             while (left > 0) { int r = in.read(cp, 0, (int) Math.min(cp.length, left)); if (r < 0) break; os.write(cp, 0, r); left -= r; }
         }
         while (left > 0) { int z = (int) Math.min(cp.length, left); java.util.Arrays.fill(cp, 0, z, (byte) 0); os.write(cp, 0, z); left -= z; }   // never short: the header promised dataLen

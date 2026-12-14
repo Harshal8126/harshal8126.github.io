@@ -172,3 +172,6 @@ where the coach ended. `node replay.js rec.wav` finds the commit that ran the se
 MATCH when every second of the coach's log comes out the same, then lists each counted movement with its reason. `CFG='{"fadeSlip":false}'`
 replays with a setting changed, `--dump out.json` writes the replayed logs, `--csv out.csv` writes the CSV saved inside the WAV.
 Checked on a simulated 90 s session (app path, fast beeps, one real movement): MATCH on all 90 seconds.
+The app saves it as `…_info.json` (telemetry + CSV) and audio parts of 4.5 min (about 26 MB, under 30 MB upload limits); a big WAV
+saved before that can be cut the same way with `split.html`. Replay the parts with `node replay.js stem_info.json stem_part*.wav`
+(checked: the split 90 s session still matches; a missing part is reported).
