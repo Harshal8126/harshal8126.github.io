@@ -2837,7 +2837,9 @@ function step() {
   const left = Math.max(0, coach.L - e), mm = Math.floor(left / 60), ss = Math.floor(left % 60);
   let d = `${mm}:${String(ss).padStart(2, '0')} left`;
   if (st.phase === 'guiding' && st.pacerRate) d += ` · guide ${st.pacerRate.toFixed(1)}/min`;
-  if (st.lastRate && st.phase !== 'opening') d += ` · you ${st.lastRate.toFixed(1)}/min`;
+  // "you" = the same steady reading as the top of the screen (rhythm of the last 15–40 s); the last single breath only when that has none,
+  // and labelled as such: one breath jumps around (14 Dec: 9.6 → 25.8 → 37/min a few breaths apart while the rhythm read 13) and was kept 25 s
+  if (st.phase !== 'opening') { if (st.rateNow) d += ` · you ${st.rateNow.toFixed(1)}/min`; else if (st.lastRate && st.sinceBreath !== null && st.sinceBreath < 10) d += ` · last breath ${st.lastRate.toFixed(1)}/min`; }
   if (deafSince !== null) d += '\nthe phone can’t hear its own sonar';
   else if (!st.locked && e > coach.openS) d += '\nlooking for your breathing…';
   $('detail').textContent = d;
