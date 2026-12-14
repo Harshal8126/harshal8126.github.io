@@ -23,6 +23,7 @@ import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -48,6 +49,8 @@ public class MainActivity extends Activity {
     PulseCam pulse;   // pulse check: fingertip on the back camera, torch on
     TextToSpeech tts; volatile boolean ttsReady = false;   // spoken prompts (e.g. "I can't find your breathing – bring the phone closer")
     final Handler ui = new Handler(Looper.getMainLooper());
+    ValueCallback<Uri[]> filePick;   // the page's <input type="file"> (e.g. "My song"): Android's own file picker, its choice handed back to the page
+    static final int PICK_FILE = 7;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -75,6 +78,20 @@ public class MainActivity extends Activity {
                     if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
                 });
             }
+            // without this a WebView ignores taps on <input type="file">: open the system picker (no storage permission needed)
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (filePick != null) filePick.onReceiveValue(null);
+                filePick = cb;
+                String[] types = p.getAcceptTypes();
+                String mime = types != null && types.length > 0 && types[0] != null && !types[0].isEmpty() && !types[0].startsWith(".") ? types[0] : "*/*";
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType(mime);
+                if (!"*/*".equals(mime) && mime.startsWith("audio/")) i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/ogg"});
+                try { startActivityForResult(Intent.createChooser(i, "Choose a song"), PICK_FILE); }
+                catch (Exception e) { filePick = null; cb.onReceiveValue(null); return false; }
+                return true;
+            }
         });
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -96,6 +113,16 @@ public class MainActivity extends Activity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
         tts = new TextToSpeech(this, st -> ttsReady = st == TextToSpeech.SUCCESS);
+    }
+
+    @Override
+    protected void onActivityResult(int code, int res, Intent data) {
+        if (code == PICK_FILE) {
+            if (filePick != null) filePick.onReceiveValue(res == RESULT_OK && data != null && data.getData() != null ? new Uri[]{data.getData()} : null);
+            filePick = null;
+            return;
+        }
+        super.onActivityResult(code, res, data);
     }
 
     @Override
