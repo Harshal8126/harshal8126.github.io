@@ -244,8 +244,9 @@ const CFG = {
   groupKeepR: 0.15,   // calm breathing turns shallow as the body stills (Harshal, 12 Dec), and the fit falls with it though the rhythm is the same
   fadeFollow: true,
   bodyMove: true,    // echoes 6–25 cm beyond the followed one moving on their own (head, shoulders) = movement (see _bodyMove)
+  fadeHold: true,   // in a fade (≥ 8 dB down) a step over 2× the usual clean step is held through, not added to the curve
   faceKeep: true,   // far-only movement with a steady chest echo = small face movement: logged, breaths kept
-  faceSwingX: 2.5,  // …unless the chest curve swung this many times its usual 2 s range (a head nod)
+  faceSwingX: 4,    // …unless the chest curve swung this many times its usual 2 s range (a head nod read as a sigh 4× a breath on 9 Dec; a real sigh swings 2–3×)
   bodyMoveDb: 6,     // dB above their own last 30 s
   fadeSlip: true,    // a jump while the echo has faded ≥ 8 dB is its phase spinning in the noise, not a movement (14 Dec)
   quietHop: true,    // a ≤ 2.5 cm hop of the followed echo at the same strength is a quiet re-centre, not a shift (14 Dec)
@@ -669,7 +670,11 @@ class Coach {
     const mRef = this.mags.length >= 25 ? med(this.mags.map(x => x.m)) : null;
     if (CFG.fadeSlip && mRef !== null && mag < 0.4 * mRef) this.dipUntil = res.t + Math.max(0.12, 3 * (live.every || 0.04));   // ≥ 8 dB down: this beep and the next ~3
     const dip = res.t < (this.dipUntil ?? -1e9), deep = CFG.fadeSlip && mRef !== null && mag < 0.25 * mRef;
-    const jumpRaw = Math.abs(step) > jumpThr, slip = (jumpRaw && dip) || (deep && !jumpRaw), jumped = jumpRaw && !slip;
+    // 14 Dec, 7:21 PM: after straightening up the chest echo faded ~10 dB every few seconds and its phase spun at 0.2–0.8 mm a beep there
+    // (5–20 mm/s, 50× a breath) – small steps each, under the jump limit, yet 1–2 mm in all, so the curve stepped and read as moving for 9 s.
+    // In a fade, a step over twice the usual clean step is held through too.
+    const fadeSpin = CFG.fadeHold && dip && p90 > 0 && Math.abs(step) > 2 * p90;
+    const jumpRaw = Math.abs(step) > jumpThr, slip = (jumpRaw && dip) || (deep && !jumpRaw) || (fadeSpin && !jumpRaw), jumped = jumpRaw && !slip;
     if (!jumpRaw && !slip) { this.cleanSteps.push(Math.abs(step)); if (this.cleanSteps.length > nB(150)) this.cleanSteps.shift(); }
     this.dRep += jumped || slip ? 0 : step;
     if (slip) this.slipN = (this.slipN || 0) + 1;
@@ -695,7 +700,7 @@ class Coach {
     if (CFG.group && live.mode === 'near') { const g = this._groupStep(res, live, k, step, jumped || slip, busy, lmm, k2mm); gStep = g.step; gN = g.n; if (g.carried) { eBusy = false; eBig = false; } }
     let refS = 0; if (CFG.refSub && live.mode === 'near') { refS = this._refStep(res, live, k, gStep, !jumped && !slip && !busy, lmm, k2mm); gStep -= refS; }
     this.dGrp += gStep; this.grpN = gN; this.refCum = (this.refCum || 0) + refS;
-    if (jumped || slip || busy || shift) this.chestOddT = res.t;
+    if (jumped || busy || shift) this.chestOddT = res.t;   // not a slip: a one-beep dropout is the echo fading, not the chest moving
     if (CFG.bodyMove && live.mode === 'near') { this._bodyMove(res, live, k); if (this.bodyMoving) { if (this._chestStirred(res.t)) { eBig = true; this.faceNow = false; this._farEv(res.t, true); } else { if (!this.faceNow) this._farEv(res.t, false); this.faceNow = true; } } else this.faceNow = false; }
     const dbNow = 20 * Math.log10(mag + 1e-12);
     this.moveWhy = jumped ? { kind: 'jump', text: `the echo jumped ${Math.abs(step).toFixed(1)} mm in one beep (limit ${jumpThr.toFixed(1)})` }
@@ -773,14 +778,21 @@ class Coach {
     if (this.bodyMoving && !was) this.farStart = res.t;
   }
   // a movement seen only beyond the chest (face, jaw, a small head turn) leaves the chest echo steady, so the breaths stay (14 Dec, 5:18 PM:
-  // all 9 'movements' were 11–25 cm beyond a still chest echo). It counts only when the chest echo stirred too in the last 2 s: a jump, a
-  // slip, movement over the limit, a strength shift or a hop – or it swung more than twice a usual breath (the 9 Dec head nods read as sighs).
+  // all 9 'movements' were 11–25 cm beyond a still chest echo). It counts only when the chest echo stirred too in the last 2 s: a jump,
+  // movement over the limit, a strength shift or a hop – or it swung more than twice a usual breath (the 9 Dec head nods read as sighs).
   _chestStirred(t) {
     this.stirWhy = ''; if (!CFG.faceKeep) return true;
-    if (t - (this.chestOddT ?? -1e9) <= 2) { this.stirWhy = 'your chest echo was disturbed too (a jump, a dropout or fast movement)'; return true; }
+    if (t - (this.chestOddT ?? -1e9) <= 2) { this.stirWhy = 'your chest echo was disturbed too (a jump, a strength shift or fast movement)'; return true; }
     // the swing: the chest curve's range over the last 2 s against its usual 2 s range over the 30 s before (a still chest's curve wanders
-    // ~2× a breath's depth in 2 s with drift and noise, so it is compared with itself, not with the depth)
-    const L = this.beepLog, rng = (a, b) => { let lo = Infinity, hi = -Infinity, n = 0; for (let i = L.length - 1; i >= 0 && L[i].t > a; i--) if (L[i].t <= b) { const v = CFG.group ? L[i].g : L[i].rep; if (v < lo) lo = v; if (v > hi) hi = v; n++; } return n >= 3 ? hi - lo : null; };
+    // ~2× a breath's depth in 2 s with drift and noise, so it is compared with itself, not with the depth). Beeps where the echo faded
+    // (≥ 8 dB under the window's median, and the 2 beeps either side) are left out, steps across them too: after a posture change the chest
+    // echo can share its distance with a still echo, dip every few seconds and wobble there – 14 Dec, 7:21 PM: still after straightening up,
+    // yet 'moving' for 9 s on those wobbles.
+    const L = this.beepLog, rng = (a, b) => {
+      let i0 = L.length; while (i0 > 0 && L[i0 - 1].t > a) i0--; const W = []; for (let i = i0; i < L.length && L[i].t <= b; i++) W.push(L[i]); if (W.length < 3) return null;
+      const mdb = med(W.map(x => x.db)), bad = W.map(x => x.slip || x.db < mdb - 8), near = i => { for (let j = Math.max(0, i - 2); j <= Math.min(W.length - 1, i + 2); j++) if (bad[j]) return true; return false; };
+      let c = 0, lo = 0, hi = 0, n = 0; for (let i = 1; i < W.length; i++) { if (near(i) || near(i - 1)) continue; c += (CFG.group ? W[i].g - W[i - 1].g : W[i].rep - W[i - 1].rep); if (c < lo) lo = c; if (c > hi) hi = c; n++; }
+      return n >= 3 ? hi - lo : null; };
     const now = rng(t - 2, t), U = []; for (let e = t - 2; e > t - 32; e -= 2) { const r = rng(e - 2, e); if (r !== null) U.push(r); }
     if (now === null || U.length < 8) return true;   // not enough history yet: count it, as before
     const x = now / Math.max(med(U), 1e-9); this.stirWhy = `your chest curve swung ${x.toFixed(1)}× its usual range too`; return x > CFG.faceSwingX;
