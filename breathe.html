@@ -33,6 +33,8 @@
   #session { display: none; position: fixed; inset: 0; background: #05080d; color: #8aa0b4; z-index: 10; }
   #orb { position: absolute; left: 50%; top: 42%; width: 60vmin; height: 60vmin; margin: -30vmin 0 0 -30vmin; border-radius: 50%;
          background: radial-gradient(circle, rgba(120,170,220,0.55) 0%, rgba(60,110,170,0.25) 45%, rgba(20,40,70,0) 70%); transform: scale(0.4); transition: transform 0.12s linear; }
+  #pond { display: none; position: absolute; left: 50%; top: 42%; width: 88vmin; height: 88vmin; margin: -44vmin 0 0 -44vmin; }
+  #session.withLive #pond { top: 62%; width: 50vmin; height: 50vmin; margin: -25vmin 0 0 -25vmin; }
   #phase { position: absolute; left: 0; right: 0; top: 74%; text-align: center; font-size: 17px; color: #a9bccd; }
   #detail { position: absolute; left: 0; right: 0; top: calc(74% + 28px); text-align: center; font-size: 13px; color: #5d7184; white-space: pre-line; }
   #stopHold { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); background: transparent; color: #5d7184; border: 1px solid #2a3a4a; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -87,6 +89,7 @@
       <label>Voice prompts <select id="voice"><option value="en" selected>English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option><option value="off">Chime only</option></select></label>
     </div>
     <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="showLive" checked> show live breathing on the session screen – rate every second and the breath wave (for testing)</label>
+    <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="pondOn"> pond ripples on the session screen (test) – a drop falls at the top of each breath in and its ring spreads while you breathe out; even breaths nest, uneven ones cross, moving ruffles the water, and in the silent ending it goes still and a moon appears. Picture only.</label>
     <label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0 4px;font-size:14px;cursor:pointer"><input type="checkbox" id="tinnOn" style="margin-top:3px">
       <span><b>Ringing in my ears</b> (test) – a soft pulsing tone at your ringing’s pitch plays under the guide, rises in the minute before the silent ending, and the app learns the pitch from how your breathing settles in the silence. No questions. About 1 session in 5 plays no tone, to compare. Before the guide starts, a few very faint short tones (and some silent moments) play: from whether your breathing pauses after them, the app finds how soft a tone you still hear, and sets the ringing tone just above that, starting softer and rising slowly while you stay calm, with a fixed upper limit. In the minute before the silence a soft hiss plays that follows your breathing: some sessions it glides lower on each breath-out, others it brightens on each breath-out (with My song, the song’s bright part too); it gets quieter as your breathing calms and fades out with a long breath-out. Until the faint tones show where your hearing drops, the hiss sweeps slowly over 4–8 kHz. If your ringing is new or sudden, or only in one ear, see a doctor soon.</span></label>
     <label class="muted" style="display:block;margin:4px 0">Your usual breath rate <input id="roughRate" type="number" inputmode="numeric" min="3" max="42" step="1" placeholder="e.g. 16" style="width:4.5em"> /min – optional, for testing the model: the live panel shows whether it agrees with you (within 20%), and Save CSV keeps the rate as a rough label for training. Leave empty if you don't know it.</label>
@@ -195,6 +198,7 @@
     <div id="liveEv"></div>
   </div>
   <div id="dbg"></div>
+  <canvas id="pond"></canvas>
   <div id="orb"></div>
   <div id="phase">Opening</div>
   <div id="detail"></div>
@@ -2292,6 +2296,8 @@ document.addEventListener('visibilitychange', () => { if (running && document.vi
 
 try { const v = localStorage.getItem('breathe.showLive'); if (v !== null) $('showLive').checked = v === '1'; } catch (e) { }
 $('showLive').addEventListener('change', () => { try { localStorage.setItem('breathe.showLive', $('showLive').checked ? '1' : '0'); } catch (e) { } });
+try { $('pondOn').checked = localStorage.getItem('breathe.pondOn') === '1'; } catch (e) { }
+$('pondOn').addEventListener('change', () => { try { localStorage.setItem('breathe.pondOn', $('pondOn').checked ? '1' : '0'); } catch (e) { } });
 try { const v = localStorage.getItem('breathe.roughRate'); if (v) $('roughRate').value = v; } catch (e) { }
 $('roughRate').addEventListener('change', () => { try { localStorage.setItem('breathe.roughRate', $('roughRate').value); } catch (e) { } });
 // progress between sessions: the slowest guide pace you followed and the pause after breathing out you held – the next session gets back there sooner
@@ -2691,6 +2697,7 @@ async function start(calib = false, plan = null) {
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
   $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; ROUGH = roughRate(); roughTally = { at: -1, shown: 0, agree: 0 }; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
+  Pond.start();
   paramTimer = setInterval(step, 100);
 }
 
@@ -2833,6 +2840,7 @@ function step() {
   checkAndAsk(st, e);
   // screen
   $('orb').style.transform = `scale(${(0.35 + 0.6 * mix).toFixed(3)})`;
+  Pond.feed(st, coach);
   const cq = coach.calib && coach.calSilent && st.phase === 'guiding' ? coach.calib[coach.calibIdx] : null;
   $('phase').textContent = cq ? (cq.rate ? `On your own · keep ${cq.rate} a minute` : 'Just breathe naturally') : PHASE_TEXT[st.phase] || st.phase;
   const left = Math.max(0, coach.L - e), mm = Math.floor(left / 60), ss = Math.floor(left % 60);
@@ -2858,6 +2866,77 @@ function step() {
     $('dbg').textContent = now + head + `mic peak ${(20 * Math.log10(micPeak + 1e-9)).toFixed(0)} dBFS · vol×${volScale.toFixed(2)}\nperson ${st.locked ? (CONTACT ? 'on the phone' : st.dist.toFixed(0) + ' cm') + ', ' + st.state : '–'} · in-direction ${coach.pol > 0 ? 'away' : 'towards'} (${coach.polSrc}${coach.guideR !== undefined ? ', r ' + coach.guideR.toFixed(2) : ''})\nsound: ${st.src} · pos ${st.pos.toFixed(2)} · live ${st.live === null ? '–' : st.live.toFixed(2)} · bright ${st.bright.toFixed(2)}${st.guard ? ' · GUARD' : ''}${st.bracing ? ' · TENSE' : ''}\nfollowed ${coach.fc} · missed ${coach.nf}${coach.ceilT ? ' · limit ' + (60 / coach.ceilT).toFixed(1) + '/min' : ''}\nstill ${st.stillFor === null ? '–' : st.stillFor.toFixed(0) + ' s'} · moves ${coach.moveEvents.length} · calm ${cond.calm.toFixed(2)} · temp ${cond.tauS.toFixed(2)} · rock ${cond.rock.A.toFixed(2)} · rain ${lv.rain.toFixed(2)} · warmth ${cond.growth.toFixed(2)}\n` + coach.events.slice(-4).map(x => fmt(x.e) + ' ' + x.text).join('\n'); }
   if (st.phase === 'done') setTimeout(() => endSession(false), 3000);
 }
+// ---- Pond ripples (test, picture only): a drop falls at the top of each of your own breaths in (the sonar's turning point) and its ring spreads
+// over the breath-out and on, reaching the pond's edge after about two of your breaths. Even breaths: each drop falls on the same spot, so the rings nest evenly.
+// Uneven breaths: the drop lands off-centre (further the more the breath length changed), so rings cross – never marked wrong. Moving ruffles the water
+// (less still / less even = a light breeze); in the silent ending the water stills and a moon's reflection appears. Nothing asked, no sound. ----
+const Pond = {
+  on: false, cv: null, raf: 0, drops: [], lastPk: null, prevPk: null, prevT: null, ruffle: 0.2, moon: 0, n: 0,
+  start() {
+    this.on = !CALIB && $('pondOn').checked; this.drops = []; this.lastPk = this.prevPk = this.prevT = null; this.ruffle = 0.2; this.moon = 0; this.n = 0;
+    this.cv = $('pond'); this.cv.style.display = this.on ? 'block' : 'none'; $('orb').style.display = this.on ? 'none' : '';
+    cancelAnimationFrame(this.raf);
+    if (this.on) { const f = () => { if (!this.on) return; this.draw(); this.raf = requestAnimationFrame(f); }; this.raf = requestAnimationFrame(f); }
+  },
+  stop() { this.on = false; cancelAnimationFrame(this.raf); if (this.cv) this.cv.style.display = 'none'; $('orb').style.display = ''; },
+  // every step (~10× a second): water state from movement and stillness, and a new drop when the coach confirms a new top of a breath in
+  feed(st, c) {
+    if (!this.on || !c) return;
+    const target = st.moving ? 1 : st.flame !== null && st.flame !== undefined ? 0.4 * (1 - st.flame) : 0.2;
+    this.ruffle += (target - this.ruffle) * (target > this.ruffle ? 0.25 : 0.02);   // ruffles at once, settles over ~5 s
+    const still = st.phase === 'silence' || st.phase === 'closing' || st.phase === 'done';
+    this.moon += ((still ? 1 : 0) - this.moon) * 0.012;                             // the moon rises over ~10 s
+    if (still) this.ruffle *= 0.97;
+    const x = c.ext; if (!x || !x.length) return;
+    let pk = null; for (let i = x.length - 1; i >= Math.max(0, x.length - 3); i--) if (!c._isStart(x[i])) { pk = x[i]; break; }
+    if (!pk || (this.lastPk !== null && pk.t <= this.lastPk)) return;
+    this.lastPk = pk.t;
+    if (pk.dist || c.lastTickT - pk.t > 4) { this.prevPk = null; this.prevT = null; return; }   // across movement or too late: no drop, start counting afresh
+    let T = this.prevPk !== null ? pk.t - this.prevPk : null; this.prevPk = pk.t;
+    if (T !== null && (T < 1.5 || T > 20)) T = null;
+    const d = T !== null && this.prevT !== null ? Math.abs(T - this.prevT) / this.prevT : 0; if (T !== null) this.prevT = T;
+    const per = T ?? (st.rateNow ? 60 / st.rateNow : st.lastRate ? 60 / st.lastRate : 5);
+    const off = Math.min(0.45, 1.8 * Math.max(0, d - 0.05)), a = Math.random() * 2 * Math.PI;   // within 5% counts as even
+    this.drops.push({ t: performance.now() / 1000, x: off * Math.cos(a), y: off * Math.sin(a), life: 2.2 * per });
+    if (this.drops.length > 12) this.drops.shift();
+    this.n++;
+  },
+  draw() {
+    const cv = this.cv, w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1); if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d'), now = performance.now() / 1000, cx = w / 2, cy = h / 2, R = 0.48 * Math.min(w, h), ru = this.ruffle;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI); g.clip();
+    const bg = g.createRadialGradient(cx, cy - 0.2 * R, 0.05 * R, cx, cy, R); bg.addColorStop(0, '#16304a'); bg.addColorStop(1, '#060d17'); g.fillStyle = bg; g.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+    // moon's reflection: horizontal streaks that wobble with what is left of the breeze
+    if (this.moon > 0.01) {
+      const my = cy + 0.08 * R, k0 = 22, glow = g.createRadialGradient(cx, my, 0, cx, my, 0.3 * R);
+      glow.addColorStop(0, `rgba(220,226,205,${(0.16 * this.moon).toFixed(3)})`); glow.addColorStop(1, 'rgba(220,226,205,0)'); g.fillStyle = glow; g.fillRect(cx - 0.3 * R, my - 0.3 * R, 0.6 * R, 0.6 * R);
+      for (let k = 0; k < k0; k++) { const q = (k - (k0 - 1) / 2) / (k0 / 2), half = 0.07 * R * (1 - 0.55 * Math.abs(q)) * (0.7 + 0.3 * Math.sin(3.1 * k + now * 0.7)), wob = (0.003 + 0.05 * ru) * R * Math.sin(now * 2.3 + 1.7 * k);
+        g.fillStyle = `rgba(236,238,218,${(0.5 * this.moon * (1 - 0.6 * Math.abs(q))).toFixed(3)})`; g.fillRect(cx - half + wob, my + q * 0.26 * R, 2 * half, 0.007 * R); }
+    }
+    // breeze: small wavelets, more and brighter the more you move
+    const nW = Math.round(36 * ru); g.lineWidth = 1; g.strokeStyle = `rgba(140,180,215,${(0.22 * ru + 0.04).toFixed(3)})`;
+    for (let k = 0; k < nW; k++) { const s = Math.floor(now * 1.5) * 97 + k * 31, rnd = j => { const v = Math.sin(s * 12.9898 + j * 78.233) * 43758.5453; return v - Math.floor(v); };
+      const px = cx + (2 * rnd(1) - 1) * R, py = cy + (2 * rnd(2) - 1) * R, L = (0.03 + 0.04 * rnd(3)) * R; g.beginPath(); g.moveTo(px - L, py); g.quadraticCurveTo(px, py - 0.25 * L, px + L, py); g.stroke(); }
+    // ripples: each ring reaches the edge in about two of your breaths, a short train of crests, fading as it spreads
+    this.drops = this.drops.filter(d => now - d.t < 1.1 * d.life);
+    for (const d of this.drops) {
+      const age = now - d.t, r = R * age / d.life, ox = cx + d.x * R, oy = cy + d.y * R;
+      if (age < 0.5) { g.fillStyle = `rgba(200,225,245,${(0.7 * (1 - age / 0.5)).toFixed(3)})`; g.beginPath(); g.arc(ox, oy, 0.025 * R * (1 - age), 0, 2 * Math.PI); g.fill(); }
+      for (let j = 0; j < 3; j++) {
+        const rj = r - j * 0.04 * R; if (rj <= 1) continue;
+        const al = 0.75 * Math.pow(Math.max(0, 1 - rj / (1.05 * R)), 1.2) * (1 - 0.3 * j) * Math.min(1, age / 0.2); if (al < 0.01) continue;
+        g.strokeStyle = `rgba(150,195,235,${al.toFixed(3)})`; g.lineWidth = 1.8 - 0.45 * j; g.beginPath();
+        if (ru < 0.05) g.arc(ox, oy, rj, 0, 2 * Math.PI);
+        else for (let m = 0; m <= 72; m++) { const th = m / 72 * 2 * Math.PI, rr = rj + ru * 0.012 * R * Math.min(1, rj / (0.3 * R)) * Math.sin(7 * th + now * 4 + j); m ? g.lineTo(ox + rr * Math.cos(th), oy + rr * Math.sin(th)) : g.moveTo(ox + rr * Math.cos(th), oy + rr * Math.sin(th)); }
+        g.stroke();
+      }
+    }
+    g.restore();
+    g.strokeStyle = 'rgba(90,125,160,0.3)'; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI); g.stroke();
+  }
+};
 // ---- live breathing panel: the breathing rate every second, the breath wave and what the measurement is doing ----
 const LIVE_DARK = { ml: '#e76624', line: '#d4e3f2', rate: [51, 140, 237], guide: '#00a888', dots: '#8aa0b4', grid: '#141f2b', text: '#5d7184', br: 'rgba(51,140,237,0.22)', mv: 'rgba(231,102,36,0.30)', bz: 'rgba(231,102,36,0.9)', q: 'rgba(150,160,170,0.16)' };
 const sumPal = () => window.Theme && Theme.isDark() ? LIVE_DARK : LIVE_LIGHT;   // the summary chart sits on the page, light or dark
@@ -3004,6 +3083,7 @@ function drawRates(cv, c, T) {
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 function teardown() {
+  Pond.stop();
   if (NATIVE && running && !CONTACT) { try { NativeSonar.stop(); } catch (e) { } }
   running = false; if (beepTimer) clearInterval(beepTimer); if (paramTimer) clearInterval(paramTimer); beepTimer = paramTimer = null;
   if (stream) stream.getTracks().forEach(t => t.stop()); if (ctx) ctx.close().catch(() => { }); ctx = stream = null; outVol = null; const lv_ = document.getElementById('lvl'); if (lv_) lv_.textContent = '';
