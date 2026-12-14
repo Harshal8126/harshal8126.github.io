@@ -244,6 +244,8 @@ const CFG = {
   groupKeepR: 0.15,   // calm breathing turns shallow as the body stills (Harshal, 12 Dec), and the fit falls with it though the rhythm is the same
   fadeFollow: true,
   bodyMove: true,    // echoes 6–25 cm beyond the followed one moving on their own (head, shoulders) = movement (see _bodyMove)
+  faceKeep: true,   // far-only movement with a steady chest echo = small face movement: logged, breaths kept
+  faceSwingX: 2.5,  // …unless the chest curve swung this many times its usual 2 s range (a head nod)
   bodyMoveDb: 6,     // dB above their own last 30 s
   fadeSlip: true,    // a jump while the echo has faded ≥ 8 dB is its phase spinning in the noise, not a movement (14 Dec)
   quietHop: true,    // a ≤ 2.5 cm hop of the followed echo at the same strength is a quiet re-centre, not a shift (14 Dec)
@@ -693,13 +695,14 @@ class Coach {
     if (CFG.group && live.mode === 'near') { const g = this._groupStep(res, live, k, step, jumped || slip, busy, lmm, k2mm); gStep = g.step; gN = g.n; if (g.carried) { eBusy = false; eBig = false; } }
     let refS = 0; if (CFG.refSub && live.mode === 'near') { refS = this._refStep(res, live, k, gStep, !jumped && !slip && !busy, lmm, k2mm); gStep -= refS; }
     this.dGrp += gStep; this.grpN = gN; this.refCum = (this.refCum || 0) + refS;
-    if (CFG.bodyMove && live.mode === 'near') { this._bodyMove(res, live, k); if (this.bodyMoving) eBig = true; }
+    if (jumped || slip || busy || shift) this.chestOddT = res.t;
+    if (CFG.bodyMove && live.mode === 'near') { this._bodyMove(res, live, k); if (this.bodyMoving) { if (this._chestStirred(res.t)) { eBig = true; this.faceNow = false; this._farEv(res.t, true); } else { if (!this.faceNow) this._farEv(res.t, false); this.faceNow = true; } } else this.faceNow = false; }
     const dbNow = 20 * Math.log10(mag + 1e-12);
     this.moveWhy = jumped ? { kind: 'jump', text: `the echo jumped ${Math.abs(step).toFixed(1)} mm in one beep (limit ${jumpThr.toFixed(1)})` }
       : binJump ? { kind: 'hop', text: `the echo moved ${hopCm.toFixed(1)} cm (${Math.abs(k - (this.prevK ?? k))} distance steps)${sameStrength ? '' : ', strength changed'}` }
       : ampShift ? { kind: 'strength', text: `the echo got ${m2 > 2 * hi10 ? 'stronger' : 'weaker'} for 2 s (${(20 * Math.log10(m2 / (m2 > 2 * hi10 ? hi10 : lo10))).toFixed(0)} dB)` }
       : roll > 2.5 * thr ? { kind: 'fast', text: `fast small movement: ${roll.toFixed(2)} mm a beep (limit ${(2.5 * thr).toFixed(2)})` }
-      : this.bodyMoving && this.bm && this.bm.worst ? { kind: 'far', text: `the echoes ${this.bm.worst.cm.toFixed(0)} cm beyond your chest moved out of step with your breath (${this.bm.score.toFixed(1)} dB; ${(100 * this.bm.worst.share).toFixed(0)}% of it followed the breath)` }
+      : this.bodyMoving && !this.faceNow ? { kind: 'far', text: `${this.bm && this.bm.worst ? `the echoes ${this.bm.worst.cm.toFixed(0)} cm beyond your chest moved out of step with your breath (${this.bm.score.toFixed(1)} dB; ${(100 * this.bm.worst.share).toFixed(0)}% of it followed the breath)` : 'the echoes beyond your chest moved'}${this.stirWhy ? ', and ' + this.stirWhy : ''}` }
       : this.trkState === 'moving' ? { kind: 'tracker', text: 'the sonar saw the echo move' } : { kind: 'other', text: '' };
     this.moveWhy.db = dbNow; this.moveWhy.k = k; this.prevK = k;
     this.beepLog.push({ t: res.t, raw, rep: this.dRep, step, roll, thr, jumped, slip, busy, big, shift, db: dbNow, k, g: this.dGrp, gN, rf: this.refCum, rk: this.ref && this.ref.best ? this.ref.best.k : null }); if (this.beepLog.length > nB(4000)) this.beepLog.shift();
@@ -767,7 +770,26 @@ class Coach {
     bm.score = X.length >= 5 ? pct(X, 0.75) : null;
     bm.far = F.length >= 3 ? med(F) : null; bm.farLag = F.length >= 3 ? med(FL) : null; bm.worst = worst;
     const was = this.bodyMoving; this.bodyMoving = bm.score !== null && bm.score >= CFG.bodyMoveDb;
-    if (this.bodyMoving && !was && res.t - (this.bodyEvT ?? -1e9) > 10) { this.bodyEvT = res.t; this.ev(res.t, `you moved a little (the echoes around your chest changed) – left out`); }
+    if (this.bodyMoving && !was) this.farStart = res.t;
+  }
+  // a movement seen only beyond the chest (face, jaw, a small head turn) leaves the chest echo steady, so the breaths stay (14 Dec, 5:18 PM:
+  // all 9 'movements' were 11–25 cm beyond a still chest echo). It counts only when the chest echo stirred too in the last 2 s: a jump, a
+  // slip, movement over the limit, a strength shift or a hop – or it swung more than twice a usual breath (the 9 Dec head nods read as sighs).
+  _chestStirred(t) {
+    this.stirWhy = ''; if (!CFG.faceKeep) return true;
+    if (t - (this.chestOddT ?? -1e9) <= 2) { this.stirWhy = 'your chest echo was disturbed too (a jump, a dropout or fast movement)'; return true; }
+    // the swing: the chest curve's range over the last 2 s against its usual 2 s range over the 30 s before (a still chest's curve wanders
+    // ~2× a breath's depth in 2 s with drift and noise, so it is compared with itself, not with the depth)
+    const L = this.beepLog, rng = (a, b) => { let lo = Infinity, hi = -Infinity, n = 0; for (let i = L.length - 1; i >= 0 && L[i].t > a; i--) if (L[i].t <= b) { const v = CFG.group ? L[i].g : L[i].rep; if (v < lo) lo = v; if (v > hi) hi = v; n++; } return n >= 3 ? hi - lo : null; };
+    const now = rng(t - 2, t), U = []; for (let e = t - 2; e > t - 32; e -= 2) { const r = rng(e - 2, e); if (r !== null) U.push(r); }
+    if (now === null || U.length < 8) return true;   // not enough history yet: count it, as before
+    const x = now / Math.max(med(U), 1e-9); this.stirWhy = `your chest curve swung ${x.toFixed(1)}× its usual range too`; return x > CFG.faceSwingX;
+  }
+  _farEv(t, counted) {
+    const w = this.bm && this.bm.worst, where = w ? `${w.cm.toFixed(0)} cm beyond your chest, ${this.bm.score.toFixed(1)} dB` : 'beyond your chest';
+    if (counted) { if (t - (this.bodyEvT ?? -1e9) > 10) { this.bodyEvT = t; this.ev(t, `you moved a little (the echoes around your chest changed) – left out`); } return; }
+    this.faceN = (this.faceN || 0) + 1; (this.faceLog = this.faceLog || []).push({ t, cm: w ? w.cm : null, db: this.bm ? this.bm.score : null, share: w ? w.share : null });
+    if (t - (this.faceEvT ?? -1e9) > 10) { this.faceEvT = t; this.ev(t, `small face movement (echoes ${where} moved; your chest echo stayed steady) – breaths kept`); }
   }
   // one beep of the breathing group: returns the combined step (in this echo's mm), how many echoes went into it, and whether the others
   // carried a beep where this echo itself was disturbed

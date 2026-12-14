@@ -6,7 +6,8 @@
 //
 //   node replay.js rec.wav                  replay and check (a session saved in parts: node replay.js stem_info.json stem_part*.wav); prints the movements with their reasons and the breath-vs-noise trace
 //   node replay.js rec.wav --dump out.json  also write the replayed coach's logs (per second, per beep, movements, events)
-//   node replay.js rec.wav --at <commit>    use breathe.html / sonar.html / models from that git commit (default: the one that matches)
+//   node replay.js rec.wav --at <commit>    use breathe.html / sonar.html / models from that git commit (default: the one that matches;
+//                                           --at work = the working copy, to try a change on a saved session)
 //   node replay.js rec.wav --csv out.csv    write the CSV the app showed (saved inside the WAV)
 // Experiments: change Coach CFG values with env CFG='{"fadeSlip":false}' – the check then shows where the result changes.
 const fs_ = require('fs'), path = require('path'), { execSync } = require('child_process'), REPO = path.join(__dirname, '../../');
@@ -35,8 +36,8 @@ if (opt('--csv')) { if (!meta.csv) { console.log('no CSV in this recording'); pr
 if (!T) { console.log('This recording has no telemetry (saved before 14 Dec 2026, or a calibration WAV from an older page). Use wav_rates.js for it.'); process.exit(1); }
 
 // which code to run: the commit given, else the working copy if it matches, else the newest commit that matches
-let at = opt('--at');
-if (!at) {
+let at = opt('--at'); if (at === 'work') { at = null; console.log('replaying with the working copy (--at work)'); }
+else if (!at) {
   const now = hashesAt(null);
   if (!now || now.coach !== T.code.coach || now.core !== T.code.core) {
     try {
