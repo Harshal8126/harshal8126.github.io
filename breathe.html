@@ -66,6 +66,7 @@
   #session.monitor #phase, #session.monitor #detail { position: static; margin: 2px 14px; text-align: left; }
   #session.monitor #stopHold { position: fixed; }
   #monNow { font-size: 42px; font-weight: 600; color: #d4e3f2; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  #monRel { font-size: 19px; color: #d4e3f2; margin: 8px 0 0; font-variant-numeric: tabular-nums; min-height: 1.3em; }
   #monLast { font-size: 19px; color: #d4e3f2; margin: 10px 0 2px; font-variant-numeric: tabular-nums; min-height: 1.3em; }
   #monBox canvas { display: block; width: 100%; } #monBox .lt { font-size: 11px; color: #7b90a3; margin-top: 8px; }
   #monList { font-family: ui-monospace, monospace; font-size: 12px; color: #8aa0b4; white-space: pre; margin-top: 4px; min-height: 1.2em; }
@@ -228,11 +229,13 @@
     <div id="monNowSub"></div>
     <div id="monLast"></div>
     <div id="monLastSub"></div>
+    <div id="monRel"></div>
+    <div id="monRelSub" class="lt" style="margin-top:0"></div>
     <div class="lt">Last 30 s · up = breathed in · 0 = where this stretch started</div>
     <canvas id="monWave" style="height:110px"></canvas>
     <div class="lt">Since the start, each stretch from its own 0 · <span style="color:#e76624">orange</span> = movement seen</div>
     <canvas id="monAll" style="height:90px"></canvas>
-    <div class="lt">Breaths (newest first): in · out · in minus out</div>
+    <div class="lt">Breaths (newest first): in · out · where it ended vs the breath out before</div>
     <div id="monList"></div>
   </div>
   <div id="liveBox">
@@ -1573,6 +1576,9 @@ class Monitor {
     for (const h of this.halves) { const w = this.winAt(h.t0, h.t1); if (!w) continue; H.push({ ...h, w: w.i, in: pol * h.du > 0, mm: Math.abs(h.du), from: pol * (h.from - w.u0), to: pol * (h.to - w.u0) }); }
     for (let i = 0; i + 1 < H.length; i++) { const a = H[i], b = H[i + 1]; if (!a.in || b.in || a.w !== b.w || Math.abs(b.t0 - a.t1) > 1e-6) continue;
       B.push({ t: a.t0, tTop: a.t1, tEnd: b.t1, w: a.w, inMm: a.mm, outMm: b.mm, net: a.mm - b.mm, start: a.from, top: a.to, end: b.to, moved: a.moved || b.moved }); i++; }
+    // each breath against where the breath out before it ended (0 there): its top and its own end. Usually its end equals in − out, as a breath
+    // starts where the last one ended; not when a half breath between them wasn't paired up
+    for (let i = 0; i < B.length; i++) { const p = i ? B[i - 1] : null, ok = p && p.w === B[i].w; B[i].topFromLast = ok ? B[i].top - p.end : null; B[i].fromLast = ok ? B[i].end - p.end : null; }
     return { halves: H, breaths: B };
   }
   // beep-to-beep jitter of this signal: the change of the step (a breath's slope barely changes in one beep) ÷ √3, as the coach's breath-vs-noise
@@ -3308,12 +3314,15 @@ function monitorView(st) {
     : `stretch ${w.i + 1}, 0 at ${fmt(w.t0 - coach.t0)} · + = breathed in further than then` + (coach.polSrc === 'assumed' ? ' · which way is “in” is a first guess until a few breaths show it' : '');
   const { halves, breaths } = mon.breaths(), h = halves[halves.length - 1];
   $('monLast').textContent = h ? `${h.in ? 'Breathed in' : 'Breathed out'} ${monAbs(h.mm, u)}` : '';
+  const lb = w ? breaths.filter(b => b.w === w.i).pop() : null;   // 0 = where the last breath out of this stretch ended
+  $('monRel').textContent = lb && v !== null ? `From your last breath out: ${monFmt(v - lb.end, u)}` : '';
+  $('monRelSub').textContent = lb && v !== null ? `0 = where that breath out ended (${fmt(lb.tEnd - coach.t0)}) · it ended ${lb.fromLast === null ? 'as the first of this stretch' : `${monFmt(lb.fromLast, u)} from the one before`}` : '';
   $('monLastSub').textContent = h ? `${fmt(h.t1 - coach.t0)}${h.moved ? ' · with small movement – take it with care' : ''}` : st.locked ? 'the first breath shows after a breath in and out' : '';
   if (Math.floor(st.e * 2) !== monDrawAt) { monDrawAt = Math.floor(st.e * 2);
     drawMon($('monWave'), mon, LIVE_DARK, 30); drawMon($('monAll'), mon, LIVE_DARK, null);
     const R = mon.report(), done = R.wins.filter(x => x.endedBy !== 'end').slice(-4);
     $('monList').textContent = (done.length ? done.map(x => `stretch ${x.i + 1}  ${fmt(x.t0 - coach.t0)}–${fmt(x.t1 - coach.t0)}  ended ${monFmt(x.end, u)}${x.short ? '  (short)' : x.back ? '  back to 0' : ''}`).join('\n') + '\n\n' : '')
-      + breaths.slice(-8).reverse().map((b, i) => `${String(breaths.length - i).padStart(3)}  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  ${monFmt(b.net, u)}${b.moved ? '  moved' : ''}`).join('\n'); }
+      + breaths.slice(-8).reverse().map((b, i) => `${String(breaths.length - i).padStart(3)}  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  vs last ${b.fromLast === null ? '   –   ' : monFmt(b.fromLast, u)}${b.moved ? '  moved' : ''}`).join('\n'); }
 }
 // each still stretch from its own 0 (+ = in); span = last N seconds, or null for the whole session; dots = the end of each breath out
 function drawMon(cv, M, T, span) {
@@ -3354,6 +3363,9 @@ function monitorRows(R) {
     + `<br><span class="muted">back to 0 = within ±${R.tol.toFixed(1)} ${u}, about half a usual breath; a stretch under 20 s or 2 breaths isn’t judged</span>`]);
   rows.push(['Left out', `${R.bigN ? `${R.bigN} big movement${R.bigN > 1 ? 's' : ''} (${R.bigS.toFixed(0)} s)` : 'no big movement'}${R.gaps ? ` · echo lost ${R.gaps}× (${R.gapS.toFixed(0)} s)` : ''} · still: ${fmt(R.stillS)} of ${fmt(R.measuredS)}`
     + `<br><span class="muted">big = where you breathe from (one breath averaged) moved more than ${R.bigMm.toFixed(1)} ${u} from the breath before it to the breath after it (a usual breath, at least 0.5 mm)${R.smallN ? `. The phone also flagged ${R.smallN} brief moment${R.smallN > 1 ? 's' : ''} as faster than breathing (often a quick breath in or a sigh); ${R.smallN > 1 ? 'they' : 'it'} didn’t move where you breathe from, so ${R.smallN > 1 ? 'they' : 'it'} stayed in` : ''}</span>`]);
+  const FL = R.breaths.filter(b => b.fromLast !== null);
+  if (FL.length >= 3) { const ab = FL.map(b => Math.abs(b.fromLast)).sort((a, b) => a - b), md = ab[Math.floor(ab.length / 2)], big = FL.slice().sort((a, b) => Math.abs(b.fromLast) - Math.abs(a.fromLast)).slice(0, 3);
+    rows.push(['From one breath out to the next', `each breath out ended usually within ±${md.toFixed(2)} ${u} of the one before · ${FL.filter(b => b.fromLast > 0).length} ended higher, ${FL.filter(b => b.fromLast < 0).length} lower · biggest: ${big.map(b => `${fmt(b.tEnd - coach.t0)} ${f(b.fromLast)}`).join(', ')}`]); }
   if (R.breaths.length) rows.push(['Breaths', `${R.breaths.length} measured${R.clean.length < R.breaths.length ? ` (${R.breaths.length - R.clean.length} while echoes near your chest moved a little – kept)` : ''} · usual breath in <b>${monAbs(R.inMed ?? 0, u)}</b>, out <b>${monAbs(R.outMed ?? 0, u)}</b>`]);
   rows.push(['Measurement', [R.jitter !== null ? `beep jitter ±${R.jitter.toFixed(3)} ${u}` : '', `followed ${fmt(R.measuredS)} from ${fmt(R.startT - coach.t0)}`,
     R.jumps ? `${R.jumps} sudden jump${R.jumps > 1 ? 's' : ''} left out (${f(R.jumpMm)} – faster than a breath)` : '', R.polSure ? '' : 'which way is “in” stayed a guess (too few clear breaths)'].filter(Boolean).join(' · ')]);
@@ -3362,9 +3374,9 @@ function monitorRows(R) {
   return { head, rows };
 }
 function monSumList(R) {
-  const u = R.unit; if (!R.wins.length) return '–';
-  return R.wins.map(x => { const B = R.breaths.filter(b => b.w === x.i);
-    return `stretch ${x.i + 1}  ${fmt(x.t0 - coach.t0)}–${fmt(x.t1 - coach.t0)}  ended ${monFmt(x.end, u)}\n` + (B.length ? ' time   in      out     in−out   rest\n' + B.map(b => `${fmt(b.t - coach.t0)}  ${b.inMm.toFixed(2).padStart(5)}  ${b.outMm.toFixed(2).padStart(5)}  ${monFmt(b.net, u).padStart(9)}  ${monFmt(b.end, u).padStart(9)}${b.moved ? '  moved' : ''}`).join('\n') : ' no whole breath'); }).join('\n\n');
+  const u = R.unit, f = v => v === null ? '–' : monFmt(v, u); if (!R.wins.length) return '–';
+  return 'vs last = from where the breath out before ended (0 there): the top of this breath and where its breath out ended\n\n' + R.wins.map(x => { const B = R.breaths.filter(b => b.w === x.i);
+    return `stretch ${x.i + 1}  ${fmt(x.t0 - coach.t0)}–${fmt(x.t1 - coach.t0)}  ended ${monFmt(x.end, u)}\n` + (B.length ? ' time   in     out    top vs last  end vs last  rest (from stretch 0)\n' + B.map(b => `${fmt(b.t - coach.t0)}  ${b.inMm.toFixed(2).padStart(5)}  ${b.outMm.toFixed(2).padStart(5)}  ${f(b.topFromLast).padStart(10)}  ${f(b.fromLast).padStart(10)}  ${monFmt(b.end, u).padStart(9)}${b.moved ? '  moved' : ''}`).join('\n') : ' no whole breath'); }).join('\n\n');
 }
 // the last 45 s of the breath signal of the person being followed; background = what each moment counted as
 function drawWave(cv, c, T) {
@@ -3671,8 +3683,8 @@ function makeCsv() {
       `breath_in_median,${f(R.inMed)}`, `breath_out_median,${f(R.outMed)}`, `beep_jitter,${f(R.jitter, 4)}`, `echo_lost_times,${R.gaps}`, `echo_lost_s,${f(R.gapS, 1)}`, `jumps_left_out,${R.jumps}`, `jumps_left_out_total,${f(R.jumpMm)}`, `in_direction,${R.polSure ? 'from the breath shape' : 'assumed'}`);
     L.push('', '# breath monitor: each still stretch', 'stretch,start_s,end_s,length_s,breaths,end,back_to_0,rest_first,rest_last,ended_by,movement_after,movement_after_s');
     for (const x of R.wins) L.push([x.i + 1, e(x.t0), e(x.t1), f(x.dur, 1), x.breaths, f(x.end), x.short ? 'too short' : x.back ? 1 : 0, f(x.restFirst), f(x.restLast), x.endedBy, f(x.moveMm), f(x.moveS, 1)].join(','));
-    L.push('', '# breath monitor: each breath (values from its stretch\'s 0)', 'stretch,start_s,top_s,end_s,in,out,in_minus_out,start,top,rest,moved');
-    for (const b of R.breaths) L.push([b.w + 1, e(b.t), e(b.tTop), e(b.tEnd), f(b.inMm), f(b.outMm), f(b.net), f(b.start), f(b.top), f(b.end), b.moved ? 1 : 0].join(','));
+    L.push('', '# breath monitor: each breath (start, top, rest from its stretch\'s 0; top_vs_last, rest_vs_last from where the breath out before ended)', 'stretch,start_s,top_s,end_s,in,out,in_minus_out,start,top,rest,top_vs_last,rest_vs_last,moved');
+    for (const b of R.breaths) L.push([b.w + 1, e(b.t), e(b.tTop), e(b.tEnd), f(b.inMm), f(b.outMm), f(b.net), f(b.start), f(b.top), f(b.end), f(b.topFromLast), f(b.fromLast), b.moved ? 1 : 0].join(','));
     L.push('', '# breath monitor: displacement (up to 3000 points; stretch 0 = left out)', 'time_s,displacement,stretch,moving');
     for (const q of mon.series(3000)) L.push([e(q.t), f(q.v), q.w + 1, q.m ? 1 : 0].join(',')); }
   L.push('', '# summary', 'what,value');
