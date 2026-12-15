@@ -9,6 +9,7 @@
 //   node replay.js rec.wav --at <commit>    use breathe.html / sonar.html / models from that git commit (default: the one that matches;
 //                                           --at work = the working copy, to try a change on a saved session)
 //   node replay.js rec.wav --csv out.csv    write the CSV the app showed (saved inside the WAV)
+//   node replay.js rec.wav --monitor        also run the guide-free breath monitor on it (--breaths: each breath; --monitor-csv f: its running displacement)
 // Experiments: change Coach CFG values with env CFG='{"fadeSlip":false}' – the check then shows where the result changes.
 const fs_ = require('fs'), path = require('path'), { execSync } = require('child_process'), REPO = path.join(__dirname, '../../');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
@@ -60,7 +61,10 @@ const audio = (f, n) => { const out = new Float32Array(n); for (const p of parts
 const L = T.live, live = new Sonar.Live({ fs: L.fs, f0: L.f0, f1: L.f1, every: L.every, maxRange: L.maxRange, gapM: L.gapM, mode: L.mode, alt: L.alt });
 const coach = new CoachM.Coach(T.coach); coach.mlModel = model('breath-model.json', T.models.ml); coach.phModel = model('breath-phase.json', T.models.ph); coach.usualRate = T.usualRate;
 let mi = 0; live.motionQuery = () => { const m = T.motion[mi++]; return m ? { avail: !!m[0], moving: !!m[1], rotMax: m[2], accMax: m[3], rotMean: m[4], accMean: m[5], jolt: !!m[6] } : { avail: false, moving: false, rotMax: 0, accMax: 0, rotMean: 0, accMean: 0, jolt: false }; };
-live.onCycle = res => coach.onCycle(res, live); live.onAnalysis = () => coach.onAnalysis(live);
+// --monitor: the guide-free breath monitor (always the working copy's – it only reads the coach), or a session that ran as one
+const MonM = args.includes('--monitor') || T.monitor ? (() => { const b = block(fileAt(null, 'breathe.html'), 'monitor'); if (!b) return null; const mod = { exports: {} }; new Function('module', b)(mod); return mod.exports; })() : null;
+const mon = MonM ? new MonM.Monitor(coach) : null;
+live.onCycle = res => { coach.onCycle(res, live); if (mon) mon.step(res.t); }; live.onAnalysis = () => coach.onAnalysis(live);
 
 const t0 = Date.now(); let checked = null;
 const rnd = (k, v) => typeof v === 'number' && Number.isFinite(v) ? +v.toPrecision(T.check.round) : v;
@@ -101,6 +105,15 @@ const tS = coach.t0 || 0;
 if (coach.moveLog && coach.moveLog.length) { console.log('\nmovements counted:'); for (const m of coach.moveLog) console.log(`  ${(m.t - tS).toFixed(1)} s  ${m.kind}  ${m.text}${m.db !== undefined && m.db !== null ? " (" + (+m.db).toFixed(0) + " dB)" : ""}`); }
 let q = null; try { q = coach._quality(); } catch (e) { }
 console.log(`\nbreath vs noise at the end: ${q === null || q === undefined ? '–' : q.toFixed(1) + '×'} · whole breaths ${coach.allBreaths.filter(b => !b.half).length}`);
+if (mon) {   // the breath monitor's result, as its summary shows it
+  const R = mon.report(), u = R.unit, f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '–' : (v > 0 ? '+' : '') + v.toFixed(d);
+  console.log(`\nmonitor: ${(R.measuredS / 60).toFixed(1)} min followed from ${(R.startT - tS).toFixed(1)} s · ${R.breaths.length} breaths (${R.clean.length} without movement) · direction ${R.polSure ? 'from the breath shape' : 'assumed'}`);
+  console.log(`  end ${f(R.end)} ${u} from the start · sum of breath nets ${f(R.netSum)} ${u} · resting point first ${f(R.restFirst)} → last ${f(R.restLast)} ${u}, trend ${f(R.restTrend)} ${u}/min`);
+  console.log(`  typical breath in ${f(R.inMed)} · out ${f(R.outMed)} ${u} · jitter ${R.jitter === null ? '–' : R.jitter.toFixed(3)} ${u} · gaps ${R.gaps} (${R.gapS.toFixed(1)} s) · jumps held through ${R.jumps} (${f(R.jumpMm)} ${u} left out)`);
+  console.log(`  of the end value: ${f(R.calmMm)} ${u} while still · ${f(R.moveMm)} ${u} while moving (${R.moveS.toFixed(0)} s)${mon.shifts().map(x => ` · ${(x.t0 - tS).toFixed(0)}–${(x.t1 - tS).toFixed(0)} s ${f(x.mm)}`).join('')}`);
+  if (args.includes('--breaths')) for (const b of R.breaths) console.log(`  ${(b.t - tS).toFixed(1).padStart(6)} s  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  net ${f(b.net)}  rest ${f(b.end)}${b.moved ? '  (movement)' : ''}`);
+  if (opt('--monitor-csv')) { fs_.writeFileSync(opt('--monitor-csv'), 'time_s,displacement,piece\n' + mon.series(1e9).map(p => `${(p.t - tS).toFixed(2)},${p.v.toFixed(3)},${p.s}`).join('\n')); console.log('wrote', opt('--monitor-csv')); }
+}
 if (opt('--dump')) {
   fs_.writeFileSync(opt('--dump'), JSON.stringify({ check: checked, log: coach.log, moveLog: coach.moveLog, events: coach.events, beepLog: coach.beepLog, breaths: coach.allBreaths, info: T.info, settings: T.settings }));
   console.log('wrote', opt('--dump'));

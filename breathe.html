@@ -56,6 +56,20 @@
   #liveBox .lk i { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 3px; }
   #liveBox .lt { font-size: 11px; color: #7b90a3; margin-top: 4px; }
   #liveEv { font-size: 11px; color: #5d7184; white-space: pre-line; margin-top: 3px; }
+  /* tabs on the start screen: Guided session | Monitor (no guide) */
+  .tabs { display: flex; gap: 6px; margin: 2px 0 6px; } .tabs button { flex: 1; padding: 8px 10px; font-size: 14px; border-radius: 8px; }
+  .tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  /* breath monitor on the session screen (no guide): the running displacement and each breath in mm */
+  #monBox { display: none; padding: 12px 14px 90px; color: #8aa0b4; font-size: 13px; }
+  #session.monitor { overflow-y: auto; } #session.monitor #monBox { display: block; }
+  #session.monitor #orb, #session.monitor #pond, #session.monitor #liveBox { display: none; }
+  #session.monitor #phase, #session.monitor #detail { position: static; margin: 2px 14px; text-align: left; }
+  #session.monitor #stopHold { position: fixed; }
+  #monNow { font-size: 42px; font-weight: 600; color: #d4e3f2; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  #monLast { font-size: 19px; color: #d4e3f2; margin: 10px 0 2px; font-variant-numeric: tabular-nums; min-height: 1.3em; }
+  #monBox canvas { display: block; width: 100%; } #monBox .lt { font-size: 11px; color: #7b90a3; margin-top: 8px; }
+  #monList { font-family: ui-monospace, monospace; font-size: 12px; color: #8aa0b4; white-space: pre; margin-top: 4px; min-height: 1.2em; }
+  #monSumList { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre; overflow-x: auto; }
   #summary .big { font-size: 22px; font-weight: 600; } #summary td { padding: 4px 8px 4px 0; vertical-align: top; } #summary td:first-child { color: var(--text2); }
 </style>
 </head>
@@ -63,12 +77,13 @@
 <div class="top"><h1>Breathe with sound</h1><select id="themeSel" aria-label="Light or dark"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
 
 <div id="setup">
+  <div class="tabs" id="tabs"><button id="tabGuided" class="on">Guided session</button><button id="tabMon">Monitor · no guide</button></div>
   <div class="box">
     <div><b>Before you start</b></div>
     <ol>
       <li id="placeNote">Put the phone <b>still on a table or bedside</b>, 20–80 cm from you, bottom edge pointing at the middle of your body (chest/belly). Don’t let it touch you. Nothing in between. Other people further away are ignored.</li>
       <li id="spkNote">Media volume up. <b>Use the phone speaker, not earphones</b> – the phone listens to its own sound to follow your breath. (In the Android app, earphones work.)</li>
-      <li>Sit or lie comfortably. After the opening you don’t need to look at the screen – just let your breath follow the sound.</li>
+      <li id="followNote">Sit or lie comfortably. After the opening you don’t need to look at the screen – just let your breath follow the sound.</li>
     </ol>
   </div>
   <div class="box">
@@ -116,6 +131,22 @@
   </div>
   <label id="pulseOpt" class="box" style="display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer"><input type="checkbox" id="pulseOn" style="margin-top:3px">
     <span><b>Pulse check at the start and end</b> – your fingertip on the back camera for about 45 s, before the session and again after it: heart rate and how much it varies beat to beat (HRV), to see what the session did. <span class="muted">Not a medical test.</span></span></label>
+  <div id="monitorBox" style="display:none">
+    <div class="box"><div><b>Monitor your breathing – no guide</b></div>
+      <div style="font-size:14px;margin:4px 0">Nothing to follow: no sound, no voice, no pace. Breathe however you like while the phone listens. Each breath in and each breath out shows in mm, and a <b>running displacement</b> starts at 0 the moment the phone finds your chest echo (usually within 10–30 s): breathing in adds, breathing out takes away. At the end you see whether it came back to 0 or settled somewhere else – and how much of that came from moving.</div>
+      <div class="row"><label>Length <select id="monLen"><option value="180">3 min</option><option value="300" selected>5 min</option><option value="600">10 min</option><option value="1200">20 min</option><option value="3600">up to 1 hour – hold Stop when you like</option></select></label></div>
+      <div class="muted" style="font-size:13px">Put the phone still, 20–50 cm from your chest, speaker end towards you; the closer, the cleaner the mm. Try to stay in one position – a shift of your body moves the running value too, and the summary shows how much.</div>
+    </div>
+    <button id="monHold" class="rh"><div class="fill"></div><span>Press and hold to start monitoring</span></button>
+    <details style="margin-top:12px"><summary>How exact are the mm?</summary>
+      <ul>
+        <li><b>What is measured:</b> how much the distance from the phone to the part of your chest or belly that echoes most changes, along the line to the phone. It is not lung volume, and movement across that line shows less.</li>
+        <li><b>How:</b> from the echo’s phase. One full turn of phase is half a wavelength of the 17–20 kHz beeps – about 9 mm – so 1 radian ≈ 1.5 mm, and a breath is a fraction of a turn. Each beep’s jitter is typically 0.02–0.1 mm; each in or out value is averaged over 0.3 s at the turning point.</li>
+        <li><b>Each breath in or out:</b> good to about ±0.1 mm while you are still and the echo is clear (the summary shows this session’s jitter).</li>
+        <li><b>The running value over minutes:</b> much less sure – about ±1 mm at best. It also moves with slow body movement (settling into the chair, slumping, clothes), the phone sliding, and the air between you warming or cooling (sound gets 0.17% faster per °C: about 0.9 mm per °C at 50 cm). These can’t be told apart from your chest settling. Shifts the phone sees as movement are shown separately; if it loses your echo, that gap can’t be measured and the value just carries on.</li>
+      </ul>
+    </details>
+  </div>
   <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
   <label style="display:block;margin-top:12px;font-size:14px">Calibration pace <select id="calPace">
     <option value="18:90,14:120,10:120,6:120" selected>All four: 18 → 14 → 10 → 6 a minute</option>
@@ -173,6 +204,11 @@
   <div class="box" id="sumRateBox" style="display:none"><b>Breathing rate through the session</b>
     <canvas id="sumRate" style="height:170px;margin-top:6px"></canvas>
     <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> rate each second (darker = clearer rhythm) · <span style="color:#8a8a8a">●</span> whole breaths · <span style="color:#00b894">╍</span> guide pace · <span style="color:#f47230">■</span> model (test)</div></div>
+  <div class="box" id="monSumBox" style="display:none"><b>Running displacement through the session</b>
+    <canvas id="monSum" style="height:190px;margin-top:6px"></canvas>
+    <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> displacement from the start (up = breathed in further) · <span style="color:#8a8a8a">●</span> end of each breath out (your resting point) · <span style="color:#f47230">▬</span> movement seen · ┆ echo lost (not measured)</div>
+    <details style="margin-top:6px"><summary>Every breath</summary><div id="monSumList"></div></details>
+  </div>
   <div class="row"><button id="movesBtn">Check each movement</button><button id="csvBtn">Save CSV</button><button id="wavBtn">Save whole session (for replay)</button><button id="againBtn">New session</button></div>
   <div class="muted" id="saveMsg"></div>
   <div class="muted">The recording (WAV) opens in the <a href="inspector.html">Sonar inspector</a>: every beep, the echo profile, and each echo’s strength, fine distance and phase.</div>
@@ -185,6 +221,19 @@
 </div>
 
 <div id="session">
+  <div id="monBox">
+    <div style="color:#a9bccd;font-size:14px">Running displacement</div>
+    <div id="monNow">–</div>
+    <div id="monNowSub"></div>
+    <div id="monLast"></div>
+    <div id="monLastSub"></div>
+    <div class="lt">Last 30 s · up = breathed in · 0 = where you started</div>
+    <canvas id="monWave" style="height:110px"></canvas>
+    <div class="lt">Since the start · <span style="color:#e76624">orange</span> = movement seen</div>
+    <canvas id="monAll" style="height:90px"></canvas>
+    <div class="lt">Breaths (newest first): in · out · in minus out</div>
+    <div id="monList"></div>
+  </div>
   <div id="liveBox">
     <div id="liveHead">Looking for your breathing…</div>
     <div id="liveSub"></div>
@@ -1382,6 +1431,93 @@ return { Coach, P, CFG, pct, med, mlFeatures, mlLoad, mlPredict, mlProbs, phFeat
 if (typeof module !== 'undefined') module.exports = Coach;
 </script>
 
+<script id="monitor">
+// ================= Breath monitor (no guide, 15 Dec) =================
+// Follows the coach's own breath signal of your chest echo – its phase turned into distance (λ/4π per radian, ≈ 1.47 mm at 17–20 kHz),
+// unwrapped beep to beep, with the jumps the coach holds through left out – but WITHOUT the coach's drift removal, so slow changes stay in:
+//  - the running displacement: 0 where the chest echo is first followed, then every change added up; + = breathed in (chest further in);
+//  - each breath-in and breath-out in mm: the change between the coach's turning points, read on this undrifted signal (0.3 s average);
+//  - whether it comes back to 0: the end value, and the resting points (ends of breathing out) from first to last, with their trend.
+// When the coach restarts its signal (phone moved, echo lost or switched), what happened in the gap is unknown: the running value carries on
+// from where it was and the gap is logged. No DOM here; run by tools/breath-model/replay.js --monitor too.
+const Monitor = (() => {
+'use strict';
+const med = a => { const b = Array.from(a).sort((x, y) => x - y), n = b.length; return !n ? NaN : n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
+const AVG = 0.3;   // s – the averaging around each turning point (beep jitter is ~0.03–0.1 mm, a breath 1–10 mm)
+class Monitor {
+  constructor(coach) {
+    this.c = coach; this.unit = coach.unit === '°' ? '°' : 'mm';
+    this.pts = [];          // { t, u, s }: time, running displacement as measured (not yet turned so that + = in), piece number
+    this.seg = -1; this.segBase = 0; this.segStart = null; this.lastT = null; this.lastU = 0; this.fresh = true; this.gaps = [];
+    this.turns = []; this.lastTurnT = -Infinity; this.halves = []; this.jumps = { n: 0, mm: 0 }; this.firstT = null; this.moveMm = 0; this.calmMm = 0;
+    const r = coach._resetSignal.bind(coach); coach._resetSignal = () => { r(); this.fresh = true; };   // the coach restarted its signal: the next value starts a new piece
+  }
+  get pol() { return this.c.pol || -1; }   // coach: pol > 0 = the signal rises as you breathe in
+  // after every beep (or motion-sensor bin): take the coach's value if it took one at this moment
+  step(t) {
+    const c = this.c; if (c.d === null || c.d === undefined || c.lastT !== t) return;
+    if (this.fresh) {   // a new piece: carry on from where the last one ended
+      this.fresh = false; if (this.seg >= 0) this.gaps.push({ t0: this.lastT, t1: t }); this.seg++; this.segStart = c.d; this.segBase = this.lastU;
+      if (this.firstT === null) this.firstT = t;
+    }
+    const u = this.segBase + (c.d - this.segStart), mv = !!(c.movingNow || t < (c.maskUntil ?? -Infinity) || c.busyNow);   // the coach saw movement (a shift, a gesture, fast small moves)
+    if (this.pts.length && this.pts[this.pts.length - 1].s === this.seg) { const du = u - this.lastU; if (mv) this.moveMm += du; else this.calmMm += du; }
+    this.pts.push({ t, u, s: this.seg, m: mv }); this.lastT = t; this.lastU = u;
+    const b = c.beepLog && c.beepLog[c.beepLog.length - 1]; if (b && b.t === t && b.jumped) { this.jumps.n++; this.jumps.mm += b.step; }
+    // new turning points of the coach (end of breathing in / out): their value on this signal
+    for (const e of c.ext || []) { if (e.t <= this.lastTurnT) continue; this.lastTurnT = e.t; this._turn(e); }
+  }
+  _at(t0, t1, s) { const out = []; for (let i = this.pts.length - 1; i >= 0; i--) { const p = this.pts[i]; if (p.t < t0) break; if (p.t <= t1 && p.s === s) out.push(p); } return out.reverse(); }
+  // the extreme near the coach's turning point (its signal is smoothed, so the true top or bottom can sit up to ~0.5 s away), averaged over 0.3 s
+  _turn(e) {
+    const P = this._at(e.t - 1, e.t + 0.8, this.seg); if (P.length < 2) return;
+    let best = null;
+    for (let i = 0; i < P.length; i++) { let s = 0, n = 0; for (let j = i; j >= 0 && P[i].t - P[j].t <= AVG / 2; j--) { s += P[j].u; n++; } for (let j = i + 1; j < P.length && P[j].t - P[i].t <= AVG / 2; j++) { s += P[j].u; n++; }
+      const v = s / n; if (!best || (e.max ? v > best.u : v < best.u)) best = { t: P[i].t, u: v }; }
+    const T = { t: best.t, u: best.u, max: e.max, moved: !!e.dist, s: this.seg }, prev = this.turns[this.turns.length - 1];
+    this.turns.push(T);
+    if (prev && prev.s === T.s && prev.max !== T.max) this.halves.push({ t0: prev.t, t1: T.t, du: T.u - prev.u, from: prev.u, to: T.u, moved: T.moved });
+  }
+  // signed so that + = breathed in
+  now(span = 0.3) { if (!this.pts.length) return null; const L = this.pts[this.pts.length - 1], P = this._at(L.t - span, L.t, L.s); return this.pol * P.reduce((a, p) => a + p.u, 0) / P.length; }
+  // breaths: a breath-in and the breath-out right after it
+  breaths() {
+    const pol = this.pol, H = this.halves.map(h => ({ ...h, in: pol * h.du > 0, mm: Math.abs(h.du), from: pol * h.from, to: pol * h.to })), B = [];
+    for (let i = 0; i + 1 < H.length; i++) { const a = H[i], b = H[i + 1]; if (!a.in || b.in || Math.abs(b.t0 - a.t1) > 1e-6) continue;
+      B.push({ t: a.t0, tTop: a.t1, tEnd: b.t1, inMm: a.mm, outMm: b.mm, net: a.mm - b.mm, start: a.from, top: a.to, end: b.to, moved: a.moved || b.moved }); i++; }
+    return { halves: H, breaths: B };
+  }
+  // beep-to-beep jitter of this signal: the change of the step (a breath's slope barely changes in one beep) ÷ √3, as the coach's breath-vs-noise
+  jitter() { const P = this.pts.slice(-3000), D = []; for (let i = 2; i < P.length; i++) if (P[i].s === P[i - 2].s) D.push(Math.abs((P[i].u - P[i - 1].u) - (P[i - 1].u - P[i - 2].u)));
+    return D.length >= 30 ? med(D) / Math.sqrt(3) : null; }
+  report(tEnd) {
+    const pol = this.pol, { halves, breaths } = this.breaths(), end = this.now(), clean = breaths.filter(b => !b.moved);
+    // resting points: where each breath-out ended (the chest's resting position), first to last, and their trend (least squares, mm a minute)
+    const rest = breaths.map(b => ({ t: b.tEnd, v: b.end })), fit = rest.length >= 3 ? (() => { const n = rest.length, mt = rest.reduce((a, r) => a + r.t, 0) / n, mv = rest.reduce((a, r) => a + r.v, 0) / n;
+      let sxy = 0, sxx = 0; for (const r of rest) { sxy += (r.t - mt) * (r.v - mv); sxx += (r.t - mt) ** 2; } return sxx > 0 ? 60 * sxy / sxx : null; })() : null;
+    const gapS = this.gaps.reduce((a, g) => a + (g.t1 - g.t0), 0);
+    return { unit: this.unit, measuredS: this.pts.length ? this.lastT - this.firstT : 0, startT: this.firstT, end, breaths, halves, clean,
+      inMed: clean.length ? med(clean.map(b => b.inMm)) : null, outMed: clean.length ? med(clean.map(b => b.outMm)) : null,
+      netSum: breaths.reduce((a, b) => a + b.net, 0), restFirst: rest.length ? rest[0].v : null, restLast: rest.length ? rest[rest.length - 1].v : null, restTrend: fit,
+      gaps: this.gaps.length, gapS, moveMm: pol * this.moveMm, calmMm: pol * this.calmMm, moveS: this._moveS(), jumps: this.jumps.n, jumpMm: pol * this.jumps.mm, jitter: this.jitter(), polSure: this.c.polSrc !== 'assumed' };
+  }
+  _moveS() { let s = 0; for (let i = 1; i < this.pts.length; i++) if (this.pts[i].m && this.pts[i].s === this.pts[i - 1].s) s += this.pts[i].t - this.pts[i - 1].t; return s; }
+  // the biggest changes while moving: each movement spell with how far it shifted the running value
+  // (spells less than 3 s apart count as one)
+  shifts(min = 0.5) { const pol = this.pol, P = this.pts, sp = []; let a = null;
+    for (let i = 1; i <= P.length; i++) { const on = i < P.length && P[i].m && P[i].s === P[i - 1].s;
+      if (on && !a) a = { t0: P[i - 1].t, u0: P[i - 1].u, s: P[i].s }; else if (!on && a) { const q = P[i - 1], b = sp[sp.length - 1];
+        if (b && b.s === a.s && a.t0 - b.t1 < 3) { b.t1 = q.t; b.u1 = q.u; } else sp.push({ t0: a.t0, t1: q.t, u0: a.u0, u1: q.u, s: a.s }); a = null; } }
+    return sp.filter(x => Math.abs(x.u1 - x.u0) >= min).map(x => ({ t0: x.t0, t1: x.t1, mm: pol * (x.u1 - x.u0) })); }
+  // the whole running displacement (+ = in), thinned to ≤ n points, for the chart and the CSV
+  series(n = 1500) { const pol = this.pol, P = this.pts, k = Math.max(1, Math.ceil(P.length / n)), out = [];
+    for (let i = 0; i < P.length; i += k) { const Q = P.slice(i, i + k); out.push({ t: Q[0].t, v: pol * Q.reduce((a, p) => a + p.u, 0) / Q.length, s: Q[0].s, m: Q.some(p => p.m) }); } return out; }
+}
+return { Monitor };
+})();
+if (typeof module !== 'undefined') module.exports = Monitor;
+</script>
+
 <!-- ================= Conductor: turns the coach's view (breath, stillness, phase) into sound layers and timed cues (no DOM; also run by the Node tests) ================= -->
 <script id="conductor">
 const Conductor = (() => {
@@ -2322,6 +2458,25 @@ if (TEST_RHYTHM) {
   for (const el of [$('bed').parentElement, $('songRow'), $('len').parentElement, $('target').parentElement, $('only').closest('details'), $('hold'), $('calPace').parentElement, $('calHold'), $('calNote'), $('howDetails'), $('rhLink'), $('heartLink')]) if (el) el.style.display = 'none';
   $('rhythmBox').style.display = '';
 }
+// tabs (15 Dec): Guided session | Monitor · no guide. The monitor hides everything about the guide and its sound; ?test=monitor opens it.
+const MON_HIDE = () => [$('bed').closest('.row'), $('songRow'), $('target').closest('.row'), $('showLive').closest('label'), $('pondOn').closest('label'), $('tinnOn').closest('label'),
+  $('roughRate').closest('label'), $('only').closest('details'), $('pulseOpt'), $('hold'), $('calPace').closest('label'), $('calHold'), $('calNote'), $('rhLink'), $('tinnLink'), $('heartLink'), $('howDetails'), $('followNote')];
+function setTab(mon) {
+  for (const el of MON_HIDE()) if (el) el.style.display = mon ? 'none' : '';
+  if (!mon) songRowShow();
+  $('monitorBox').style.display = mon ? '' : 'none'; $('tabGuided').classList.toggle('on', !mon); $('tabMon').classList.toggle('on', mon);
+  document.querySelector('h1').textContent = document.title = mon ? 'Breath monitor' : 'Breathe with sound';
+  try { localStorage.setItem('breathe.tab', mon ? 'monitor' : 'guided'); } catch (e) { }
+}
+if (TEST_RHYTHM) $('tabs').style.display = 'none';
+else {
+  $('tabGuided').onclick = () => setTab(false); $('tabMon').onclick = () => setTab(true);
+  let t0 = null; try { t0 = localStorage.getItem('breathe.tab'); } catch (e) { }
+  if (new URLSearchParams(location.search).get('test') === 'monitor' || t0 === 'monitor') setTab(true);
+}
+try { const v = localStorage.getItem('breathe.monLen'); if (v && [...$('monLen').options].some(o => o.value === v)) $('monLen').value = v; } catch (e) { }
+$('monLen').addEventListener('change', () => { try { localStorage.setItem('breathe.monLen', $('monLen').value); } catch (e) { } });
+holdButton($('monHold'), 1200, () => start(true, [{ rate: 0, s: +$('monLen').value, silent: true }], { monitor: true }));
 holdButton($('rhHold1'), 1200, () => withPulse(() => start(true, RH_PLANS.natural)));
 holdButton($('rhHold2'), 1200, () => withPulse(() => start(true, RH_PLANS.full)));
 holdButton($('stopHold'), 1000, () => endSession(true));
@@ -2632,9 +2787,9 @@ calPaceChanged();   // for testing: ?calplan=18:20,10:20
 const songRowShow = () => { $('songRow').style.display = $('bed').value === 'song' ? '' : 'none'; };
 $('bed').addEventListener('change', songRowShow); songRowShow();
 $('songFile').addEventListener('change', () => Song.pick($('songFile').files[0]));
-let CALIB = false, RHYTHM = false, calCue = { ph: null, idx: -1, said: -2 };
-async function start(calib = false, plan = null) {
-  CALIB = calib; RHYTHM = !!plan; calCue = { ph: null, idx: -1, said: -2 }; tel = null; if (plan) CAL_PLAN = plan; else if (CALIB) calPaceChanged();
+let CALIB = false, RHYTHM = false, MONITOR = false, mon = null, calCue = { ph: null, idx: -1, said: -2 };
+async function start(calib = false, plan = null, opts = {}) {
+  CALIB = calib; MONITOR = !!opts.monitor; RHYTHM = !!plan && !MONITOR; mon = null; calCue = { ph: null, idx: -1, said: -2 }; tel = null; if (plan) CAL_PLAN = plan; else if (CALIB) calPaceChanged();
   $('err').textContent = '';
   if (!calib && !plan && $('bed').value === 'song' && !Song.info) { $('err').textContent = Song.busy ? 'Your song is still getting ready – a moment.' : 'Pick your song first (under Sound).'; return; }
   await loadEngine();
@@ -2649,8 +2804,8 @@ async function start(calib = false, plan = null) {
   await ctx.resume();
   if (CONTACT) {   // phone on the body: the sonar page's contact engine (motion sensors in 0.1 s bins), no sound
     live = new Sonar.Contact(); binLog = []; beepLog = [];
-    coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, unit: '°', ...coachOpts });
-    live.onBin = b => { binLog.push(b); if (binLog.length > 9000) binLog.shift(); coach.onBin(b, live); };
+    coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, unit: '°', ...coachOpts }); mon = MONITOR ? new Monitor.Monitor(coach) : null;
+    live.onBin = b => { binLog.push(b); if (binLog.length > 9000) binLog.shift(); coach.onBin(b, live); if (mon) mon.step(b.t); };
     live.onAnalysis = () => coach.onAnalysis(live);
     running = true;
     setTimeout(() => { if (running && CONTACT && live && !live.nSamples) { const m = motion.avail ? 'this browser gives motion data without gravity' : 'no motion-sensor data from this phone/browser'; cev(clockNow(), `contact mode can’t work here: ${m}`); $('detail').textContent = 'No motion-sensor data – contact mode can’t work on this phone.'; } }, 3000);
@@ -2662,9 +2817,9 @@ async function start(calib = false, plan = null) {
   const alt = $('beepCode').value === 'alt';
   live = new Sonar.Live({ fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode, alt });
   sessBand = [f0, f1]; beepLog = []; if (!NATIVE) recInit(fs, len + 120);   // the whole session (for the replay)
-  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, every, ...coachOpts }); coach.mlModel = ML_MODEL; coach.phModel = PH_MODEL; coach.usualRate = roughRate();   // breathing-rate model: shown and logged, and it helps search nearby echoes for you (usual rate breaks ties)
+  coach = new Coach.Coach({ lengthS: len, targetRate: +$('target').value, every, ...coachOpts }); mon = MONITOR ? new Monitor.Monitor(coach) : null; coach.mlModel = ML_MODEL; coach.phModel = PH_MODEL; coach.usualRate = roughRate();   // breathing-rate model: shown and logged, and it helps search nearby echoes for you (usual rate breaks ties)
   tel = { v: TEL_V, startedAt: new Date().toISOString(), native: NATIVE, app: NATIVE && typeof NativeSonar.version === 'function' ? NativeSonar.version() : null, ua: navigator.userAgent,
-    code: { ...CODE_HASH }, models: { ml: ML_MODEL ? MODEL_HASH.ml : null, ph: PH_MODEL ? MODEL_HASH.ph : null }, settings: pageSettings(), calib: CALIB, rhythm: RHYTHM, plan: CALIB ? CAL_PLAN : null,
+    code: { ...CODE_HASH }, models: { ml: ML_MODEL ? MODEL_HASH.ml : null, ph: PH_MODEL ? MODEL_HASH.ph : null }, settings: pageSettings(), calib: CALIB, rhythm: RHYTHM, monitor: MONITOR, plan: CALIB ? CAL_PLAN : null,
     live: { fs, f0, f1, every, maxRange: mode === 'near' ? 1 : 3, gapM: 0, mode, alt }, coach: { lengthS: len, targetRate: +$('target').value, every, ...coachOpts }, usualRate: coach.usualRate,
     ev: [], motion: [], info: [] };
   { const addB = live.addBeep.bind(live), feedL = live.feed.bind(live);
@@ -2674,7 +2829,7 @@ async function start(calib = false, plan = null) {
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
     if (beepLog.length > 6000 * Math.max(1, 0.32 / every)) beepLog.shift();
-    coach.onCycle(res, live);
+    coach.onCycle(res, live); if (mon) mon.step(res.t);
   };
   live.onAnalysis = () => coach.onAnalysis(live);
   if (NATIVE) {   // the app plays the beeps (phone speaker) and records the mic; it sends mic chunks + where each beep lands in them
@@ -2729,7 +2884,7 @@ async function start(calib = false, plan = null) {
   volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; quietSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
-  $('session').classList.toggle('withLive', $('showLive').checked); liveRateAt = -1; ROUGH = roughRate(); roughTally = { at: -1, shown: 0, agree: 0 }; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
+  $('session').classList.toggle('withLive', $('showLive').checked && !MONITOR); $('session').classList.toggle('monitor', MONITOR); monDrawAt = -1; liveRateAt = -1; ROUGH = roughRate(); roughTally = { at: -1, shown: 0, agree: 0 }; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   Pond.start();
   paramTimer = setInterval(step, 100);
@@ -2876,7 +3031,7 @@ function step() {
   $('orb').style.transform = `scale(${(0.35 + 0.6 * mix).toFixed(3)})`;
   Pond.feed(st, coach);
   const cq = coach.calib && coach.calSilent && st.phase === 'guiding' ? coach.calib[coach.calibIdx] : null;
-  $('phase').textContent = cq ? (cq.rate ? `On your own · keep ${cq.rate} a minute` : 'Just breathe naturally') : PHASE_TEXT[st.phase] || st.phase;
+  $('phase').textContent = MONITOR ? 'Monitoring · breathe however you like' : cq ? (cq.rate ? `On your own · keep ${cq.rate} a minute` : 'Just breathe naturally') : PHASE_TEXT[st.phase] || st.phase;
   const left = Math.max(0, coach.L - e), mm = Math.floor(left / 60), ss = Math.floor(left % 60);
   let d = `${mm}:${String(ss).padStart(2, '0')} left`;
   if (st.phase === 'guiding' && st.pacerRate) d += ` · guide ${st.pacerRate.toFixed(1)}/min`;
@@ -2890,7 +3045,8 @@ function step() {
   if (Math.floor(st.e) !== searchAt) { searchAt = Math.floor(st.e); sonarView = sonarSees(st); if (sonarView && !st.locked) searchLog.push({ e: searchAt, text: sonarView });
     if (st.locked) { const q = coach._quality(); if (Number.isFinite(q)) qualLog.push(q); } }
   if (CALIB) calibCues(st);
-  if ($('showLive').checked) liveBox(st);
+  if ($('showLive').checked && !MONITOR) liveBox(st);
+  if (MONITOR) monitorView(st);
   if ($('showDbg').checked) { const c = live.hist.length ? live.hist[live.hist.length - 1] : null;
     if (NATIVE && !CONTACT && routesTick++ % 20 === 0) { try { routesTxt = NativeSonar.routes(); } catch (e) { } }
     const head = CONTACT ? `contact mode · ${live.nSamples} sensor samples · ${live.hasGyro ? 'gyroscope' : 'no gyroscope (tilt)'}${live.result && live.result.rotThr ? ' · movement limit ' + live.result.rotThr.toFixed(1) + ' °/s' : ''}\n`
@@ -3019,6 +3175,7 @@ let searchLog = [], searchAt = -1, sonarView = '', qualLog = [];
 // calibration: a soft wooden tap where the guide's breath in begins and a bell where breathing out begins (two different kinds of sound, not two pitches – a lone note can't be told high or low); a voice line at each new pace
 function calibCues(st) {
   const p = coach.pacer;
+  if (MONITOR) return;   // the monitor: no voice, no taps – nothing to follow
   if (coach.calibIdx !== calCue.idx) { calCue.idx = coach.calibIdx; const i = coach.calibIdx, q = CAL_PLAN[i], prev = CAL_PLAN[i - 1];
     if (RHYTHM && q) say(q.silent ? (q.rate ? 'rhHold' : 'rhFree') : prev && prev.silent && !prev.rate ? 'rhFollow' : 'rhSlower');
     else if (i === 0) say('calStart'); else if (i > 0 && i < CAL_PLAN.length) say('calSlower'); }
@@ -3053,6 +3210,69 @@ function liveBox(st) {
   drawWave($('liveWave'), c, LIVE_DARK);
   if (Math.floor(st.e) !== liveRateAt) { liveRateAt = Math.floor(st.e); drawRates($('liveRate'), c, LIVE_DARK);
     $('liveEv').textContent = c.events.slice(-3).reverse().map(v => `${fmt(v.e)} ${v.text}`).join('\n'); }
+}
+// ---------- breath monitor (no guide): the screen, its charts and its summary ----------
+let monDrawAt = -1;
+const monFmt = (v, u) => v === null || v === undefined || !isFinite(v) ? '–' : `${v > 0.004 ? '+' : v < -0.004 ? '−' : '±'}${Math.abs(v).toFixed(u === '°' ? 2 : Math.abs(v) >= 10 ? 1 : 2)} ${u}`;
+const monAbs = (v, u) => `${v.toFixed(2)} ${u}`;
+function monitorView(st) {
+  if (!mon) return; const u = mon.unit, v = mon.now();
+  $('monNow').textContent = v === null ? '–' : monFmt(v, u);
+  $('monNowSub').textContent = v === null ? (deafSince !== null ? 'the phone can’t hear its own beeps – media volume up, speaker uncovered' : CONTACT ? 'looking for breathing in the phone’s tilt – 0 is set when it is found' : 'looking for your chest echo – 0 is set the moment it is found')
+    : `from the start (0 at ${fmt(mon.firstT - coach.t0)}) · + = breathed in further than then` + (coach.polSrc === 'assumed' ? ' · which way is “in” is a first guess until a few breaths show it' : '') + (mon.gaps.length ? ` · echo lost ${mon.gaps.length}× (not measured)` : '');
+  const { halves, breaths } = mon.breaths(), h = halves[halves.length - 1];
+  $('monLast').textContent = h ? `${h.in ? 'Breathed in' : 'Breathed out'} ${monAbs(h.mm, u)}` : '';
+  $('monLastSub').textContent = h ? `${fmt(h.t1 - coach.t0)}${h.moved ? ' · with movement – take it with care' : ''}` : st.locked ? 'the first breath shows after a breath in and out' : '';
+  if (Math.floor(st.e * 2) !== monDrawAt) { monDrawAt = Math.floor(st.e * 2);
+    drawMon($('monWave'), mon, LIVE_DARK, 30); drawMon($('monAll'), mon, LIVE_DARK, null);
+    $('monList').textContent = breaths.slice(-8).reverse().map((b, i) => `${String(breaths.length - i).padStart(3)}  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  ${monFmt(b.net, u)}${b.moved ? '  moved' : ''}`).join('\n'); }
+}
+// the running displacement (+ = in); span = last N seconds, or null for the whole session; dots = the end of each breath out
+function drawMon(cv, M, T, span) {
+  const P = cvPrep(cv); if (!P) return; const { g, w, h } = P, GL = 34, GR = 4, top = 4, bot = h - 13, u = M.unit;
+  g.fillStyle = T.text; const S = M.series(span ? 100000 : 1500);
+  if (S.length < 2) { g.fillText('shows here once your chest echo is found', GL, h / 2); return; }
+  const tEnd = S[S.length - 1].t, tA = span ? tEnd - span : S[0].t, W = S.filter(p => p.t >= tA), { breaths } = M.breaths(), R = breaths.filter(b => b.tEnd >= tA);
+  const vals = W.map(p => p.v).concat([0]); let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(0.1, 0.08 * (hi - lo)); lo -= pad; hi += pad;
+  const X = t => GL + (t - tA) / Math.max(1, (span || tEnd - tA)) * (w - GL - GR), Y = v => bot - (v - lo) / (hi - lo) * (bot - top);
+  // movement: shaded
+  g.fillStyle = T.mv; for (let i = 1; i < W.length; i++) if (W[i].m) g.fillRect(X(W[i - 1].t), top, Math.max(1, X(W[i].t) - X(W[i - 1].t)), bot - top);
+  // zero line and a scale
+  const z = Math.round(Y(0)) + 0.5; g.strokeStyle = T.text; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(GL, z); g.lineTo(w - GR, z); g.stroke(); g.setLineDash([]);
+  g.fillStyle = T.text; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText('0', GL - 4, z);
+  const f1 = v => (v > 0 ? '+' : '') + v.toFixed(Math.abs(hi - lo) < 3 ? 1 : 0); if (Math.abs(Y(hi - pad) - z) > 12) g.fillText(f1(hi - pad), GL - 4, Y(hi - pad)); if (Math.abs(Y(lo + pad) - z) > 12) g.fillText(f1(lo + pad), GL - 4, Y(lo + pad));
+  g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText(u, 2, top + 9);
+  // the curve, broken where the echo was lost
+  g.strokeStyle = T.line; g.lineWidth = 1.5; g.beginPath(); let prev = null;
+  for (const p of W) { const x = X(p.t), y = Y(p.v); if (prev && prev.s === p.s) g.lineTo(x, y); else g.moveTo(x, y); prev = p; }
+  g.stroke();
+  g.strokeStyle = T.text; g.setLineDash([2, 2]); for (const q of M.gaps) if (q.t1 >= tA) { const x = Math.round(X(q.t1)) + 0.5; g.beginPath(); g.moveTo(x, top); g.lineTo(x, bot); g.stroke(); } g.setLineDash([]);
+  g.fillStyle = T.dots; for (const b of R) { g.beginPath(); g.arc(X(b.tEnd), Y(b.end), span ? 2.5 : 2, 0, 2 * Math.PI); g.fill(); }
+  // time axis
+  g.fillStyle = T.text; g.textBaseline = 'top'; g.textAlign = 'left'; g.fillText(span ? `−${span} s` : fmt(tA - coach.t0), GL, bot + 2); g.textAlign = 'right'; g.fillText(span ? 'now' : fmt(tEnd - coach.t0), w - GR, bot + 2);
+}
+// the summary: did it come back to 0, and where did the change come from
+function monitorRows(R) {
+  const u = R.unit, rows = [], f = v => monFmt(v, u);
+  if (!R.breaths.length && !R.measuredS) return { head: CONTACT ? 'No breathing found in the phone’s tilt' : 'Your chest echo wasn’t found', rows: [['Breathing', CONTACT ? 'not measured – rest the phone flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a breathing echo. Put the phone 20–50 cm from your chest, speaker end towards you, media volume up.']] };
+  const typ = R.inMed !== null ? (R.inMed + R.outMed) / 2 : null, tol = Math.max(u === '°' ? 0.05 : 0.3, typ ? 0.5 * typ : 0), back = R.end !== null && Math.abs(R.end) <= tol;
+  const head = R.end === null ? 'Not measured' : back ? `Came back to 0 (${f(R.end)})` : `Ended ${f(R.end)} from the start`;
+  rows.push(['Back to 0?', R.end === null ? '–' : back ? `<b>Yes</b> – ended ${f(R.end)} from where it started (within ±${tol.toFixed(1)} ${u}, about half a usual breath).`
+    : `<b>No</b> – ended ${f(R.end)} from where it started${typ ? `, about ${(Math.abs(R.end) / typ).toFixed(R.end / typ > 10 ? 0 : 1)}× a usual breath` : ''}. ${R.end > 0 ? '+ = the chest was further “in” (towards breathed-in) than at the start.' : '− = the chest had sunk further out than at the start.'}`]);
+  const sh = mon.shifts();
+  rows.push(['Where the change came from', `while still: ${f(R.calmMm)} over ${fmt(R.measuredS - R.moveS)} · while moving: ${f(R.moveMm)} over ${fmt(R.moveS)}`
+    + (sh.length ? `<br><span class="muted">biggest shifts: ${sh.slice().sort((a, b) => Math.abs(b.mm) - Math.abs(a.mm)).slice(0, 3).map(x => `${fmt(x.t0 - coach.t0)} ${f(x.mm)}`).join(' · ')} – a body or phone movement moves the value as much as breathing does</span>` : '')]);
+  if (R.breaths.length) rows.push(['Breaths', `${R.breaths.length} measured${R.clean.length < R.breaths.length ? ` (${R.breaths.length - R.clean.length} with movement)` : ''} · usual breath in <b>${monAbs(R.inMed ?? 0, u)}</b>, out <b>${monAbs(R.outMed ?? 0, u)}</b> · in minus out, all breaths added: ${f(R.netSum)}`]);
+  if (R.restFirst !== null) rows.push(['Resting point', `the end of each breath out: first ${f(R.restFirst)}, last ${f(R.restLast)}${R.restTrend !== null ? ` · trend ${f(R.restTrend)} a minute` : ''}`]);
+  rows.push(['Measurement', [R.jitter !== null ? `beep jitter ±${R.jitter.toFixed(3)} ${u}` : '', `followed ${fmt(R.measuredS)} from ${fmt(R.startT - coach.t0)}`, R.gaps ? `echo lost ${R.gaps}× (${R.gapS.toFixed(0)} s not measured – assumed no change)` : 'never lost',
+    R.jumps ? `${R.jumps} sudden jump${R.jumps > 1 ? 's' : ''} left out (${f(R.jumpMm)} – faster than a breath; if it was a real move, the end would be that much different)` : '', R.polSure ? '' : 'which way is “in” stayed a guess (too few clear breaths)'].filter(Boolean).join(' · ')]);
+  rows.push(['How exact', u === '°' ? 'Each breath: tilt of the phone in degrees, good to about ±0.02°. The running value drifts with any slow change in how the phone lies.'
+    : 'Each breath in or out: about ±0.1 mm while still. The running value over minutes: about ±1 mm at best – settling in the chair, slumping, the phone sliding and the air warming or cooling (≈ 0.9 mm per °C at 50 cm) all move it, and none of them can be told apart from the chest itself. The mm are along the line to the phone, not lung volume.']);
+  return { head, rows };
+}
+function monSumList(R) {
+  const u = R.unit; if (!R.breaths.length) return '–';
+  return ' time   in      out     in−out   rest\n' + R.breaths.map(b => `${fmt(b.t - coach.t0)}  ${b.inMm.toFixed(2).padStart(5)}  ${b.outMm.toFixed(2).padStart(5)}  ${monFmt(b.net, u).padStart(9)}  ${monFmt(b.end, u).padStart(9)}${b.moved ? '  moved' : ''}`).join('\n');
 }
 // the last 45 s of the breath signal of the person being followed; background = what each moment counted as
 function drawWave(cv, c, T) {
@@ -3160,7 +3380,9 @@ function showSummary(s, early) {
   saveProgress(s);
   if (!CALIB && s.followedRate) rows.push(['Guide', `you followed it down to ${s.followedRate.toFixed(1)} /min${s.followedPzS ? ` · pause after breathing out ${s.followedPzS.toFixed(1)} s` : ''}${s.arrivedS ? ` · settled at the slowest pace after ${fmt(s.arrivedS)} – the rest went to the silence` : ''} (next time the guide gets back there sooner)`]);
   const rh = RHYTHM && coach ? rhythmRows(coach.rhythmReport()) : null; if (rh) rows.push(...rh.rows);
-  if (coach && coach.calib && !RHYTHM) {   // calibration: for each guide pace, what the script and the model read (after 15 s to settle into it)
+  const monR = MONITOR && mon ? mon.report() : null, mr = monR ? monitorRows(monR) : null; if (mr) rows.push(...mr.rows);
+  $('monSumBox').style.display = monR && monR.measuredS ? '' : 'none'; if (monR) $('monSumList').textContent = monSumList(monR);
+  if (coach && coach.calib && !RHYTHM && !MONITOR) {   // calibration: for each guide pace, what the script and the model read (after 15 s to settle into it)
     const lines = coach.calib.map((q, i) => { const L = coach.log.filter(r => r.cal === i && r.phase === 'guiding'), Lk = L.slice(15), sc = Lk.filter(r => r.rn !== null).map(r => r.rn), ml = Lk.filter(r => r.mls).map(r => r.ml);
       if (!L.length) return null; const pct = (v) => Lk.length ? Math.round(100 * v / Lk.length) + '%' : '–';
       return `guide ${q.rate}/min → script ${sc.length ? Coach.med(sc).toFixed(1) : '–'} (shown ${pct(sc.length)}) · model ${ml.length ? Coach.med(ml).toFixed(1) : '–'} (shown ${pct(ml.length)})`; }).filter(Boolean);
@@ -3170,7 +3392,7 @@ function showSummary(s, early) {
   if (sigMed !== null && sigMed < 20) rows.push(['Sonar', `the phone could hardly hear its own beeps (${sigMed.toFixed(0)} dB above noise; normally 40–60). Usually: media volume low, sound going to earphones/Bluetooth, or the speaker/mic covered.`]);
   const probs = promptLog.filter(p => !/^(cal|rh)/.test(p.key));   // the guide's own instructions (calibration, rhythm test) aren't problems
   if (probs.length) rows.push(['Asked you', probs.map(p => `${fmt(p.e)} ${p.key === 'deaf' || p.key === 'deafVol' ? 'sonar can’t hear itself' : p.key === 'quiet' || p.key === 'quietHp' ? 'beeps too quiet' : p.key === 'lost' ? 'breathing lost' : 'breathing not found'}`).join(' · ')]);
-  if (RHYTHM) { } else if (!s.measured) rows.push(['Breathing', CONTACT ? 'not measured – no steady breathing found from the phone’s tilt. Rest it flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a steady breathing echo. The session ran as a fixed guide. Check the phone is still, 20–80 cm away, pointing at your body, media volume up.']);
+  if (RHYTHM || MONITOR) { } else if (!s.measured) rows.push(['Breathing', CONTACT ? 'not measured – no steady breathing found from the phone’s tilt. Rest it flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a steady breathing echo. The session ran as a fixed guide. Check the phone is still, 20–80 cm away, pointing at your body, media volume up.']);
   else {
     rows.push(['At the start', `${s.base.rate.toFixed(1)} breaths/min · breathing out ${pctTxt(1 - s.base.fi)} of each breath${s.base.cv != null ? ` · breath lengths varied ${pctTxt(s.base.cv)}` : ''}${s.base.by === 'model' ? ' · pace read by the model' : ''}`]);
     if (s.guided) rows.push(['While guided (last 2 min)', `${s.guided.rate.toFixed(1)} /min · breathing out ${pctTxt(1 - s.guided.fi)} · varied ${pctTxt(s.guided.cv)}`]);
@@ -3183,17 +3405,17 @@ function showSummary(s, early) {
     if (s.busyShare) rows.push(['Small movements', `${pctTxt(s.busyShare)} of the time (small quick movements – breathing was measured through them)`]);
     if (s.sighs || s.braceN) rows.push(['Also noticed', [s.sighs ? `${s.sighs} sigh${s.sighs > 1 ? 's' : ''}` : '', s.braceN ? `${s.braceN} tense spell${s.braceN > 1 ? 's' : ''} (sound softened)` : ''].filter(Boolean).join(' · ')]);
   }
-  if (coach && !RHYTHM) {   // stillness test readings (Yoga Sutra 1.31, Gita 6.19): flame, distracted time, exhale pause – same numbers as the CSV summary
+  if (coach && !RHYTHM && !MONITOR) {   // stillness test readings (Yoga Sutra 1.31, Gita 6.19): flame, distracted time, exhale pause – same numbers as the CSV summary
     const F = coach.log.filter(r => r.flame !== null && r.flame !== undefined).map(r => r.flame), Z = coach.allBreaths.filter(b => !b.half && b.pz !== undefined).map(b => b.pz), dS = coach.log.filter(r => r.vik).length;
     if (F.length) rows.push(['Flame (test)', `typical ${Coach.med(F).toFixed(2)} · best ${Math.max(...F).toFixed(2)} (0–1: still body, even breath) · distracted ${dS ? `${dS} s` : 'never'}${Z.length ? ` · pause after breathing out ${Coach.med(Z).toFixed(1)} s` : ''}`]);
   }
   if (!CALIB) rows.push(...Tinn.rows());
   const cs = cond ? cond.summary() : null;
-  if (cs && !RHYTHM) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
-  const head = rh ? rh.head : s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
-  $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${s.nBreaths} breaths measured</div><div class="big">${head}</div>${!rh && s.measured && (s.own || s.guided) ? `<div class="muted" style="margin:-2px 0 6px">your breathing: at the start → ${s.own ? 'on your own at the end' : 'while guided'} (the guide's own pace is in the events)</div>` : ''}<table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
+  if (cs && !RHYTHM && !MONITOR) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
+  const head = mr ? mr.head : rh ? rh.head : s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
+  $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${monR ? monR.breaths.length : s.nBreaths} breaths measured</div><div class="big">${head}</div>${!rh && !mr && s.measured && (s.own || s.guided) ? `<div class="muted" style="margin:-2px 0 6px">your breathing: at the start → ${s.own ? 'on your own at the end' : 'while guided'} (the guide's own pace is in the events)</div>` : ''}<table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
   $('sumRateBox').style.display = coach && coach.log.some(r => r.rn !== null) ? '' : 'none';
-  requestAnimationFrame(() => { if (coach && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); });
+  requestAnimationFrame(() => { if (coach && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); if (mon && $('monSumBox').style.display === '') drawMon($('monSum'), mon, sumPal(), null); });
   $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n') || '–';
   renderPulseSum();
 }
@@ -3338,7 +3560,7 @@ function pulseCsv(L) {
   L.push('', '# pulse frames (camera frame mean colour 0–255)', 'check,time_ms,red,green');
   for (const [w, r] of P) { const t0 = r.frames && r.frames.length ? r.frames[0][0] : 0; for (const q of r.frames || []) L.push([w, f(q[0] - t0, 1), f(q[1], 2), f(q[2], 2)].join(',')); }
 }
-if (window.Theme) { Theme.picker($('themeSel')); Theme.onChange(() => { if (coach && $('summary').style.display === '' && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); }); }
+if (window.Theme) { Theme.picker($('themeSel')); Theme.onChange(() => { if (coach && $('summary').style.display === '' && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); if (MONITOR && mon && $('summary').style.display === '' && $('monSumBox').style.display === '') drawMon($('monSum'), mon, sumPal(), null); }); }
 $('againBtn').onclick = showSetup;
 $('wavBtn').onclick = () => { $('saveMsg').textContent = 'Saving…'; setTimeout(() => { $('saveMsg').textContent = saveRecording(120); }, 30); };   // a whole test can take a few seconds
 $('recNow').onclick = () => { if (coach) cev(clockNow(), saveRecording(120)); };
@@ -3351,6 +3573,15 @@ function makeCsv() {
   if (RHYTHM) { const R = coach.rhythmReport() || [], f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d);
     L.push('# rhythm test (regularity 0–100: how alike the breaths are in length, depth and shape, and how clear the rhythm is; kind: free = no guide, guided, hold = guide quiet, keep its pace)', 'step,kind,pace,seconds,breaths,rate,rate_lo,rate_hi,length_cv,depth_cv,shape,clarity,regularity,at_pace,wave_rhythm_rate,model_rate,dist_cm,too_few_breaths,small_movement_share');
     for (const o of R) L.push([o.step, o.kind, o.pace ?? '', o.s, o.n, f(o.rate), f(o.lo), f(o.hi), f(o.cvT, 3), f(o.cvD, 3), f(o.shape, 3), f(o.clarity, 3), o.lock ?? '', f(o.atPace, 3), f(o.rnRate), f(o.mlRate), f(o.dist, 0), o.few ? 1 : 0, f(o.busy)].join(',')); }
+  if (MONITOR && mon) { const R = mon.report(), f = (v, d = 3) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d), e = t => f(t - coach.t0, 2);
+    L.push(`# breath monitor (no guide): running displacement in ${R.unit} from where the echo was first followed (+ = breathed in further); breath in/out = change between turning points (0.3 s averages); rest = where each breath out ended; moved = the coach saw movement during it`, 'what,value');
+    L.push(`start_s,${e(R.startT)}`, `followed_s,${f(R.measuredS, 1)}`, `end,${f(R.end)}`, `sum_of_breath_nets,${f(R.netSum)}`, `change_while_still,${f(R.calmMm)}`, `change_while_moving,${f(R.moveMm)}`, `moving_s,${f(R.moveS, 1)}`,
+      `rest_first,${f(R.restFirst)}`, `rest_last,${f(R.restLast)}`, `rest_trend_per_min,${f(R.restTrend)}`, `breath_in_median,${f(R.inMed)}`, `breath_out_median,${f(R.outMed)}`, `beep_jitter,${f(R.jitter, 4)}`,
+      `echo_lost_times,${R.gaps}`, `echo_lost_s,${f(R.gapS, 1)}`, `jumps_left_out,${R.jumps}`, `jumps_left_out_total,${f(R.jumpMm)}`, `in_direction,${R.polSure ? 'from the breath shape' : 'assumed'}`);
+    L.push('', '# breath monitor: each breath', 'start_s,top_s,end_s,in,out,in_minus_out,start,top,rest,moved');
+    for (const b of R.breaths) L.push([e(b.t), e(b.tTop), e(b.tEnd), f(b.inMm), f(b.outMm), f(b.net), f(b.start), f(b.top), f(b.end), b.moved ? 1 : 0].join(','));
+    L.push('', '# breath monitor: running displacement (up to 3000 points; piece = a new piece after the echo was lost)', 'time_s,displacement,piece,moving');
+    for (const q of mon.series(3000)) L.push([e(q.t), f(q.v), q.s, q.m ? 1 : 0].join(',')); }
   L.push('', '# summary', 'what,value');
   if (qualLog.length) L.push(`breath_vs_noise_median,${Coach.med(qualLog).toFixed(2)}`, `breath_vs_noise_needed,${CFG_Q}`);
   if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv != null ? s.base.cv.toFixed(3) : ''}`, `start_depth_mm,${s.base.depth ? s.base.depth.toFixed(3) : ''}`, `start_rate_from,${s.base.by === 'model' ? 'model' : 'script'}`);
