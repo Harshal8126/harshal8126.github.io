@@ -1557,7 +1557,8 @@ class Monitor {
   _at(t0, t1, s) { const out = []; for (let i = this.pts.length - 1; i >= 0; i--) { const p = this.pts[i]; if (p.t < t0) break; if (p.t <= t1 && p.s === s) out.push(p); } return out.reverse(); }
   // the extreme near the coach's turning point (its signal is smoothed, so the true top or bottom can sit up to ~0.5 s away), averaged over 0.3 s
   _turn(e) {
-    const P = this._at(e.t - 1, e.t + 0.8, this.seg); if (P.length < 2) return;
+    const last = this.turns[this.turns.length - 1], from = last && last.s === this.seg ? Math.max(e.t - 1, last.t + 0.05) : e.t - 1;   // never before the turn before it
+    const P = this._at(from, e.t + 0.8, this.seg); if (P.length < 2) return;
     let best = null;
     for (let i = 0; i < P.length; i++) { let s = 0, n = 0; for (let j = i; j >= 0 && P[i].t - P[j].t <= AVG / 2; j--) { s += P[j].u; n++; } for (let j = i + 1; j < P.length && P[j].t - P[i].t <= AVG / 2; j++) { s += P[j].u; n++; }
       const v = s / n; if (!best || (e.max ? v > best.u : v < best.u)) best = { t: P[i].t, u: v }; }
