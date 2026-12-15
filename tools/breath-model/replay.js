@@ -10,6 +10,7 @@
 //                                           --at work = the working copy, to try a change on a saved session)
 //   node replay.js rec.wav --csv out.csv    write the CSV the app showed (saved inside the WAV)
 //   node replay.js rec.wav --monitor        also run the guide-free breath monitor on it (--breaths: each breath; --monitor-csv f: its running displacement)
+//   node replay.js rec.wav --inject virtual_head.js   add a made-up moving echo (a head nodding beyond the chest) – see that file
 // Experiments: change Coach CFG values with env CFG='{"fadeSlip":false}' – the check then shows where the result changes.
 const fs_ = require('fs'), path = require('path'), { execSync } = require('child_process'), REPO = path.join(__dirname, '../../');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
@@ -35,6 +36,8 @@ parts.sort((a, b) => a.F0 - b.F0); meta = meta || {}; const T = meta.telemetry;
 for (let i = 1; i < parts.length; i++) if (parts[i].F0 !== parts[i - 1].F0 + parts[i - 1].x.length) console.log(`WARNING: the parts don't join up at frame ${parts[i].F0} – a part may be missing`);
 if (opt('--csv')) { if (!meta.csv) { console.log('no CSV in this recording'); process.exit(1); } fs_.writeFileSync(opt('--csv'), meta.csv); console.log('wrote', opt('--csv')); }
 if (!T) { console.log('This recording has no telemetry (saved before 14 Dec 2026, or a calibration WAV from an older page). Use wav_rates.js for it.'); process.exit(1); }
+// test: add made-up echoes to the audio before the replay (e.g. a moving head beyond the chest): node replay.js … --inject virtual_head.js
+if (opt('--inject')) require(path.resolve(opt('--inject')))({ parts, T, Sonar, fs: T.live.fs, env: process.env });
 
 // which code to run: the commit given, else the working copy if it matches, else the newest commit that matches
 let at = opt('--at'); if (at === 'work') { at = null; console.log('replaying with the working copy (--at work)'); }

@@ -110,9 +110,10 @@
     <label class="muted" style="display:block;margin:4px 0">Your usual breath rate <input id="roughRate" type="number" inputmode="numeric" min="3" max="42" step="1" placeholder="e.g. 16" style="width:4.5em"> /min – optional, for testing the model: the live panel shows whether it agrees with you (within 20%), and Save CSV keeps the rate as a rough label for training. Leave empty if you don't know it.</label>
     <details><summary>Sonar settings</summary>
       <div class="row">
-        <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option></select></label>
+        <label>Band <select id="band"><option value="17000,20000">17–20 kHz (near-silent)</option><option value="14000,20000">14–20 kHz</option><option value="17000,22500">17–22.5 kHz (near-silent, sharper – test)</option></select></label>
         <label>Beep volume <input id="bvol" type="range" min="20" max="100" value="100" style="width:90px;vertical-align:middle"></label>
       </div>
+      <div class="muted" style="font-size:13px;margin:2px 0 6px">Band: the wider the sweep, the sharper the beep tells distances apart. At 17–20 kHz an echo 8 cm beyond your chest (chin, face) still mixes into the chest reading at almost half its strength; 14–20 and 17–22.5 kHz cut that to under 1/20, so a nod disturbs the breath curve less. 17–22.5 kHz stays silent but needs a phone whose speaker and mic reach 22 kHz – test it with a saved recording.</div>
       <div class="row"><label>Beeps <select id="beepRate"><option value="0.32" selected>about 3 a second (standard)</option><option value="0.16">about 6 a second (test)</option><option value="0.1">about 10 a second (test)</option><option value="0.05">about 19 a second (test, new app)</option><option value="0.04">about 25 a second (test, new app)</option></select></label></div>
       <div class="row"><label>Beep pattern <select id="beepCode"><option value="same" selected>the same every beep (standard)</option><option value="alt">alternating rising / falling (test)</option></select></label></div>
       <div class="muted" style="font-size:13px;margin:2px 0 6px">Alternating: each beep is heard only through its own pattern, so a late echo of the previous beep (something moving a few metres away) can't pose as an echo next to you – it turns into a faint haze, about 10 dB weaker. Matters most at 19–25 beeps a second. To compare: two rhythm tests back to back, same place, one each way, recordings saved.</div>
@@ -296,6 +297,9 @@ const CFG = {
   fadeHold: true,   // in a fade (≥ 8 dB down) a step over 2× the usual clean step is held through, not added to the curve
   faceKeep: true,   // far-only movement with a steady chest echo = small face movement: logged, breaths kept
   faceSwingX: 4,    // …unless the chest curve swung this many times its usual 2 s range (a head nod read as a sigh 4× a breath on 9 Dec; a real sigh swings 2–3×)
+  gateFrom: null,    // test (off): cm – the followed echo is read through a sharper distance gate that shuts out everything from this far beyond it (head, shoulders)
+                     // and 14+ cm before it, so a nod can't leak into the chest curve (null = the plain gate, which lets an echo 8 cm beyond in at −7 dB, 10 cm at −11).
+  gateLoad: 1, gateMu: 100,   // its design: weight size vs shut-out (these give −15 dB at 7 cm, −19 at 8, ≤ −35 from 10 cm, for no more beep noise)
   bodyMoveDb: 6,     // dB above their own last 30 s
   fadeSlip: true,    // a jump while the echo has faded ≥ 8 dB is its phase spinning in the noise, not a movement (14 Dec)
   quietHop: true,    // a ≤ 2.5 cm hop of the followed echo at the same strength is a quiet re-centre, not a shift (14 Dec)
@@ -656,6 +660,40 @@ class Coach {
   // The followed echo faded (8 Dec rhythm test: twice 10–13 dB for 10–15 s while the body drifted 40 → 44 cm; the weak echo read as noise,
   // 34 s without a whole breath each time). When it has been ≥ 6 dB below its own last 20 s for 2 s and a neighbour within ~3 cm is still
   // strong, move there (quietly, unless a jump or gesture came with it).
+  // The beep's distance gate: an echo's reading at its distance step is the beep's match there, and the match spreads ±17 cm (17–20 kHz):
+  // an echo 8 cm beyond the chest still comes in at −7 dB, 10 cm at −11 dB. So a nod 8–12 cm beyond the chest moved the chest curve itself
+  // (15 Dec, made-up head added to a still recording: breaths 102 → 61). The sharper gate reads the followed echo as a weighted sum of the
+  // steps around it (−10…+35 cm), weights chosen once from the beep's own shape: 1 at the echo, ≤ −35 dB from 10 cm beyond it
+  // and from 14 cm before it (the phone's own sound), no more noise than the plain reading. Like a hearing aid's directional mic, but in distance.
+  _gateW(live, code) {
+    const ch = live.chs[code] || live.chs[0], key = `${ch.f0},${ch.f1},${live.fs},${code},${CFG.gateFrom},${CFG.gateLoad},${CFG.gateMu}`; this._gws = this._gws || {}; if (this._gws[key]) return this._gws[key];
+    const M = ch.M, spc = 2 / live.c * live.fs / 100, wc = live.wc, R = new Map();
+    const P = j => { if (R.has(j)) return R.get(j); let r = 0, i = 0; for (let k = 0; k < M; k++) { const kk = k + j; if (kk < 0 || kk >= M) continue; r += ch.tr[kk] * ch.tr[k] + ch.ti[kk] * ch.ti[k]; i += ch.ti[kk] * ch.tr[k] - ch.tr[kk] * ch.ti[k]; }
+      const a = -wc * j, v = [r * Math.cos(a) - i * Math.sin(a), r * Math.sin(a) + i * Math.cos(a)]; R.set(j, v); return v; };
+    const P0 = P(0)[0], Pn = j => { const v = P(j); return [v[0] / P0, v[1] / P0]; };
+    const taps = []; for (let j = Math.round(-10 * spc); j <= Math.round(35 * spc); j += 2) taps.push(j); const N = taps.length, n = 2 * N, W = n + 1;
+    const D = []; for (let d = Math.round(CFG.gateFrom * spc); d <= Math.round(35 * spc); d++) D.push(d); for (let d = Math.round(14 * spc); d <= Math.round(40 * spc); d++) D.push(-d);
+    // minimise noise (its spread over the steps is the gate's own shape) + CFG.gateLoad × the weights' size (so a small mismatch between this
+    // model and the real beep isn't blown up: weights ~100 read the static clutter as a −8 dB echo) + CFG.gateMu × the response over the
+    // shut-out distances, with response 1 at the echo
+    const A = new Float64Array(N * N * 2); for (let p = 0; p < N; p++) for (let q = 0; q < N; q++) { const v = Pn(taps[p] - taps[q]); A[2 * (p * N + q)] = v[0] + (p === q ? CFG.gateLoad : 0); A[2 * (p * N + q) + 1] = v[1]; }
+    for (const d of D) { const v = taps.map(t => Pn(t - d)); for (let p = 0; p < N; p++) for (let q = 0; q < N; q++) { A[2 * (p * N + q)] += CFG.gateMu * (v[p][0] * v[q][0] + v[p][1] * v[q][1]); A[2 * (p * N + q) + 1] += CFG.gateMu * (v[p][1] * v[q][0] - v[p][0] * v[q][1]); } }
+    const a = taps.map(t => Pn(t)), Mx = new Float64Array(n * W);
+    for (let p = 0; p < N; p++) { for (let q = 0; q < N; q++) { const ar = A[2 * (p * N + q)], ai = A[2 * (p * N + q) + 1]; Mx[p * W + q] = ar; Mx[p * W + N + q] = -ai; Mx[(N + p) * W + q] = ai; Mx[(N + p) * W + N + q] = ar; } Mx[p * W + n] = a[p][0]; Mx[(N + p) * W + n] = a[p][1]; }
+    for (let c = 0; c < n; c++) { let pv = c; for (let r = c + 1; r < n; r++) if (Math.abs(Mx[r * W + c]) > Math.abs(Mx[pv * W + c])) pv = r;
+      if (pv !== c) for (let q = 0; q <= n; q++) { const tmp = Mx[c * W + q]; Mx[c * W + q] = Mx[pv * W + q]; Mx[pv * W + q] = tmp; }
+      for (let r = 0; r < n; r++) { if (r === c) continue; const f = Mx[r * W + c] / Mx[c * W + c]; if (!f) continue; for (let q = c; q <= n; q++) Mx[r * W + q] -= f * Mx[c * W + q]; } }
+    let w = taps.map((_, p) => [Mx[p * W + n] / Mx[p * W + p], Mx[(N + p) * W + n] / Mx[(N + p) * W + N + p]]);
+    let sr = 0, si = 0; for (let p = 0; p < N; p++) { sr += w[p][0] * a[p][0] + w[p][1] * a[p][1]; si += w[p][0] * a[p][1] - w[p][1] * a[p][0]; }   // wᴴa → scaled to 1
+    const s2 = sr * sr + si * si; w = w.map(x => [(x[0] * sr + x[1] * si) / s2, (x[1] * sr - x[0] * si) / s2]);
+    return (this._gws[key] = { taps, wr: Float64Array.from(w, x => x[0]), wi: Float64Array.from(w, x => x[1]) });
+  }
+  // the followed echo through that gate: [re, im] (in the same units as res.pr/res.pi)
+  _gated(res, live, k) {
+    const G = this._gateW(live, res.code || 0), K = res.pr.length; let r = 0, i = 0;
+    for (let p = 0; p < G.taps.length; p++) { const kk = k + G.taps[p]; if (kk < 0 || kk >= K) continue; const zr = res.pr[kk], zi = res.pi[kk]; r += G.wr[p] * zr + G.wi[p] * zi; i += G.wr[p] * zi - G.wi[p] * zr; }   // Σ conj(w)·z
+    return [r, i];
+  }
   _fadeFollow(t, live) {
     const H = live.hist, n = H.length, k = this.lockK; if (live.mode !== 'near' || n < 20 || k === null) return;
     const now = H[n - 1].t, stp = Math.max(1, Math.round(0.1 / live.every)), med2 = kk => { const v = []; for (let i = n - 1; i >= 0 && H[i].t > now - 2; i -= stp) if (!H[i].bad && H[i].mag) v.push(H[i].mag[kk]); return v.length ? med(v) : 0; };
@@ -699,7 +737,8 @@ class Coach {
       if (this.candLog.length > nB(20000)) this.candLog.splice(0, this.candLog.length - nB(20000)); }
     if (this.lockK === null) return;
     if (res.jolt) { this.moveUntil = res.t + 1.5; this.movingNow = true; this.distSince = true; this.cand = null; return; }   // near mode: the phone shook during this beep – left out, no restart
-    const k = this.lockK, a = Math.atan2(res.pi[k], res.pr[k]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000, mag = Math.hypot(res.pi[k], res.pr[k]);
+    const k = this.lockK, zk = CFG.gateFrom && live.chs && live.mode === 'near' ? this._gated(res, live, k) : [res.pr[k], res.pi[k]];
+    const a = Math.atan2(zk[1], zk[0]), k2mm = -live.lambda / (4 * Math.PI) * 1000, lmm = live.lambda * 1000, mag = Math.hypot(zk[0], zk[1]);
     let binJump = false;
     // 14 Dec: a hop of the followed distance step by ≤ 2.5 cm with the echo just as strong (± 3 dB of its last 2 s) is the pick wandering over
     // the body's wide echo, not a move – it counted as one twice in 8 min (308.8 s: 3 steps at −28 → −28 dB; 343.0 s: 5 steps at −29 → −31 dB)
