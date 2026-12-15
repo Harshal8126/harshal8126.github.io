@@ -134,9 +134,9 @@
     <span><b>Pulse check at the start and end</b> – your fingertip on the back camera for about 45 s, before the session and again after it: heart rate and how much it varies beat to beat (HRV), to see what the session did. <span class="muted">Not a medical test.</span></span></label>
   <div id="monitorBox" style="display:none">
     <div class="box"><div><b>Monitor your breathing – no guide</b></div>
-      <div style="font-size:14px;margin:4px 0">Nothing to follow: no sound, no voice, no pace. Breathe however you like while the phone listens. Each breath in and each breath out shows in mm, and a <b>running displacement</b> starts at 0 the moment the phone finds your chest echo (usually within 10–30 s): breathing in adds, breathing out takes away. At the end you see whether it came back to 0 or settled somewhere else – and how much of that came from moving.</div>
+      <div style="font-size:14px;margin:4px 0">Nothing to follow: no sound, no voice, no pace. Breathe however you like while the phone listens. Each breath in and each breath out shows in mm, and a <b>running displacement</b> starts at 0 the moment the phone finds your chest echo (usually within 10–30 s): breathing in adds, breathing out takes away. A big movement is left out, and the next still stretch starts again from 0. At the end you see, for each still stretch on its own, whether it came back to 0 or settled somewhere else.</div>
       <div class="row"><label>Length <select id="monLen"><option value="180">3 min</option><option value="300" selected>5 min</option><option value="600">10 min</option><option value="1200">20 min</option><option value="3600">up to 1 hour – hold Stop when you like</option></select></label></div>
-      <div class="muted" style="font-size:13px">Put the phone still, 20–50 cm from your chest, speaker end towards you; the closer, the cleaner the mm. Try to stay in one position – a shift of your body moves the running value too, and the summary shows how much.</div>
+      <div class="muted" style="font-size:13px">Put the phone still, 20–50 cm from your chest, speaker end towards you; the closer, the cleaner the mm. Try to stay in one position – a shift of your body cuts the session into stretches.</div>
     </div>
     <button id="monHold" class="rh"><div class="fill"></div><span>Press and hold to start monitoring</span></button>
     <details style="margin-top:12px"><summary>How exact are the mm?</summary>
@@ -144,7 +144,7 @@
         <li><b>What is measured:</b> how much the distance from the phone to the part of your chest or belly that echoes most changes, along the line to the phone. It is not lung volume, and movement across that line shows less.</li>
         <li><b>How:</b> from the echo’s phase. One full turn of phase is half a wavelength of the 17–20 kHz beeps – about 9 mm – so 1 radian ≈ 1.5 mm, and a breath is a fraction of a turn. Each beep’s jitter is typically 0.02–0.1 mm; each in or out value is averaged over 0.3 s at the turning point.</li>
         <li><b>Each breath in or out:</b> good to about ±0.1 mm while you are still and the echo is clear (the summary shows this session’s jitter).</li>
-        <li><b>The running value over minutes:</b> much less sure – about ±1 mm at best. It also moves with slow body movement (settling into the chair, slumping, clothes), the phone sliding, and the air between you warming or cooling (sound gets 0.17% faster per °C: about 0.9 mm per °C at 50 cm). These can’t be told apart from your chest settling. Shifts the phone sees as movement are shown separately; if it loses your echo, that gap can’t be measured and the value just carries on.</li>
+        <li><b>The running value over minutes:</b> much less sure – about ±1 mm at best. It also moves with slow body movement (settling into the chair, slumping, clothes), the phone sliding, and the air between you warming or cooling (sound gets 0.17% faster per °C: about 0.9 mm per °C at 50 cm). These can’t be told apart from your chest settling. A movement the phone sees is left out when it is big (it moved the echo more than 1.5× a usual breath, at least 0.5 mm), and the next stretch starts from 0 once you have been still for 4 s; small ones stay in. If it loses your echo, the stretch ends there too. A slow slump that the phone doesn’t see as movement stays in the stretch.</li>
       </ul>
     </details>
   </div>
@@ -205,10 +205,10 @@
   <div class="box" id="sumRateBox" style="display:none"><b>Breathing rate through the session</b>
     <canvas id="sumRate" style="height:170px;margin-top:6px"></canvas>
     <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> rate each second (darker = clearer rhythm) · <span style="color:#8a8a8a">●</span> whole breaths · <span style="color:#00b894">╍</span> guide pace · <span style="color:#f47230">■</span> model (test)</div></div>
-  <div class="box" id="monSumBox" style="display:none"><b>Running displacement through the session</b>
+  <div class="box" id="monSumBox" style="display:none"><b>Each still stretch from its own 0</b>
     <canvas id="monSum" style="height:190px;margin-top:6px"></canvas>
-    <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> displacement from the start (up = breathed in further) · <span style="color:#8a8a8a">●</span> end of each breath out (your resting point) · <span style="color:#f47230">▬</span> movement seen · ┆ echo lost (not measured)</div>
-    <details style="margin-top:6px"><summary>Every breath</summary><div id="monSumList"></div></details>
+    <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> displacement from the start of each stretch (up = breathed in further) · <span style="color:#8a8a8a">●</span> end of each breath out (your resting point) · <span style="color:#f47230">▬</span> movement seen (a gap in the line = left out) · ┆ echo lost</div>
+    <details style="margin-top:6px"><summary>Every breath, by stretch</summary><div id="monSumList"></div></details>
   </div>
   <div class="row"><button id="movesBtn">Check each movement</button><button id="csvBtn">Save CSV</button><button id="wavBtn">Save whole session (for replay)</button><button id="againBtn">New session</button></div>
   <div class="muted" id="saveMsg"></div>
@@ -228,9 +228,9 @@
     <div id="monNowSub"></div>
     <div id="monLast"></div>
     <div id="monLastSub"></div>
-    <div class="lt">Last 30 s · up = breathed in · 0 = where you started</div>
+    <div class="lt">Last 30 s · up = breathed in · 0 = where this stretch started</div>
     <canvas id="monWave" style="height:110px"></canvas>
-    <div class="lt">Since the start · <span style="color:#e76624">orange</span> = movement seen</div>
+    <div class="lt">Since the start, each stretch from its own 0 · <span style="color:#e76624">orange</span> = movement seen</div>
     <canvas id="monAll" style="height:90px"></canvas>
     <div class="lt">Breaths (newest first): in · out · in minus out</div>
     <div id="monList"></div>
@@ -1473,39 +1473,68 @@ if (typeof module !== 'undefined') module.exports = Coach;
 <script id="monitor">
 // ================= Breath monitor (no guide, 15 Dec) =================
 // Follows the coach's own breath signal of your chest echo – its phase turned into distance (λ/4π per radian, ≈ 1.47 mm at 17–20 kHz),
-// unwrapped beep to beep, with the jumps the coach holds through left out – but WITHOUT the coach's drift removal, so slow changes stay in:
-//  - the running displacement: 0 where the chest echo is first followed, then every change added up; + = breathed in (chest further in);
+// unwrapped beep to beep, with the jumps the coach holds through left out – but WITHOUT the coach's drift removal, so slow changes stay in.
+// The session is cut into still stretches: a big movement (a shift of more than 1.5× a usual breath, at least 0.5 mm)
+// or a lost echo is left out, and the next stretch starts again from 0. For each stretch:
+//  - its running displacement: 0 where it starts, then every change added up; + = breathed in (chest further in);
 //  - each breath-in and breath-out in mm: the change between the coach's turning points, read on this undrifted signal (0.3 s average);
-//  - whether it comes back to 0: the end value, and the resting points (ends of breathing out) from first to last, with their trend.
-// When the coach restarts its signal (phone moved, echo lost or switched), what happened in the gap is unknown: the running value carries on
-// from where it was and the gap is logged. No DOM here; run by tools/breath-model/replay.js --monitor too.
+//  - whether it came back to 0: its end value, and its resting points (ends of breathing out) first and last.
+// Small movements stay in their stretch. No DOM here; run by tools/breath-model/replay.js --monitor too.
 const Monitor = (() => {
 'use strict';
 const med = a => { const b = Array.from(a).sort((x, y) => x - y), n = b.length; return !n ? NaN : n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
 const AVG = 0.3;   // s – the averaging around each turning point (beep jitter is ~0.03–0.1 mm, a breath 1–10 mm)
+const BIG_MM = 0.5; // mm – a movement that shifts the echo at least this much (or 1.5× a usual breath, if more) is left out and the next stretch starts from 0
+const SETTLE = 4;   // s – still this long after a big movement before a new stretch counts
 class Monitor {
   constructor(coach) {
     this.c = coach; this.unit = coach.unit === '°' ? '°' : 'mm';
-    this.pts = [];          // { t, u, s }: time, running displacement as measured (not yet turned so that + = in), piece number
-    this.seg = -1; this.segBase = 0; this.segStart = null; this.lastT = null; this.lastU = 0; this.fresh = true; this.gaps = [];
-    this.turns = []; this.lastTurnT = -Infinity; this.halves = []; this.jumps = { n: 0, mm: 0 }; this.firstT = null; this.moveMm = 0; this.calmMm = 0;
-    const r = coach._resetSignal.bind(coach); coach._resetSignal = () => { r(); this.fresh = true; };   // the coach restarted its signal: the next value starts a new piece
+    this.pts = [];          // { t, u, s, m, w }: time, displacement as measured (not yet turned so that + = in), piece, moving, window (−1 = left out)
+    this.seg = -1; this.lastT = null; this.lastU = 0; this.fresh = true; this.gaps = []; this.firstT = null;
+    this.segStart = null; this.segBase = 0;
+    this.wins = [];         // still stretches: { i, t0, t1, u0, u1, s, endedBy, moveMm, moveS }; each starts again from 0
+    this.win = null; this.spell = null; this.spells = [];   // the movement now (not yet known to be big or small), and every movement seen
+    this.turns = []; this.lastTurnT = -Infinity; this.halves = []; this.jumps = { n: 0, mm: 0 };
+    const r = coach._resetSignal.bind(coach); coach._resetSignal = () => { r(); this.fresh = true; };   // the coach restarted its signal: what follows is a new piece
   }
   get pol() { return this.c.pol || -1; }   // coach: pol > 0 = the signal rises as you breathe in
+  // a movement is big (left out, and the next still stretch starts again from 0) when it shifted the chest echo by more than 1.5× a usual breath
+  // (at least 0.5 mm / 0.05°); smaller ones stay in their stretch. A stretch counts once it has been still for SETTLE s: a movement before that
+  // joins the big one before it (a body shift often comes in a few bursts)
+  bigMm() { const H = this.halves.slice(-20).map(h => Math.abs(h.du)); return Math.max(this.unit === '°' ? 0.05 : BIG_MM, H.length >= 6 ? 1.5 * med(H) : 0); }
+  _close(endedBy, sp) { const w = this.win; if (!w) return; w.endedBy = endedBy; if (sp) { w.moveMm = this.pol * (sp.u1 - sp.u0); w.moveS = sp.t1 - sp.t0; } this.win = null; }
   // after every beep (or motion-sensor bin): take the coach's value if it took one at this moment
   step(t) {
     const c = this.c; if (c.d === null || c.d === undefined || c.lastT !== t) return;
-    if (this.fresh) {   // a new piece: carry on from where the last one ended
+    if (this.fresh) {   // a new piece: the echo was lost or switched – the stretch ends there, a new one starts from 0 when it is still again
       this.fresh = false; if (this.seg >= 0) this.gaps.push({ t0: this.lastT, t1: t }); this.seg++; this.segStart = c.d; this.segBase = this.lastU;
       if (this.firstT === null) this.firstT = t;
+      if (this.spell) { this._spellEnd(true); } this._close('echo lost');
     }
     const u = this.segBase + (c.d - this.segStart), mv = !!(c.movingNow || t < (c.maskUntil ?? -Infinity) || c.busyNow);   // the coach saw movement (a shift, a gesture, fast small moves)
-    if (this.pts.length && this.pts[this.pts.length - 1].s === this.seg) { const du = u - this.lastU; if (mv) this.moveMm += du; else this.calmMm += du; }
-    this.pts.push({ t, u, s: this.seg, m: mv }); this.lastT = t; this.lastU = u;
+    if (mv && this.win && this.win.tent && this.lastBig && this.lastBig.s === this.seg) {   // moving again within SETTLE s of a big movement: one movement
+      const w = this.wins.pop(); for (let k = w.k; k < this.pts.length; k++) this.pts[k].w = -1; this.win = null;
+      this.spell = { t0: this.lastBig.t0, u0: this.lastBig.u0, k: w.k, s: this.seg, join: true }; }
+    if (mv) { if (!this.spell) this.spell = { t0: this.lastT !== null && this.pts.length && this.pts[this.pts.length - 1].s === this.seg ? this.lastT : t, u0: this.pts.length && this.pts[this.pts.length - 1].s === this.seg ? this.lastU : u, k: this.pts.length, s: this.seg };
+      this.spell.t1 = t; this.spell.u1 = u; }
+    else { if (this.spell) this._spellEnd(false, u, t);
+      if (!this.win) { this.win = { i: this.wins.length, t0: t, t1: t, u0: u, u1: u, s: this.seg, k: this.pts.length, tent: this.wins.length > 0 || this.spells.length > 0, endedBy: null, moveMm: null, moveS: null }; this.wins.push(this.win); }
+      this.win.t1 = t; this.win.u1 = u; if (this.win.tent && t - this.win.t0 >= SETTLE) this.win.tent = false; }
+    this.pts.push({ t, u, s: this.seg, m: mv, w: this.win ? this.win.i : -1 }); this.lastT = t; this.lastU = u;
     const b = c.beepLog && c.beepLog[c.beepLog.length - 1]; if (b && b.t === t && b.jumped) { this.jumps.n++; this.jumps.mm += b.step; }
     // new turning points of the coach (end of breathing in / out): their value on this signal
     for (const e of c.ext || []) { if (e.t <= this.lastTurnT) continue; this.lastTurnT = e.t; this._turn(e); }
   }
+  // a movement ended (still again at t, value u) or was cut by a lost echo: big → its points are left out and the stretch before it ends
+  _spellEnd(cut, u, t) { const sp = this.spell; this.spell = null; if (!cut) { sp.t1 = t; sp.u1 = u; }
+    sp.big = cut || sp.join || Math.abs(sp.u1 - sp.u0) >= this.bigMm();
+    if (sp.join) { const L = this.lastBig; L.t1 = sp.t1; L.entry.t1 = sp.t1; L.entry.mm = this.pol * (sp.u1 - sp.u0); if (L.win) { L.win.moveMm = L.entry.mm; L.win.moveS = sp.t1 - sp.t0; } }
+    else this.spells.push({ t0: sp.t0, t1: sp.t1, mm: this.pol * (sp.u1 - sp.u0), big: sp.big });
+    if (!sp.big) return;
+    if (!sp.join) this.lastBig = { t0: sp.t0, u0: sp.u0, t1: sp.t1, s: sp.s, entry: this.spells[this.spells.length - 1], win: this.win };
+    for (let k = sp.k; k < this.pts.length; k++) this.pts[k].w = -1;
+    if (this.win) { // the stretch ends where the movement began
+      const w = this.win; w.t1 = sp.t0; const P = this.pts.filter((p, k) => k < sp.k && p.w === w.i); w.u1 = P.length ? P[P.length - 1].u : w.u0; this._close(cut ? 'echo lost' : 'movement', sp); } }
   _at(t0, t1, s) { const out = []; for (let i = this.pts.length - 1; i >= 0; i--) { const p = this.pts[i]; if (p.t < t0) break; if (p.t <= t1 && p.s === s) out.push(p); } return out.reverse(); }
   // the extreme near the coach's turning point (its signal is smoothed, so the true top or bottom can sit up to ~0.5 s away), averaged over 0.3 s
   _turn(e) {
@@ -1517,40 +1546,42 @@ class Monitor {
     this.turns.push(T);
     if (prev && prev.s === T.s && prev.max !== T.max) this.halves.push({ t0: prev.t, t1: T.t, du: T.u - prev.u, from: prev.u, to: T.u, moved: T.moved });
   }
-  // signed so that + = breathed in
-  now(span = 0.3) { if (!this.pts.length) return null; const L = this.pts[this.pts.length - 1], P = this._at(L.t - span, L.t, L.s); return this.pol * P.reduce((a, p) => a + p.u, 0) / P.length; }
-  // breaths: a breath-in and the breath-out right after it
+  // the still stretch that holds t0…t1 (the open one reaches to now while a movement is still being judged)
+  winAt(t0, t1) { for (let i = this.wins.length - 1; i >= 0; i--) { const w = this.wins[i], e = w === this.win ? Infinity : w.t1; if (t0 >= w.t0 && t1 <= e) return w; if (w.t1 < t0) break; } return null; }
+  get moving() { return !!this.spell; }
+  // the current stretch's value, signed so that + = breathed in; null while there is no stretch (moving, or not found yet)
+  now(span = 0.3) { const w = this.win; if (!w || this.spell) return null; const L = this.pts[this.pts.length - 1], P = this._at(L.t - span, L.t, L.s).filter(p => p.w === w.i);
+    return P.length ? this.pol * (P.reduce((a, p) => a + p.u, 0) / P.length - w.u0) : null; }
+  // breaths: a breath-in and the breath-out right after it, both inside one still stretch; values against that stretch's 0
   breaths() {
-    const pol = this.pol, H = this.halves.map(h => ({ ...h, in: pol * h.du > 0, mm: Math.abs(h.du), from: pol * h.from, to: pol * h.to })), B = [];
-    for (let i = 0; i + 1 < H.length; i++) { const a = H[i], b = H[i + 1]; if (!a.in || b.in || Math.abs(b.t0 - a.t1) > 1e-6) continue;
-      B.push({ t: a.t0, tTop: a.t1, tEnd: b.t1, inMm: a.mm, outMm: b.mm, net: a.mm - b.mm, start: a.from, top: a.to, end: b.to, moved: a.moved || b.moved }); i++; }
+    const pol = this.pol, H = [], B = [];
+    for (const h of this.halves) { const w = this.winAt(h.t0, h.t1); if (!w) continue; H.push({ ...h, w: w.i, in: pol * h.du > 0, mm: Math.abs(h.du), from: pol * (h.from - w.u0), to: pol * (h.to - w.u0) }); }
+    for (let i = 0; i + 1 < H.length; i++) { const a = H[i], b = H[i + 1]; if (!a.in || b.in || a.w !== b.w || Math.abs(b.t0 - a.t1) > 1e-6) continue;
+      B.push({ t: a.t0, tTop: a.t1, tEnd: b.t1, w: a.w, inMm: a.mm, outMm: b.mm, net: a.mm - b.mm, start: a.from, top: a.to, end: b.to, moved: a.moved || b.moved }); i++; }
     return { halves: H, breaths: B };
   }
   // beep-to-beep jitter of this signal: the change of the step (a breath's slope barely changes in one beep) ÷ √3, as the coach's breath-vs-noise
   jitter() { const P = this.pts.slice(-3000), D = []; for (let i = 2; i < P.length; i++) if (P[i].s === P[i - 2].s) D.push(Math.abs((P[i].u - P[i - 1].u) - (P[i - 1].u - P[i - 2].u)));
     return D.length >= 30 ? med(D) / Math.sqrt(3) : null; }
-  report(tEnd) {
-    const pol = this.pol, { halves, breaths } = this.breaths(), end = this.now(), clean = breaths.filter(b => !b.moved);
-    // resting points: where each breath-out ended (the chest's resting position), first to last, and their trend (least squares, mm a minute)
-    const rest = breaths.map(b => ({ t: b.tEnd, v: b.end })), fit = rest.length >= 3 ? (() => { const n = rest.length, mt = rest.reduce((a, r) => a + r.t, 0) / n, mv = rest.reduce((a, r) => a + r.v, 0) / n;
-      let sxy = 0, sxx = 0; for (const r of rest) { sxy += (r.t - mt) * (r.v - mv); sxx += (r.t - mt) ** 2; } return sxx > 0 ? 60 * sxy / sxx : null; })() : null;
-    const gapS = this.gaps.reduce((a, g) => a + (g.t1 - g.t0), 0);
-    return { unit: this.unit, measuredS: this.pts.length ? this.lastT - this.firstT : 0, startT: this.firstT, end, breaths, halves, clean,
-      inMed: clean.length ? med(clean.map(b => b.inMm)) : null, outMed: clean.length ? med(clean.map(b => b.outMm)) : null,
-      netSum: breaths.reduce((a, b) => a + b.net, 0), restFirst: rest.length ? rest[0].v : null, restLast: rest.length ? rest[rest.length - 1].v : null, restTrend: fit,
-      gaps: this.gaps.length, gapS, moveMm: pol * this.moveMm, calmMm: pol * this.calmMm, moveS: this._moveS(), jumps: this.jumps.n, jumpMm: pol * this.jumps.mm, jitter: this.jitter(), polSure: this.c.polSrc !== 'assumed' };
+  report() {
+    const pol = this.pol, { halves, breaths } = this.breaths(), clean = breaths.filter(b => !b.moved);
+    const inMed = clean.length ? med(clean.map(b => b.inMm)) : null, outMed = clean.length ? med(clean.map(b => b.outMm)) : null, typ = inMed !== null ? (inMed + outMed) / 2 : null;
+    const tol = Math.max(this.unit === '°' ? 0.05 : 0.3, typ ? 0.5 * typ : 0);   // back to 0 = within half a usual breath (at least 0.3 mm)
+    const W = this.wins.map(w => { const B = breaths.filter(b => b.w === w.i), rest = B.map(b => b.end), dur = w.t1 - w.t0;
+      // its last value: the 0.3 s before its end
+      const P = this.pts.filter(p => p.w === w.i && p.t >= w.t1 - 0.3 && p.t <= w.t1), end = P.length ? pol * (P.reduce((a, p) => a + p.u, 0) / P.length - w.u0) : 0;
+      return { i: w.i, t0: w.t0, t1: w.t1, dur, end, back: Math.abs(end) <= tol, breaths: B.length, restFirst: rest.length ? rest[0] : null, restLast: rest.length ? rest[rest.length - 1] : null,
+        endedBy: w === this.win ? 'end' : w.endedBy, moveMm: w.moveMm, moveS: w.moveS, short: dur < 20 || B.length < 2 }; });
+    const big = this.spells.filter(x => x.big), measuredS = this.pts.length ? this.lastT - this.firstT : 0;
+    return { unit: this.unit, measuredS, startT: this.firstT, wins: W, tol, breaths, halves, clean, inMed, outMed, bigMm: this.bigMm(),
+      stillS: W.reduce((a, w) => a + w.dur, 0), bigN: big.length, bigS: big.reduce((a, x) => a + x.t1 - x.t0, 0), smallN: this.spells.length - big.length,
+      gaps: this.gaps.length, gapS: this.gaps.reduce((a, g) => a + (g.t1 - g.t0), 0), jumps: this.jumps.n, jumpMm: pol * this.jumps.mm, jitter: this.jitter(), polSure: this.c.polSrc !== 'assumed' };
   }
-  _moveS() { let s = 0; for (let i = 1; i < this.pts.length; i++) if (this.pts[i].m && this.pts[i].s === this.pts[i - 1].s) s += this.pts[i].t - this.pts[i - 1].t; return s; }
-  // the biggest changes while moving: each movement spell with how far it shifted the running value
-  // (spells less than 3 s apart count as one)
-  shifts(min = 0.5) { const pol = this.pol, P = this.pts, sp = []; let a = null;
-    for (let i = 1; i <= P.length; i++) { const on = i < P.length && P[i].m && P[i].s === P[i - 1].s;
-      if (on && !a) a = { t0: P[i - 1].t, u0: P[i - 1].u, s: P[i].s }; else if (!on && a) { const q = P[i - 1], b = sp[sp.length - 1];
-        if (b && b.s === a.s && a.t0 - b.t1 < 3) { b.t1 = q.t; b.u1 = q.u; } else sp.push({ t0: a.t0, t1: q.t, u0: a.u0, u1: q.u, s: a.s }); a = null; } }
-    return sp.filter(x => Math.abs(x.u1 - x.u0) >= min).map(x => ({ t0: x.t0, t1: x.t1, mm: pol * (x.u1 - x.u0) })); }
-  // the whole running displacement (+ = in), thinned to ≤ n points, for the chart and the CSV
-  series(n = 1500) { const pol = this.pol, P = this.pts, k = Math.max(1, Math.ceil(P.length / n)), out = [];
-    for (let i = 0; i < P.length; i += k) { const Q = P.slice(i, i + k); out.push({ t: Q[0].t, v: pol * Q.reduce((a, p) => a + p.u, 0) / Q.length, s: Q[0].s, m: Q.some(p => p.m) }); } return out; }
+  // each still stretch's value from its own 0 (+ = in), thinned to ≤ n points; v = null where a big movement was left out
+  series(n = 1500, since = -Infinity) { const pol = this.pol; let lo = 0, hi = this.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (this.pts[m].t < since) lo = m + 1; else hi = m; }
+    const P = lo ? this.pts.slice(lo) : this.pts, k = Math.max(1, Math.ceil(P.length / n)), out = [];
+    for (let i = 0; i < P.length; i += k) { const Q = P.slice(i, i + k), w = Q[0].w, q = Q.filter(p => p.w === w);
+      out.push({ t: Q[0].t, v: w < 0 ? null : pol * (q.reduce((a, p) => a + p.u, 0) / q.length - this.wins[w].u0), w, s: Q[0].s, m: Q.some(p => p.m) }); } return out; }
 }
 return { Monitor };
 })();
@@ -3255,24 +3286,27 @@ let monDrawAt = -1;
 const monFmt = (v, u) => v === null || v === undefined || !isFinite(v) ? '–' : `${v > 0.004 ? '+' : v < -0.004 ? '−' : '±'}${Math.abs(v).toFixed(u === '°' ? 2 : Math.abs(v) >= 10 ? 1 : 2)} ${u}`;
 const monAbs = (v, u) => `${v.toFixed(2)} ${u}`;
 function monitorView(st) {
-  if (!mon) return; const u = mon.unit, v = mon.now();
-  $('monNow').textContent = v === null ? '–' : monFmt(v, u);
-  $('monNowSub').textContent = v === null ? (deafSince !== null ? 'the phone can’t hear its own beeps – media volume up, speaker uncovered' : CONTACT ? 'looking for breathing in the phone’s tilt – 0 is set when it is found' : 'looking for your chest echo – 0 is set the moment it is found')
-    : `from the start (0 at ${fmt(mon.firstT - coach.t0)}) · + = breathed in further than then` + (coach.polSrc === 'assumed' ? ' · which way is “in” is a first guess until a few breaths show it' : '') + (mon.gaps.length ? ` · echo lost ${mon.gaps.length}× (not measured)` : '');
+  if (!mon) return; const u = mon.unit, v = mon.now(), W = mon.wins, w = mon.win;
+  $('monNow').textContent = mon.moving ? 'moving…' : v === null ? '–' : monFmt(v, u);
+  $('monNowSub').textContent = mon.moving ? 'if it’s a big movement it is left out, and a new stretch starts from 0 once you are still'
+    : v === null ? (deafSince !== null ? 'the phone can’t hear its own beeps – media volume up, speaker uncovered' : CONTACT ? 'looking for breathing in the phone’s tilt – 0 is set when it is found' : 'looking for your chest echo – 0 is set the moment it is found')
+    : `stretch ${w.i + 1}, 0 at ${fmt(w.t0 - coach.t0)} · + = breathed in further than then` + (coach.polSrc === 'assumed' ? ' · which way is “in” is a first guess until a few breaths show it' : '');
   const { halves, breaths } = mon.breaths(), h = halves[halves.length - 1];
   $('monLast').textContent = h ? `${h.in ? 'Breathed in' : 'Breathed out'} ${monAbs(h.mm, u)}` : '';
-  $('monLastSub').textContent = h ? `${fmt(h.t1 - coach.t0)}${h.moved ? ' · with movement – take it with care' : ''}` : st.locked ? 'the first breath shows after a breath in and out' : '';
+  $('monLastSub').textContent = h ? `${fmt(h.t1 - coach.t0)}${h.moved ? ' · with small movement – take it with care' : ''}` : st.locked ? 'the first breath shows after a breath in and out' : '';
   if (Math.floor(st.e * 2) !== monDrawAt) { monDrawAt = Math.floor(st.e * 2);
     drawMon($('monWave'), mon, LIVE_DARK, 30); drawMon($('monAll'), mon, LIVE_DARK, null);
-    $('monList').textContent = breaths.slice(-8).reverse().map((b, i) => `${String(breaths.length - i).padStart(3)}  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  ${monFmt(b.net, u)}${b.moved ? '  moved' : ''}`).join('\n'); }
+    const R = mon.report(), done = R.wins.filter(x => x.endedBy !== 'end').slice(-4);
+    $('monList').textContent = (done.length ? done.map(x => `stretch ${x.i + 1}  ${fmt(x.t0 - coach.t0)}–${fmt(x.t1 - coach.t0)}  ended ${monFmt(x.end, u)}${x.short ? '  (short)' : x.back ? '  back to 0' : ''}`).join('\n') + '\n\n' : '')
+      + breaths.slice(-8).reverse().map((b, i) => `${String(breaths.length - i).padStart(3)}  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  ${monFmt(b.net, u)}${b.moved ? '  moved' : ''}`).join('\n'); }
 }
-// the running displacement (+ = in); span = last N seconds, or null for the whole session; dots = the end of each breath out
+// each still stretch from its own 0 (+ = in); span = last N seconds, or null for the whole session; dots = the end of each breath out
 function drawMon(cv, M, T, span) {
   const P = cvPrep(cv); if (!P) return; const { g, w, h } = P, GL = 34, GR = 4, top = 4, bot = h - 13, u = M.unit;
-  g.fillStyle = T.text; const S = M.series(span ? 100000 : 1500);
-  if (S.length < 2) { g.fillText('shows here once your chest echo is found', GL, h / 2); return; }
+  g.fillStyle = T.text; const S = M.series(span ? 100000 : 1500, span && M.lastT !== null ? M.lastT - span - 1 : -Infinity);
+  if (S.filter(p => p.v !== null).length < 2) { g.fillText(M.moving ? 'moving – waiting for you to be still' : 'shows here once your chest echo is found', GL, h / 2); return; }
   const tEnd = S[S.length - 1].t, tA = span ? tEnd - span : S[0].t, W = S.filter(p => p.t >= tA), { breaths } = M.breaths(), R = breaths.filter(b => b.tEnd >= tA);
-  const vals = W.map(p => p.v).concat([0]); let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(0.1, 0.08 * (hi - lo)); lo -= pad; hi += pad;
+  const vals = W.filter(p => p.v !== null).map(p => p.v).concat([0]); let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(0.1, 0.08 * (hi - lo)); lo -= pad; hi += pad;
   const X = t => GL + (t - tA) / Math.max(1, (span || tEnd - tA)) * (w - GL - GR), Y = v => bot - (v - lo) / (hi - lo) * (bot - top);
   // movement: shaded
   g.fillStyle = T.mv; for (let i = 1; i < W.length; i++) if (W[i].m) g.fillRect(X(W[i - 1].t), top, Math.max(1, X(W[i].t) - X(W[i - 1].t)), bot - top);
@@ -3281,37 +3315,41 @@ function drawMon(cv, M, T, span) {
   g.fillStyle = T.text; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText('0', GL - 4, z);
   const f1 = v => (v > 0 ? '+' : '') + v.toFixed(Math.abs(hi - lo) < 3 ? 1 : 0); if (Math.abs(Y(hi - pad) - z) > 12) g.fillText(f1(hi - pad), GL - 4, Y(hi - pad)); if (Math.abs(Y(lo + pad) - z) > 12) g.fillText(f1(lo + pad), GL - 4, Y(lo + pad));
   g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText(u, 2, top + 9);
-  // the curve, broken where the echo was lost
+  // the curve: each stretch on its own, broken where a big movement was left out
   g.strokeStyle = T.line; g.lineWidth = 1.5; g.beginPath(); let prev = null;
-  for (const p of W) { const x = X(p.t), y = Y(p.v); if (prev && prev.s === p.s) g.lineTo(x, y); else g.moveTo(x, y); prev = p; }
+  for (const p of W) { if (p.v === null) { prev = null; continue; } const x = X(p.t), y = Y(p.v); if (prev && prev.w === p.w) g.lineTo(x, y); else g.moveTo(x, y); prev = p; }
   g.stroke();
   g.strokeStyle = T.text; g.setLineDash([2, 2]); for (const q of M.gaps) if (q.t1 >= tA) { const x = Math.round(X(q.t1)) + 0.5; g.beginPath(); g.moveTo(x, top); g.lineTo(x, bot); g.stroke(); } g.setLineDash([]);
   g.fillStyle = T.dots; for (const b of R) { g.beginPath(); g.arc(X(b.tEnd), Y(b.end), span ? 2.5 : 2, 0, 2 * Math.PI); g.fill(); }
+  // stretch numbers (whole session)
+  if (!span && M.wins.length > 1) { g.fillStyle = T.text; g.textAlign = 'left'; g.textBaseline = 'top'; for (const x of M.wins) if (X(x.t1) - X(x.t0) > 14) g.fillText(String(x.i + 1), X(x.t0) + 2, top); }
   // time axis
   g.fillStyle = T.text; g.textBaseline = 'top'; g.textAlign = 'left'; g.fillText(span ? `−${span} s` : fmt(tA - coach.t0), GL, bot + 2); g.textAlign = 'right'; g.fillText(span ? 'now' : fmt(tEnd - coach.t0), w - GR, bot + 2);
 }
-// the summary: did it come back to 0, and where did the change come from
+// the summary: each still stretch on its own – did it come back to 0
 function monitorRows(R) {
-  const u = R.unit, rows = [], f = v => monFmt(v, u);
-  if (!R.breaths.length && !R.measuredS) return { head: CONTACT ? 'No breathing found in the phone’s tilt' : 'Your chest echo wasn’t found', rows: [['Breathing', CONTACT ? 'not measured – rest the phone flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a breathing echo. Put the phone 20–50 cm from your chest, speaker end towards you, media volume up.']] };
-  const typ = R.inMed !== null ? (R.inMed + R.outMed) / 2 : null, tol = Math.max(u === '°' ? 0.05 : 0.3, typ ? 0.5 * typ : 0), back = R.end !== null && Math.abs(R.end) <= tol;
-  const head = R.end === null ? 'Not measured' : back ? `Came back to 0 (${f(R.end)})` : `Ended ${f(R.end)} from the start`;
-  rows.push(['Back to 0?', R.end === null ? '–' : back ? `<b>Yes</b> – ended ${f(R.end)} from where it started (within ±${tol.toFixed(1)} ${u}, about half a usual breath).`
-    : `<b>No</b> – ended ${f(R.end)} from where it started${typ ? `, about ${(Math.abs(R.end) / typ).toFixed(R.end / typ > 10 ? 0 : 1)}× a usual breath` : ''}. ${R.end > 0 ? '+ = the chest was further “in” (towards breathed-in) than at the start.' : '− = the chest had sunk further out than at the start.'}`]);
-  const sh = mon.shifts();
-  rows.push(['Where the change came from', `while still: ${f(R.calmMm)} over ${fmt(R.measuredS - R.moveS)} · while moving: ${f(R.moveMm)} over ${fmt(R.moveS)}`
-    + (sh.length ? `<br><span class="muted">biggest shifts: ${sh.slice().sort((a, b) => Math.abs(b.mm) - Math.abs(a.mm)).slice(0, 3).map(x => `${fmt(x.t0 - coach.t0)} ${f(x.mm)}`).join(' · ')} – a body or phone movement moves the value as much as breathing does</span>` : '')]);
-  if (R.breaths.length) rows.push(['Breaths', `${R.breaths.length} measured${R.clean.length < R.breaths.length ? ` (${R.breaths.length - R.clean.length} with movement)` : ''} · usual breath in <b>${monAbs(R.inMed ?? 0, u)}</b>, out <b>${monAbs(R.outMed ?? 0, u)}</b> · in minus out, all breaths added: ${f(R.netSum)}`]);
-  if (R.restFirst !== null) rows.push(['Resting point', `the end of each breath out: first ${f(R.restFirst)}, last ${f(R.restLast)}${R.restTrend !== null ? ` · trend ${f(R.restTrend)} a minute` : ''}`]);
-  rows.push(['Measurement', [R.jitter !== null ? `beep jitter ±${R.jitter.toFixed(3)} ${u}` : '', `followed ${fmt(R.measuredS)} from ${fmt(R.startT - coach.t0)}`, R.gaps ? `echo lost ${R.gaps}× (${R.gapS.toFixed(0)} s not measured – assumed no change)` : 'never lost',
-    R.jumps ? `${R.jumps} sudden jump${R.jumps > 1 ? 's' : ''} left out (${f(R.jumpMm)} – faster than a breath; if it was a real move, the end would be that much different)` : '', R.polSure ? '' : 'which way is “in” stayed a guess (too few clear breaths)'].filter(Boolean).join(' · ')]);
-  rows.push(['How exact', u === '°' ? 'Each breath: tilt of the phone in degrees, good to about ±0.02°. The running value drifts with any slow change in how the phone lies.'
-    : 'Each breath in or out: about ±0.1 mm while still. The running value over minutes: about ±1 mm at best – settling in the chair, slumping, the phone sliding and the air warming or cooling (≈ 0.9 mm per °C at 50 cm) all move it, and none of them can be told apart from the chest itself. The mm are along the line to the phone, not lung volume.']);
+  const u = R.unit, rows = [], f = v => monFmt(v, u), W = R.wins;
+  if (!W.length) return { head: CONTACT ? 'No breathing found in the phone’s tilt' : 'Your chest echo wasn’t found', rows: [['Breathing', CONTACT ? 'not measured – rest the phone flat on your chest or upper belly, hand off it.' : 'not measured – the sonar didn’t find a breathing echo. Put the phone 20–50 cm from your chest, speaker end towards you, media volume up.']] };
+  const judged = W.filter(x => !x.short), back = judged.filter(x => x.back).length, one = W.length === 1 ? W[0] : null;
+  const head = one ? (one.back ? `Came back to 0 (${f(one.end)})` : `Ended ${f(one.end)} from the start`)
+    : `${W.length} still stretches · ${judged.length ? `${back} of ${judged.length} came back to 0` : 'all too short to judge'}`;
+  const why = x => x.endedBy === 'movement' ? ` · then a big movement (${f(x.moveMm)}, ${x.moveS.toFixed(1)} s) – left out` : x.endedBy === 'echo lost' ? ' · then the echo was lost' : '';
+  rows.push(['Each stretch', W.map(x => `<b>${x.i + 1}.</b> ${fmt(x.t0 - coach.t0)}–${fmt(x.t1 - coach.t0)} (${fmt(x.dur)}, ${x.breaths} breath${x.breaths === 1 ? '' : 's'}): ended <b>${f(x.end)}</b> – `
+    + (x.short ? 'too short to judge' : x.back ? 'back to 0' : 'not back to 0') + (x.restFirst !== null && x.breaths >= 2 ? `<span class="muted"> · resting point ${f(x.restFirst)} → ${f(x.restLast)}</span>` : '') + why(x)).join('<br>')
+    + `<br><span class="muted">back to 0 = within ±${R.tol.toFixed(1)} ${u}, about half a usual breath; a stretch under 20 s or 2 breaths isn’t judged</span>`]);
+  rows.push(['Left out', `${R.bigN ? `${R.bigN} big movement${R.bigN > 1 ? 's' : ''} (${R.bigS.toFixed(0)} s)` : 'no big movement'}${R.gaps ? ` · echo lost ${R.gaps}× (${R.gapS.toFixed(0)} s)` : ''} · still: ${fmt(R.stillS)} of ${fmt(R.measuredS)}`
+    + `<br><span class="muted">big = moved the echo more than ${R.bigMm.toFixed(1)} ${u} (1.5× a usual breath, at least 0.5 mm)${R.smallN ? `; ${R.smallN} small movement${R.smallN > 1 ? 's' : ''} stayed in ${R.smallN > 1 ? 'their stretches' : 'its stretch'}` : ''}</span>`]);
+  if (R.breaths.length) rows.push(['Breaths', `${R.breaths.length} measured${R.clean.length < R.breaths.length ? ` (${R.breaths.length - R.clean.length} with small movement)` : ''} · usual breath in <b>${monAbs(R.inMed ?? 0, u)}</b>, out <b>${monAbs(R.outMed ?? 0, u)}</b>`]);
+  rows.push(['Measurement', [R.jitter !== null ? `beep jitter ±${R.jitter.toFixed(3)} ${u}` : '', `followed ${fmt(R.measuredS)} from ${fmt(R.startT - coach.t0)}`,
+    R.jumps ? `${R.jumps} sudden jump${R.jumps > 1 ? 's' : ''} left out (${f(R.jumpMm)} – faster than a breath)` : '', R.polSure ? '' : 'which way is “in” stayed a guess (too few clear breaths)'].filter(Boolean).join(' · ')]);
+  rows.push(['How exact', u === '°' ? 'Each breath: tilt of the phone in degrees, good to about ±0.02°. A stretch’s value drifts with any slow change in how the phone lies.'
+    : 'Each breath in or out: about ±0.1 mm while still. A stretch’s value over minutes: about ±1 mm at best – a slow slump the phone doesn’t see as movement, the phone sliding and the air warming or cooling (≈ 0.9 mm per °C at 50 cm) all move it. A stretch starts wherever you are in a breath, so its end can differ by up to a breath; the resting points (ends of breathing out) compare like with like. The mm are along the line to the phone, not lung volume.']);
   return { head, rows };
 }
 function monSumList(R) {
-  const u = R.unit; if (!R.breaths.length) return '–';
-  return ' time   in      out     in−out   rest\n' + R.breaths.map(b => `${fmt(b.t - coach.t0)}  ${b.inMm.toFixed(2).padStart(5)}  ${b.outMm.toFixed(2).padStart(5)}  ${monFmt(b.net, u).padStart(9)}  ${monFmt(b.end, u).padStart(9)}${b.moved ? '  moved' : ''}`).join('\n');
+  const u = R.unit; if (!R.wins.length) return '–';
+  return R.wins.map(x => { const B = R.breaths.filter(b => b.w === x.i);
+    return `stretch ${x.i + 1}  ${fmt(x.t0 - coach.t0)}–${fmt(x.t1 - coach.t0)}  ended ${monFmt(x.end, u)}\n` + (B.length ? ' time   in      out     in−out   rest\n' + B.map(b => `${fmt(b.t - coach.t0)}  ${b.inMm.toFixed(2).padStart(5)}  ${b.outMm.toFixed(2).padStart(5)}  ${monFmt(b.net, u).padStart(9)}  ${monFmt(b.end, u).padStart(9)}${b.moved ? '  moved' : ''}`).join('\n') : ' no whole breath'); }).join('\n\n');
 }
 // the last 45 s of the breath signal of the person being followed; background = what each moment counted as
 function drawWave(cv, c, T) {
@@ -3613,14 +3651,15 @@ function makeCsv() {
     L.push('# rhythm test (regularity 0–100: how alike the breaths are in length, depth and shape, and how clear the rhythm is; kind: free = no guide, guided, hold = guide quiet, keep its pace)', 'step,kind,pace,seconds,breaths,rate,rate_lo,rate_hi,length_cv,depth_cv,shape,clarity,regularity,at_pace,wave_rhythm_rate,model_rate,dist_cm,too_few_breaths,small_movement_share');
     for (const o of R) L.push([o.step, o.kind, o.pace ?? '', o.s, o.n, f(o.rate), f(o.lo), f(o.hi), f(o.cvT, 3), f(o.cvD, 3), f(o.shape, 3), f(o.clarity, 3), o.lock ?? '', f(o.atPace, 3), f(o.rnRate), f(o.mlRate), f(o.dist, 0), o.few ? 1 : 0, f(o.busy)].join(',')); }
   if (MONITOR && mon) { const R = mon.report(), f = (v, d = 3) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d), e = t => f(t - coach.t0, 2);
-    L.push(`# breath monitor (no guide): running displacement in ${R.unit} from where the echo was first followed (+ = breathed in further); breath in/out = change between turning points (0.3 s averages); rest = where each breath out ended; moved = the coach saw movement during it`, 'what,value');
-    L.push(`start_s,${e(R.startT)}`, `followed_s,${f(R.measuredS, 1)}`, `end,${f(R.end)}`, `sum_of_breath_nets,${f(R.netSum)}`, `change_while_still,${f(R.calmMm)}`, `change_while_moving,${f(R.moveMm)}`, `moving_s,${f(R.moveS, 1)}`,
-      `rest_first,${f(R.restFirst)}`, `rest_last,${f(R.restLast)}`, `rest_trend_per_min,${f(R.restTrend)}`, `breath_in_median,${f(R.inMed)}`, `breath_out_median,${f(R.outMed)}`, `beep_jitter,${f(R.jitter, 4)}`,
-      `echo_lost_times,${R.gaps}`, `echo_lost_s,${f(R.gapS, 1)}`, `jumps_left_out,${R.jumps}`, `jumps_left_out_total,${f(R.jumpMm)}`, `in_direction,${R.polSure ? 'from the breath shape' : 'assumed'}`);
-    L.push('', '# breath monitor: each breath', 'start_s,top_s,end_s,in,out,in_minus_out,start,top,rest,moved');
-    for (const b of R.breaths) L.push([e(b.t), e(b.tTop), e(b.tEnd), f(b.inMm), f(b.outMm), f(b.net), f(b.start), f(b.top), f(b.end), b.moved ? 1 : 0].join(','));
-    L.push('', '# breath monitor: running displacement (up to 3000 points; piece = a new piece after the echo was lost)', 'time_s,displacement,piece,moving');
-    for (const q of mon.series(3000)) L.push([e(q.t), f(q.v), q.s, q.m ? 1 : 0].join(',')); }
+    L.push(`# breath monitor (no guide): still stretches, each from its own 0, in ${R.unit} (+ = breathed in further); a big movement (more than big_movement) or a lost echo ends a stretch and is left out; breath in/out = change between turning points (0.3 s averages); rest = where each breath out ended`, 'what,value');
+    L.push(`start_s,${e(R.startT)}`, `followed_s,${f(R.measuredS, 1)}`, `still_s,${f(R.stillS, 1)}`, `stretches,${R.wins.length}`, `big_movements,${R.bigN}`, `big_movement_s,${f(R.bigS, 1)}`, `small_movements_kept,${R.smallN}`, `big_movement,${f(R.bigMm)}`, `back_to_0_within,${f(R.tol)}`,
+      `breath_in_median,${f(R.inMed)}`, `breath_out_median,${f(R.outMed)}`, `beep_jitter,${f(R.jitter, 4)}`, `echo_lost_times,${R.gaps}`, `echo_lost_s,${f(R.gapS, 1)}`, `jumps_left_out,${R.jumps}`, `jumps_left_out_total,${f(R.jumpMm)}`, `in_direction,${R.polSure ? 'from the breath shape' : 'assumed'}`);
+    L.push('', '# breath monitor: each still stretch', 'stretch,start_s,end_s,length_s,breaths,end,back_to_0,rest_first,rest_last,ended_by,movement_after,movement_after_s');
+    for (const x of R.wins) L.push([x.i + 1, e(x.t0), e(x.t1), f(x.dur, 1), x.breaths, f(x.end), x.short ? 'too short' : x.back ? 1 : 0, f(x.restFirst), f(x.restLast), x.endedBy, f(x.moveMm), f(x.moveS, 1)].join(','));
+    L.push('', '# breath monitor: each breath (values from its stretch\'s 0)', 'stretch,start_s,top_s,end_s,in,out,in_minus_out,start,top,rest,moved');
+    for (const b of R.breaths) L.push([b.w + 1, e(b.t), e(b.tTop), e(b.tEnd), f(b.inMm), f(b.outMm), f(b.net), f(b.start), f(b.top), f(b.end), b.moved ? 1 : 0].join(','));
+    L.push('', '# breath monitor: displacement (up to 3000 points; stretch 0 = left out)', 'time_s,displacement,stretch,moving');
+    for (const q of mon.series(3000)) L.push([e(q.t), f(q.v), q.w + 1, q.m ? 1 : 0].join(',')); }
   L.push('', '# summary', 'what,value');
   if (qualLog.length) L.push(`breath_vs_noise_median,${Coach.med(qualLog).toFixed(2)}`, `breath_vs_noise_needed,${CFG_Q}`);
   if (s.base) L.push(`start_rate,${s.base.rate.toFixed(2)}`, `start_exhale_share,${(1 - s.base.fi).toFixed(3)}`, `start_variation,${s.base.cv != null ? s.base.cv.toFixed(3) : ''}`, `start_depth_mm,${s.base.depth ? s.base.depth.toFixed(3) : ''}`, `start_rate_from,${s.base.by === 'model' ? 'model' : 'script'}`);

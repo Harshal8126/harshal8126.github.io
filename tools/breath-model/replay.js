@@ -109,13 +109,13 @@ if (coach.moveLog && coach.moveLog.length) { console.log('\nmovements counted:')
 let q = null; try { q = coach._quality(); } catch (e) { }
 console.log(`\nbreath vs noise at the end: ${q === null || q === undefined ? '–' : q.toFixed(1) + '×'} · whole breaths ${coach.allBreaths.filter(b => !b.half).length}`);
 if (mon) {   // the breath monitor's result, as its summary shows it
-  const R = mon.report(), u = R.unit, f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '–' : (v > 0 ? '+' : '') + v.toFixed(d);
-  console.log(`\nmonitor: ${(R.measuredS / 60).toFixed(1)} min followed from ${(R.startT - tS).toFixed(1)} s · ${R.breaths.length} breaths (${R.clean.length} without movement) · direction ${R.polSure ? 'from the breath shape' : 'assumed'}`);
-  console.log(`  end ${f(R.end)} ${u} from the start · sum of breath nets ${f(R.netSum)} ${u} · resting point first ${f(R.restFirst)} → last ${f(R.restLast)} ${u}, trend ${f(R.restTrend)} ${u}/min`);
-  console.log(`  typical breath in ${f(R.inMed)} · out ${f(R.outMed)} ${u} · jitter ${R.jitter === null ? '–' : R.jitter.toFixed(3)} ${u} · gaps ${R.gaps} (${R.gapS.toFixed(1)} s) · jumps held through ${R.jumps} (${f(R.jumpMm)} ${u} left out)`);
-  console.log(`  of the end value: ${f(R.calmMm)} ${u} while still · ${f(R.moveMm)} ${u} while moving (${R.moveS.toFixed(0)} s)${mon.shifts().map(x => ` · ${(x.t0 - tS).toFixed(0)}–${(x.t1 - tS).toFixed(0)} s ${f(x.mm)}`).join('')}`);
-  if (args.includes('--breaths')) for (const b of R.breaths) console.log(`  ${(b.t - tS).toFixed(1).padStart(6)} s  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  net ${f(b.net)}  rest ${f(b.end)}${b.moved ? '  (movement)' : ''}`);
-  if (opt('--monitor-csv')) { fs_.writeFileSync(opt('--monitor-csv'), 'time_s,displacement,piece\n' + mon.series(1e9).map(p => `${(p.t - tS).toFixed(2)},${p.v.toFixed(3)},${p.s}`).join('\n')); console.log('wrote', opt('--monitor-csv')); }
+  const R = mon.report(), u = R.unit, fmtS = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`, f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '–' : (v > 0 ? '+' : '') + v.toFixed(d);
+  console.log(`\nmonitor: ${(R.measuredS / 60).toFixed(1)} min followed from ${(R.startT - tS).toFixed(1)} s · ${R.breaths.length} breaths (${R.clean.length} without small movement) · direction ${R.polSure ? 'from the breath shape' : 'assumed'}`);
+  console.log(`  ${R.wins.length} still stretch(es), ${fmtS(R.stillS)} of ${fmtS(R.measuredS)} · left out: ${R.bigN} big movement(s) ${R.bigS.toFixed(0)} s (big = over ${R.bigMm.toFixed(2)} ${u}), ${R.smallN} small kept · echo lost ${R.gaps}× · back to 0 = within ±${R.tol.toFixed(2)} ${u}`);
+  for (const x of R.wins) console.log(`  stretch ${x.i + 1}: ${(x.t0 - tS).toFixed(0)}–${(x.t1 - tS).toFixed(0)} s (${x.breaths} breaths) end ${f(x.end)} ${u} ${x.short ? 'too short' : x.back ? 'back to 0' : 'NOT back'} · rest ${f(x.restFirst)} → ${f(x.restLast)}${x.endedBy === 'movement' ? ` · then big movement ${f(x.moveMm)} ${u} ${x.moveS.toFixed(1)} s` : x.endedBy === 'echo lost' ? ' · then echo lost' : ''}`);
+  console.log(`  typical breath in ${f(R.inMed)} · out ${f(R.outMed)} ${u} · jitter ${R.jitter === null ? '–' : R.jitter.toFixed(3)} ${u} · jumps held through ${R.jumps} (${f(R.jumpMm)} ${u} left out)`);
+  if (args.includes('--breaths')) for (const b of R.breaths) console.log(`  ${(b.t - tS).toFixed(1).padStart(6)} s  stretch ${b.w + 1}  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  net ${f(b.net)}  rest ${f(b.end)}${b.moved ? '  (movement)' : ''}`);
+  if (opt('--monitor-csv')) { fs_.writeFileSync(opt('--monitor-csv'), 'time_s,displacement,stretch\n' + mon.series(1e9).map(p => `${(p.t - tS).toFixed(2)},${p.v === null ? '' : p.v.toFixed(3)},${p.w + 1}`).join('\n')); console.log('wrote', opt('--monitor-csv')); }
 }
 if (opt('--dump')) {
   fs_.writeFileSync(opt('--dump'), JSON.stringify({ check: checked, log: coach.log, moveLog: coach.moveLog, events: coach.events, beepLog: coach.beepLog, breaths: coach.allBreaths, info: T.info, settings: T.settings }));
