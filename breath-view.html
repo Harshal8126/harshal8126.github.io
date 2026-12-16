@@ -33,6 +33,7 @@
 </head>
 <body>
 <h1>Breath detail</h1>
+<div id="back" style="font-size:14px;margin:0 0 6px"><a href="breathe.html?app=1">← back to sessions</a></div>
 <div class="muted" id="intro">Open a CSV that Breathe saved (guided or monitor session) to see the breathing signal beep by beep – zoom in to a fraction of a second – and every breath in a table. After a session, “Breath detail” on the summary opens it straight away.</div>
 <div class="box"><input type="file" id="file" accept=".csv,text/csv,text/plain"> <span class="muted" id="fname"></span></div>
 <div id="out" style="display:none">
@@ -348,6 +349,7 @@ $('file').onchange = async e => { const f = e.target.files[0]; if (f) load(await
 window.addEventListener('message', e => { if (e.origin === location.origin && e.data && typeof e.data.breatheCsv === 'string') load(e.data.breatheCsv, e.data.name || 'this session'); });
 if (window.Theme) Theme.onChange(() => { if (D) renderAll(); });
 window.addEventListener('resize', () => { if (D) renderAll(); });
+if (new URLSearchParams(location.search).has('embed')) $('back').style.display = 'none';
 if (new URLSearchParams(location.search).has('embed')) $('intro').textContent = 'This session beep by beep – zoom in to a fraction of a second – and every breath in a table.';
 </script>
 </body>
