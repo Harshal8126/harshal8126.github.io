@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breath detail</title>
+<script src="theme.js"></script>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --grid: #e6e6e6;
+          --blue: #257de0; --red: #d03b2f; --orange: #e07a10; --green: #1a7f37; --gray: #8a8a8a; --purple: #8250df; }
+  :root[data-theme=dark] { color-scheme: dark; --surface: #1b1e22; --bg: #111316; --text: #e4e7ea; --text2: #9aa4ae; --grid: #2a2f35;
+          --blue: #5aa2f0; --red: #ff7b72; --orange: #f0a04b; --green: #3fb950; --gray: #8b949e; --purple: #b392f0; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 10px; background: var(--bg); color: var(--text); font-size: 15px; max-width: 900px; }
+  h1 { font-size: 18px; margin: 4px 0 6px; }
+  .muted { color: var(--text2); font-size: 13px; }
+  .box { background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  button, select { font-size: 14px; padding: 6px 10px; border: 1px solid var(--gray); border-radius: 6px; background: var(--surface); color: var(--text); }
+  button.on { outline: 2px solid var(--blue); }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0; }
+  canvas { width: 100%; display: block; touch-action: none; }
+  #read { font-variant-numeric: tabular-nums; font-size: 14px; min-height: 2.6em; }
+  .key { font-size: 12px; color: var(--text2); } .key i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin: 0 3px 0 8px; }
+  .tw { overflow-x: auto; max-height: 70vh; overflow-y: auto; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; width: 100%; }
+  th, td { padding: 4px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+  th { position: sticky; top: 0; background: var(--surface); font-weight: 600; cursor: pointer; }
+  td:first-child, th:first-child { text-align: left; }
+  tr.sel td { background: color-mix(in srgb, var(--blue) 14%, transparent); }
+  tr.mv td { color: var(--text2); }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Breath detail</h1>
+<div class="muted" id="intro">Open a CSV that Breathe saved (guided or monitor session) to see the breathing signal beep by beep – zoom in to a fraction of a second – and every breath in a table. After a session, “Breath detail” on the summary opens it straight away.</div>
+<div class="box"><input type="file" id="file" accept=".csv,text/csv,text/plain"> <span class="muted" id="fname"></span></div>
+<div id="out" style="display:none">
+  <div class="box">
+    <div id="head" style="font-weight:600"></div>
+    <div class="row">
+      <button id="zIn">＋</button><button id="zOut">－</button>
+      <button data-span="5">5 s</button><button data-span="15">15 s</button><button data-span="30">30 s</button><button data-span="60">1 min</button><button data-span="0">All</button>
+      <button id="pL">◀</button><button id="pR">▶</button>
+    </div>
+    <div id="read" class="muted">Tap or drag on the graph to read a moment to the hundredth of a second. Pinch or the buttons zoom; drag the strip under it (or ◀ ▶) to move.</div>
+    <canvas id="main" height="320"></canvas>
+    <canvas id="ov" height="54" style="margin-top:4px"></canvas>
+    <div class="key"><i style="background:var(--blue)"></i>breathing signal, each beep (mm, up = breathing in) <i style="background:var(--green)"></i>breath starts <i style="background:var(--purple)"></i>tops <i style="background:var(--orange)"></i>breath out ends · shaded: <span style="color:var(--red)">left out (big movement / echo lost)</span>, <span style="color:var(--orange)">small movement measured through</span> · ┊ new still part (its own 0)</div>
+  </div>
+  <div class="box">
+    <div class="row" style="justify-content:space-between"><b>Every breath</b>
+      <span class="row"><select id="src"></select><select id="sens" title="how wide an average finds the turns"><option value="0.6">fine</option><option value="0.8">normal</option><option value="1.0">smooth</option></select><button id="saveTab">Save table</button></span></div>
+    <div class="muted" id="srcNote"></div>
+    <div class="stats" id="stats"></div>
+    <canvas id="bars" height="120" style="margin-top:6px"></canvas>
+    <div class="key"><i style="background:var(--blue)"></i>breath in <i style="background:var(--orange)"></i>breath out (down) <span style="color:var(--text)">●</span> rest (where it ended) · tap a bar or a row to see that breath above</div>
+    <div class="tw"><table id="tab"></table></div>
+    <div class="muted" id="tabKey"></div>
+  </div>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const med = a => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const fmtT = (t, d = 0) => { const s = t % 60; return `${Math.floor(t / 60)}:${(d ? s.toFixed(d) : String(Math.floor(s))).padStart(d ? 3 + d : 2, '0')}`; };
+const sgn = v => v === null || !isFinite(v) ? '–' : `${v > 0.004 ? '+' : v < -0.004 ? '−' : '±'}${Math.abs(v).toFixed(2)}`;
+const NATIVE = window.NativeSonar || (window.parent && window.parent !== window && window.parent.NativeSonar) || null;
+const Q = new URLSearchParams(location.search), AVG = 0.3; let FRAC = +(Q.get('frac') || 0.35), DET = +(Q.get('det') || 0.8), MINH = +(Q.get('minh') || 0.5);   // let: the sensitivity menu changes DET   // a turning point's value = the signal averaged over 0.3 s around it (as the monitor does)
+
+// ---- CSV sections (as moves.html) ----
+function parseLine(l) { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"') { if (l[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; }
+function sections(txt) {
+  const L = txt.split(/\r?\n/), S = {}; let i = 0;
+  while (i < L.length) {
+    if (L[i].startsWith('# ') && L[i + 1] !== undefined && L[i + 1] && !L[i + 1].startsWith('#')) {
+      const title = L[i].slice(2), hdr = parseLine(L[i + 1]), rows = []; let j = i + 2;
+      while (j < L.length && L[j] && !L[j].startsWith('# ')) { const v = parseLine(L[j]), o = {}; hdr.forEach((h, k) => o[h] = v[k]); rows.push(o); j++; }
+      if (!S[title]) S[title] = rows; i = j;
+    } else i++;
+  }
+  return S;
+}
+const sec = (S, start) => { for (const k in S) if (k.startsWith(start)) return S[k]; return null; };
+const num = v => v === undefined || v === '' || v === null ? null : +v;
+
+// ---- read a session ----
+let D = null, view = { a: 0, b: 30 }, selB = -1, cursor = null, src = 'monitor';
+function load(txt, name) {
+  const S = sections(txt);
+  const per = sec(S, 'each second') || [];
+  let pol = -1; for (let i = per.length - 1; i >= 0; i--) { const v = num(per[i].in_direction); if (v === 1 || v === -1) { pol = v; break; } }
+  const echo = (sec(S, 'breathing echo, each beep') || []).map(r => ({ t: +r.time_s, v: pol * +r.repaired_mm, j: r.jump === '1', busy: r.busy === '1', sh: r.shift === '1' })).filter(p => isFinite(p.t) && isFinite(p.v));
+  const disp = (sec(S, 'breath monitor: displacement') || []).map(r => ({ t: +r.time_s, v: num(r.displacement), w: +r.stretch, m: r.moving === '1' }));
+  if (!echo.length && !disp.length) { $('fname').textContent = 'No breathing signal in this file – it needs a CSV that Breathe saved from a sonar session.'; $('out').style.display = 'none'; return; }
+  const sig = echo.length ? echo : disp.filter(p => p.v !== null).map(p => ({ t: p.t, v: p.v, j: false, busy: p.m, sh: false }));
+  const v0 = sig[0].v; for (const p of sig) p.v -= v0;
+  const wins = (sec(S, 'breath monitor: each still stretch') || []).map(r => ({ i: +r.stretch, t0: +r.start_s, t1: +r.end_s }));
+  // spans to shade: monitor's left-out time (stretch 0) and moments the echo was measured through small movement
+  const left = [], small = [];
+  const addSpan = (arr, t) => { const L = arr[arr.length - 1]; if (L && t - L.b < 0.25) L.b = t; else arr.push({ a: t, b: t }); };
+  for (const p of disp) if (p.w === 0) addSpan(left, p.t);
+  for (const p of echo) { if (p.sh || p.j) addSpan(left, p.t); else if (p.busy) addSpan(small, p.t); }
+  for (const s of [...left, ...small]) { s.a -= 0.05; s.b += 0.05; }
+  const ev = (sec(S, 'events') || []).map(e => ({ t: +e.time_s, text: e.event }));
+  const beepDt = med(sig.slice(1, 400).map((p, i) => p.t - sig[i].t));
+  D = { name, sig, disp, wins, left, small, ev, pol, beepDt, t0: sig[0].t, t1: sig[sig.length - 1].t, srcs: {} };
+  // still parts: the monitor's stretches, or else the signal between the left-out moments (a jump or a moved echo breaks the 0)
+  D.segs = wins.length ? wins.map(w => ({ i: w.i, t0: w.t0, t1: w.t1 })) : (() => { const out = []; let cur = null;
+    for (const p of sig) { const bad = left.some(s => p.t >= s.a && p.t <= s.b); if (bad) { if (cur) { out.push(cur); cur = null; } } else if (!cur) cur = { t0: p.t, t1: p.t }; else cur.t1 = p.t; }
+    if (cur) out.push(cur); return out.filter(x => x.t1 - x.t0 >= 4).map((x, k) => ({ ...x, i: k + 1 })); })();
+  for (const g of D.segs) g.z = valAt(g.t0);
+  D.segAt = t => D.segs.find(g => t >= g.t0 - 0.05 && t <= g.t1 + 0.05) || null;
+  const fromSeg = (R) => { R = R.filter(r => { const g = D.segAt(r.t); if (!g || r.tEnd > g.t1 + 0.05) return false; r.w = g.i; return true; });
+    for (const r of R) { const g = D.segs.find(x => x.i === r.w), a = valAt(r.t), b = valAt(r.tTop), c = valAt(r.tEnd); r.start = a - g.z; r.top = b - g.z; r.end = c - g.z; r.inMm = b - a; r.outMm = b - c; r.moved = D.small.some(s => s.b > r.t && s.a < r.tEnd); } return R; };
+  D.fromSeg = fromSeg; buildOwn();
+  const mb = sec(S, 'breath monitor: each breath');
+  if (mb && mb.length) D.srcs.monitor = { label: 'Monitor’s breaths', note: 'The monitor’s breaths: values from the start (0) of each still stretch, as in its summary.', rows: mb.map(r => ({ w: +r.stretch, t: +r.start_s, tTop: +r.top_s, tEnd: +r.end_s, inMm: +r.in, outMm: +r.out, start: +r.start, top: +r.top, end: +r.rest, moved: r.moved === '1' })) };
+  const cb = sec(S, 'breaths');
+  if (cb && cb.length && cb[0].start_s !== undefined) {
+    const w1 = () => 1;
+    const rows = cb.map(r => { const t = +r.start_s, ti = num(r.in_s), to = num(r.out_s), L = num(r.length_s); const tTop = t + (ti || L / 2), tEnd = to !== null && ti !== null ? t + ti + to : t + L; return { t, tTop, tEnd, w: w1(t), rate: num(r.rate_per_min), pause: num(r.pause_before_s) }; })
+      .filter(r => r.tEnd > r.t);
+    // the counter's times come from its smoothed signal: move each to the beep signal's own bottom / top nearby (within 0.6 s, kept in order)
+    const ext = (t, lo, hi, max) => { let best = null; for (let i = 0; i < D.sig.length; i++) { const p = D.sig[i]; if (p.t < Math.max(lo, t - 0.6)) continue; if (p.t > Math.min(hi, t + 0.6)) break; const v = valAt(p.t); if (!best || (max ? v > best.v : v < best.v)) best = { t: p.t, v }; } return best ? best.t : t; };
+    for (const r of rows) { r.t = ext(r.t, -Infinity, r.tTop - 0.05, false); r.tTop = ext(r.tTop, r.t + 0.05, r.tEnd - 0.05, true); r.tEnd = ext(r.tEnd, r.tTop + 0.05, Infinity, false); }
+    for (let i = 1; i < rows.length; i++) if (rows[i].t < rows[i - 1].tEnd) rows[i].t = rows[i - 1].tEnd;
+    D.srcs.counter = { label: 'Breath counter’s breaths', note: 'The breaths Breathe counted (the same list in every session, guided or monitor). Each start, top and end is moved to the beep signal’s own bottom or top within 0.6 s, and in, out and rest are read there (averaged over 0.3 s); rest is from the start (0) of each still part. It leaves out breaths it judged halves or unclear, so some gaps between breaths are real gaps.', rows: fromSeg(rows) };
+  }
+  for (const k in D.srcs) addRel(D.srcs[k].rows);
+  // which breaths the other list also has (a breath starting within 0.7 s)
+  if (D.srcs.counter) crossMatch();
+  $('src').innerHTML = Object.keys(D.srcs).map(k => `<option value="${k}">${D.srcs[k].label}</option>`).join('');
+  src = D.srcs.monitor ? 'monitor' : 'own'; $('src').value = src;
+  view = { a: D.t0, b: Math.min(D.t1, D.t0 + 30) }; selB = -1; cursor = null;
+  $('out').style.display = ''; $('fname').textContent = name;
+  $('head').textContent = `${name} · ${fmtT(D.t1 - D.t0)} of signal · a sample every ${(D.beepDt * 1000).toFixed(0)} ms · ${Object.keys(D.srcs).length ? Object.entries(D.srcs).map(([k, s]) => `${s.rows.length} ${{ monitor: 'monitor', own: 'from the signal', counter: 'counted' }[k]}`).join(' · ') + ' breaths' : 'no breath list'}`;
+  renderAll();
+}
+  // breaths read straight from the beep signal: its bottoms and tops (each a swing of at least a third of a usual one, 0.35 s apart at least)
+function buildOwn() {
+  const sig = D.sig;
+  // the signal averaged over AVG s at every beep
+  // (finding the turns uses a wider average, DET s, so one breath read twice by the echo isn't split; the values at the turns stay 0.3 s averages)
+  { let lo = 0, hi = 0, sum = 0; for (let i = 0; i < sig.length; i++) { const t = sig[i].t; while (hi < sig.length && sig[hi].t <= t + DET / 2) sum += sig[hi++].v; while (sig[lo].t < t - DET / 2) sum -= sig[lo++].v; sig[i].sm = sum / (hi - lo); } }
+  { const own = [];
+    for (const g of D.segs) {
+      const P = sig.filter(p => p.t >= g.t0 && p.t <= g.t1); if (P.length < 10) continue;
+      const turns = h => { const T = []; let dir = 0, c = P[0], lo = P[0], hi = P[0];
+        for (const p of P) {
+          if (dir === 0) { if (p.sm < lo.sm) lo = p; if (p.sm > hi.sm) hi = p;
+            if (p.sm - lo.sm >= h) { T.push({ t: lo.t, v: lo.sm, max: false }); dir = 1; c = p; } else if (hi.sm - p.sm >= h) { T.push({ t: hi.t, v: hi.sm, max: true }); dir = -1; c = p; } continue; }
+          if (dir > 0) { if (p.sm > c.sm) c = p; else if (c.sm - p.sm >= h) { T.push({ t: c.t, v: c.sm, max: true }); dir = -1; c = p; } }
+          else { if (p.sm < c.sm) c = p; else if (p.sm - c.sm >= h) { T.push({ t: c.t, v: c.sm, max: false }); dir = 1; c = p; } } }
+        for (let k = T.length - 1; k > 0; k--) if (k < T.length && T[k].t - T[k - 1].t < MINH) { T.splice(k - 1, 2); k--; }   // a wiggle too fast for a breath
+        return T; };
+      const sw = T => T.slice(1).map((x, k) => Math.abs(x.v - T[k].v));
+      let h = 0.05; for (let it = 0; it < 3; it++) h = Math.max(0.05, FRAC * (med(sw(turns(h))) || 0.15)); const T = turns(h);
+      for (const x of T) { let best = null; for (const p of P) { if (p.t < x.t - DET / 2) continue; if (p.t > x.t + DET / 2) break; const v = valAt(p.t); if (!best || (x.max ? v > best.v : v < best.v)) best = { t: p.t, v }; } if (best) x.t = best.t; }
+      for (let k = 0; k + 2 < T.length; k++) if (!T[k].max && T[k + 1].max && !T[k + 2].max && T[k].t < T[k + 1].t && T[k + 1].t < T[k + 2].t && T[k + 2].t - T[k].t <= 15) own.push({ t: T[k].t, tTop: T[k + 1].t, tEnd: T[k + 2].t });
+    }
+    D.srcs.own = { label: 'Read from the signal', note: 'Breaths read here straight from the beep signal: every bottom and top that swings at least a third of a usual breath (averaged over 0.3 s). Works the same for guided and monitor sessions; rest is from the start (0) of each still part. “fine / normal / smooth” sets how wide an average (0.6 / 0.8 / 1.0 s) finds the turns: fine splits more, smooth joins more.', rows: D.fromSeg(own) };
+  }
+  // breath tables: the monitor's own (monitor sessions), and the breath counter's (every session), both read off the signal the same way
+  addRel(D.srcs.own.rows); if (D.srcs.counter) crossMatch();
+}
+function crossMatch() { const ref = D.srcs.counter, near = (R, t) => R.some(x => Math.abs(x.t - t) < 0.7);
+  for (const k in D.srcs) if (k !== 'counter') for (const r of D.srcs[k].rows) r.other = near(ref.rows, r.t);
+  const A = D.srcs.monitor || D.srcs.own; for (const r of ref.rows) r.other = near(A.rows, r.t); }
+function addRel(R) { for (let i = 0; i < R.length; i++) { const r = R[i], p = i ? R[i - 1] : null, ok = p && p.w === r.w; r.net = r.inMm - r.outMm; r.len = r.tEnd - r.t; r.topVL = ok ? r.top - p.end : null; r.restVL = ok ? r.end - p.end : null; r.gap = ok ? r.t - p.tEnd : null; } }
+// the signal at time t, averaged over AVG s
+function valAt(t) {
+  const P = D.sig; let lo = 0, hi = P.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (P[m].t < t - AVG / 2) lo = m + 1; else hi = m; }
+  let s = 0, n = 0; for (let i = lo; i < P.length && P[i].t <= t + AVG / 2; i++) { s += P[i].v; n++; }
+  if (n) return s / n; const i = Math.min(lo, P.length - 1); return P[i].v;
+}
+const rows = () => D && D.srcs[src] ? D.srcs[src].rows : [];
+
+// ---- canvases ----
+function prep(cv) { const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = +cv.getAttribute('height'); cv.width = w * dpr; cv.height = h * dpr; cv.style.height = h + 'px'; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return { g, w, h }; }
+const PADL = 44, PADR = 8, PADT = 8, PADB = 20;
+function niceStep(range, n) { const r = range / n, p = Math.pow(10, Math.floor(Math.log10(r))), f = r / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; }
+function drawMain() {
+  const cv = $('main'), { g, w, h } = prep(cv), W = w - PADL - PADR, H = h - PADT - PADB, { a, b } = view;
+  const X = t => PADL + (t - a) / (b - a) * W;
+  const P = D.sig; let i0 = 0; while (i0 < P.length && P[i0].t < a) i0++; let i1 = i0; while (i1 < P.length && P[i1].t <= b) i1++;
+  const vis = P.slice(Math.max(0, i0 - 1), Math.min(P.length, i1 + 1)); if (!vis.length) return;
+  let lo = Infinity, hi = -Infinity; for (const p of vis) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); }
+  if (hi - lo < 0.2) { const m = (hi + lo) / 2; lo = m - 0.1; hi = m + 0.1; } const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const Y = v => PADT + (hi - v) / (hi - lo) * H;
+  g.font = '11px system-ui'; g.fillStyle = css('--text2'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+  // shading
+  const shade = (arr, col) => { g.fillStyle = col; for (const s of arr) if (s.b > a && s.a < b) g.fillRect(Math.max(PADL, X(s.a)), PADT, Math.min(X(s.b), PADL + W) - Math.max(PADL, X(s.a)), H); };
+  g.globalAlpha = 0.14; shade(D.small, css('--orange')); shade(D.left, css('--red')); g.globalAlpha = 1;
+  // grid
+  const ys = niceStep(hi - lo, 5); g.fillStyle = css('--text2'); g.textAlign = 'right';
+  for (let v = Math.ceil(lo / ys) * ys; v <= hi; v += ys) { const y = Y(v); g.beginPath(); g.moveTo(PADL, y); g.lineTo(PADL + W, y); g.stroke(); g.fillText(v.toFixed(ys < 0.1 ? 2 : 1), PADL - 4, y + 4); }
+  const span = b - a, xs = span <= 3 ? 0.25 : span <= 8 ? 0.5 : span <= 20 ? 2 : span <= 45 ? 5 : span <= 120 ? 10 : span <= 400 ? 30 : 60, dec = xs < 1 ? 2 : 0;
+  g.textAlign = 'center';
+  for (let t = Math.ceil(a / xs) * xs; t <= b; t += xs) { const x = X(t); g.beginPath(); g.moveTo(x, PADT); g.lineTo(x, PADT + H); g.stroke(); g.fillText(fmtT(t, dec), x, h - 5); }
+  g.textAlign = 'left'; g.fillText('mm', 2, PADT + 9);
+  // stretch starts
+  g.strokeStyle = css('--text2'); g.setLineDash([3, 3]);
+  for (const s of D.segs) if (s.t0 > a && s.t0 < b && s.i > 1) { const x = X(s.t0); g.beginPath(); g.moveTo(x, PADT); g.lineTo(x, PADT + H); g.stroke(); g.fillText(`part ${s.i}`, x + 3, PADT + 10); }
+  g.setLineDash([]);
+  // signal: every beep, min/max per pixel when crowded
+  g.save(); g.beginPath(); g.rect(PADL, PADT, W, H); g.clip();
+  g.strokeStyle = css('--blue'); g.lineWidth = 1.4; g.beginPath();
+  const perPx = vis.length / W;
+  if (perPx < 2) { vis.forEach((p, k) => { const x = X(p.t), y = Y(p.v); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+    if (perPx < 0.25) { g.fillStyle = css('--blue'); for (const p of vis) { g.beginPath(); g.arc(X(p.t), Y(p.v), 2, 0, 7); g.fill(); } } }
+  else { let col = -1, mn = 0, mx = 0, first = true; const flush = () => { if (col < 0) return; const x = PADL + col + 0.5; if (first) { g.moveTo(x, Y(mx)); first = false; } else g.lineTo(x, Y(mx)); g.lineTo(x, Y(mn)); };
+    for (const p of vis) { const c = Math.floor(X(p.t) - PADL); if (c !== col) { flush(); col = c; mn = mx = p.v; } else { mn = Math.min(mn, p.v); mx = Math.max(mx, p.v); } } flush(); g.stroke(); }
+  // breath markers
+  const R = rows(), mk = (t, col, up) => { if (t < a || t > b) return; const x = X(t), y = Y(valAt(t)); g.fillStyle = col; g.beginPath(); if (up) { g.moveTo(x, y - 7); g.lineTo(x - 4, y - 14); g.lineTo(x + 4, y - 14); } else { g.moveTo(x, y + 7); g.lineTo(x - 4, y + 14); g.lineTo(x + 4, y + 14); } g.fill(); };
+  R.forEach((r, k) => {
+    if (r.tEnd < a || r.t > b) return;
+    if (k === selB) { g.fillStyle = css('--blue'); g.globalAlpha = 0.1; g.fillRect(X(r.t), PADT, X(r.tEnd) - X(r.t), H); g.globalAlpha = 1; }
+    mk(r.t, css('--green'), false); mk(r.tTop, css('--purple'), true); mk(r.tEnd, css('--orange'), false);
+    if (span < 90) { g.fillStyle = css('--text2'); g.textAlign = 'center'; g.fillText(k + 1, X(r.tTop), PADT + H - 4); }
+  });
+  // cursor
+  if (cursor !== null && cursor >= a && cursor <= b) { const x = X(cursor); g.strokeStyle = css('--text'); g.lineWidth = 1; g.beginPath(); g.moveTo(x, PADT); g.lineTo(x, PADT + H); g.stroke();
+    const p = nearest(cursor); if (p) { g.fillStyle = css('--text'); g.beginPath(); g.arc(X(p.t), Y(p.v), 3.5, 0, 7); g.fill(); } }
+  g.restore();
+}
+function nearest(t) { const P = D.sig; let lo = 0, hi = P.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (P[m].t < t) lo = m + 1; else hi = m; } return lo > 0 && Math.abs(P[lo - 1].t - t) < Math.abs(P[lo].t - t) ? P[lo - 1] : P[lo]; }
+function drawOv() {
+  const cv = $('ov'), { g, w, h } = prep(cv), W = w - PADL - PADR, X = t => PADL + (t - D.t0) / (D.t1 - D.t0) * W;
+  let lo = Infinity, hi = -Infinity; for (const p of D.sig) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); } const Y = v => 4 + (hi - v) / (hi - lo || 1) * (h - 8);
+  g.globalAlpha = 0.2; g.fillStyle = css('--red'); for (const s of D.left) g.fillRect(X(s.a), 0, Math.max(1, X(s.b) - X(s.a)), h); g.globalAlpha = 1;
+  g.strokeStyle = css('--gray'); g.lineWidth = 1; g.beginPath(); let col = -1;
+  for (const p of D.sig) { const x = Math.floor(X(p.t)); if (x === col) continue; col = x; x === Math.floor(X(D.sig[0].t)) ? g.moveTo(x, Y(p.v)) : g.lineTo(x, Y(p.v)); } g.stroke();
+  g.fillStyle = css('--blue'); g.globalAlpha = 0.18; g.fillRect(X(view.a), 0, Math.max(2, X(view.b) - X(view.a)), h); g.globalAlpha = 1;
+  g.strokeStyle = css('--blue'); g.strokeRect(X(view.a), 0.5, Math.max(2, X(view.b) - X(view.a)), h - 1);
+}
+function drawBars() {
+  const cv = $('bars'), { g, w, h } = prep(cv), R = rows(); if (!R.length) return;
+  const W = w - PADL - PADR, bw = W / R.length, mx = Math.max(...R.map(r => Math.max(r.inMm, r.outMm))) || 1;
+  const ends = R.map(r => r.end), elo = Math.min(...ends), ehi = Math.max(...ends);
+  const mid = h / 2, Y = v => mid - v / mx * (mid - 6);
+  g.strokeStyle = css('--grid'); g.beginPath(); g.moveTo(PADL, mid); g.lineTo(PADL + W, mid); g.stroke();
+  g.fillStyle = css('--text2'); g.font = '11px system-ui'; g.textAlign = 'right'; g.fillText(mx.toFixed(1), PADL - 4, 12); g.fillText('0', PADL - 4, mid + 4); g.fillText(mx.toFixed(1), PADL - 4, h - 3);
+  R.forEach((r, k) => { const x = PADL + k * bw + bw * 0.12, ww = Math.max(1, bw * 0.76);
+    g.globalAlpha = k === selB ? 1 : r.moved ? 0.4 : 0.8;
+    g.fillStyle = css('--blue'); g.fillRect(x, Y(r.inMm), ww, mid - Y(r.inMm));
+    g.fillStyle = css('--orange'); g.fillRect(x, mid, ww, Y(-r.outMm) - mid); });
+  g.globalAlpha = 1;
+  // rest (where each breath out ended), scaled to the panel
+  const YE = v => 8 + (ehi - v) / (ehi - elo || 1) * (h - 16);
+  g.strokeStyle = css('--text'); g.lineWidth = 1; g.beginPath(); R.forEach((r, k) => { const x = PADL + (k + 0.5) * bw; k ? g.lineTo(x, YE(r.end)) : g.moveTo(x, YE(r.end)); }); g.stroke();
+  g.fillStyle = css('--text'); R.forEach((r, k) => { g.beginPath(); g.arc(PADL + (k + 0.5) * bw, YE(r.end), k === selB ? 3.5 : 1.8, 0, 7); g.fill(); });
+  g.textAlign = 'left'; g.fillText(`rest ${sgn(ehi)} … ${sgn(elo)}`, PADL + 4, h - 3);
+}
+
+// ---- table ----
+const COLS = [
+  ['#', (r, k) => k + 1, null, 'breath number'],
+  ['time', r => fmtT(r.t, 1), r => r.t, 'start, m:ss.s'],
+  ['len s', r => r.len.toFixed(2), r => r.len, 'start to end of breath out'],
+  ['in', r => r.inMm.toFixed(2), r => r.inMm, 'breath in, mm'],
+  ['out', r => r.outMm.toFixed(2), r => r.outMm, 'breath out, mm'],
+  ['in−out', r => sgn(r.net), r => r.net, 'in minus out'],
+  ['top', r => sgn(r.top), r => r.top, 'top of the breath, from 0'],
+  ['rest', r => sgn(r.end), r => r.end, 'where its breath out ended, from 0'],
+  ['top vs last', r => sgn(r.topVL), r => r.topVL, 'top, from where the breath out before ended'],
+  ['rest vs last', r => sgn(r.restVL), r => r.restVL, 'end, from where the breath out before ended'],
+  ['gap s', r => r.gap === null ? '–' : r.gap.toFixed(2), r => r.gap, 'time since the breath before ended (0 = back to back)'],
+];
+let sortBy = null, sortDir = 1;
+function drawTable() {
+  const R = rows(), cols = COLS.slice(); if (!R.length) { $('tab').innerHTML = '<tr><td>No breaths in this list.</td></tr>'; return; }
+  if (src !== 'counter' && D.srcs.counter) cols.push(['counter', r => r.other ? 'yes' : 'no', r => r.other ? 1 : 0, 'the breath counter also started a breath here (within 0.7 s)']);
+  if (src === 'counter') cols.push([D.srcs.monitor ? 'monitor' : 'signal', r => r.other ? 'yes' : 'no', r => r.other ? 1 : 0, `${D.srcs.monitor ? 'the monitor' : 'the signal reading'} also started a breath here (within 0.7 s)`]);
+  if (src === 'counter') cols.push(['/min', r => r.rate === null ? '–' : r.rate.toFixed(1), r => r.rate, 'rate of this breath']);
+  if (D.segs.length > 1) cols.splice(1, 0, ['part', r => r.w, r => r.w, 'still part (stretch) – values start from 0 in each']);
+  cols.push(['', r => r.moved ? 'moved' : '', null, 'moved = small movement during the breath, measured through']);
+  let idx = R.map((r, k) => k); if (sortBy !== null && cols[sortBy] && cols[sortBy][2]) { const f = cols[sortBy][2]; idx.sort((x, y) => { const a = f(R[x], x), b = f(R[y], y); return ((a === null ? -1e9 : a) - (b === null ? -1e9 : b)) * sortDir; }); }
+  const cls = v => typeof v === 'string' && v.startsWith('+') ? 'pos' : typeof v === 'string' && v.startsWith('−') ? 'neg' : '';
+  $('tab').innerHTML = '<thead><tr>' + cols.map((c, j) => `<th data-c="${j}" title="${c[3]}">${c[0]}${sortBy === j ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr></thead><tbody>' +
+    idx.map(k => { const r = R[k]; return `<tr data-k="${k}" class="${k === selB ? 'sel' : ''}${r.moved ? ' mv' : ''}">` + cols.map(c => { const v = c[1](r, k); return `<td class="${['in−out', 'top vs last', 'rest vs last'].includes(c[0]) ? cls(v) : ''}">${v}</td>`; }).join('') + '</tr>'; }).join('') + '</tbody>';
+  $('tabKey').textContent = cols.filter(c => c[0]).map(c => `${c[0]}: ${c[3]}`).join(' · ') + '. Tap a heading to sort.';
+}
+function drawStats() {
+  const R = rows(); if (!R.length) { $('stats').innerHTML = ''; return; }
+  const sd = a => { const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); };
+  const st = (lab, a, d = 2, u = '') => { a = a.filter(v => v !== null && isFinite(v)); return a.length ? `<div><b>${lab}</b><br>${med(a).toFixed(d)}${u} usual · ±${sd(a).toFixed(d)} spread<br><span class="muted">${Math.min(...a).toFixed(d)} to ${Math.max(...a).toFixed(d)}</span></div>` : ''; };
+  const rv = R.map(r => r.restVL).filter(v => v !== null);
+  $('stats').innerHTML = `<div><b>${R.length} breaths</b><br>${(60 / med(R.map(r => r.len))).toFixed(1)}/min from the usual length<br><span class="muted">${R.filter(r => r.len < 2).length} shorter than 2 s</span></div>` +
+    st('Length', R.map(r => r.len), 2, ' s') + st('Breath in', R.map(r => r.inMm), 2, ' mm') + st('Breath out', R.map(r => r.outMm), 2, ' mm') +
+    st('Rest vs last', rv, 2, ' mm') + `<div><b>Rest moved</b><br>${rv.filter(v => v > 0).length} up, ${rv.filter(v => v < 0).length} down<br><span class="muted">sum ${sgn(rv.reduce((x, y) => x + y, 0))} mm</span></div>`;
+  $('srcNote').textContent = D.srcs[src].note;
+}
+function readout() {
+  if (cursor === null) return; const p = nearest(cursor), R = rows(), k = R.findIndex(r => cursor >= r.t && cursor <= r.tEnd), r = R[k];
+  const ph = r ? (cursor <= r.tTop ? `breathing in (breath ${k + 1}, ${(cursor - r.t).toFixed(2)} s into it)` : `breathing out (breath ${k + 1}, ${(cursor - r.tTop).toFixed(2)} s after its top)`) : 'between breaths';
+  const fromRest = (() => { const prev = R.filter(x => x.tEnd <= cursor).pop(); return prev ? ` · from the last breath-out end ${sgn(p.v - valAt(prev.tEnd))} mm` : ''; })();
+  const flag = D.left.some(s => cursor >= s.a && cursor <= s.b) ? ' · left out' : D.small.some(s => cursor >= s.a && cursor <= s.b) ? ' · small movement' : '';
+  const e = D.ev.find(x => Math.abs(x.t - cursor) < 1);
+  $('read').innerHTML = `<b>${fmtT(p.t, 2)}</b> · ${sgn(p.v)} mm (that beep)${fromRest}${flag}<br>${ph}${e ? ` · ${e.text.replace(/</g, '&lt;')}` : ''}`;
+}
+function renderAll() { if (!D) return; drawMain(); drawOv(); drawStats(); drawBars(); drawTable(); readout(); $('sens').style.display = src === 'own' ? '' : 'none'; }
+function redrawView() { drawMain(); drawOv(); readout(); }
+function setView(a, b) { const len = Math.max(0.6, Math.min(b - a, D.t1 - D.t0)); a = Math.max(D.t0, Math.min(a, D.t1 - len)); view = { a, b: a + len }; redrawView(); }
+function zoom(f, at) { const c = at === undefined ? (view.a + view.b) / 2 : at, L = (view.b - view.a) * f; setView(c - (c - view.a) * f, c - (c - view.a) * f + L); }
+function selectBreath(k, scroll) { const r = rows()[k]; if (!r) return; selB = k; cursor = r.tTop; const L = Math.max(4, r.len + 2); setView(r.t - (L - r.len) / 2, r.t - (L - r.len) / 2 + L); drawBars(); drawTable();
+  if (scroll) { const tr = document.querySelector(`#tab tr[data-k="${k}"]`); if (tr) tr.scrollIntoView({ block: 'nearest' }); } }
+
+// ---- touch and mouse on the graph: tap/drag reads, two fingers pinch, sideways drag (after a long press or with the mouse) pans ----
+const cvM = $('main'), ptrs = new Map(); let pinch = null, pan = null;
+const tAt = x => { const r = cvM.getBoundingClientRect(), W = r.width - PADL - PADR; return view.a + (x - r.left - PADL) / W * (view.b - view.a); };
+cvM.addEventListener('pointerdown', e => { cvM.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e.clientX);
+  if (ptrs.size === 2) { const [x1, x2] = [...ptrs.values()]; pinch = { d: Math.abs(x1 - x2) || 1, a: view.a, b: view.b, c: tAt((x1 + x2) / 2) }; pan = null; }
+  else { pan = { x: e.clientX, a: view.a, b: view.b, moved: false, mode: e.pointerType === 'mouse' && e.button === 0 && e.shiftKey ? 'pan' : 'read' }; cursor = tAt(e.clientX); redrawView(); } });
+cvM.addEventListener('pointermove', e => { if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse' && D) { cursor = tAt(e.clientX); redrawView(); } return; }
+  ptrs.set(e.pointerId, e.clientX);
+  if (pinch && ptrs.size === 2) { const [x1, x2] = [...ptrs.values()], f = pinch.d / (Math.abs(x1 - x2) || 1), L = (pinch.b - pinch.a) * f, c = pinch.c; setView(c - (c - pinch.a) * f, c - (c - pinch.a) * f + L); return; }
+  if (pan) { if (pan.mode === 'pan') { const r = cvM.getBoundingClientRect(), dt = (e.clientX - pan.x) / (r.width - PADL - PADR) * (pan.b - pan.a); setView(pan.a - dt, pan.b - dt); } else { cursor = tAt(e.clientX); redrawView(); } } });
+const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) pan = null; };
+cvM.addEventListener('pointerup', up); cvM.addEventListener('pointercancel', up);
+cvM.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) zoom(e.deltaY > 0 ? 1.25 : 0.8, tAt(e.clientX)); else { const d = e.deltaX / cvM.clientWidth * (view.b - view.a); setView(view.a + d, view.b + d); } }, { passive: false });
+// the overview: tap or drag to move the window there
+const cvO = $('ov'); let ovDrag = false;
+const ovGo = x => { const r = cvO.getBoundingClientRect(), t = D.t0 + (x - r.left - PADL) / (r.width - PADL - PADR) * (D.t1 - D.t0), L = view.b - view.a; setView(t - L / 2, t + L / 2); };
+cvO.addEventListener('pointerdown', e => { if (!D) return; ovDrag = true; cvO.setPointerCapture(e.pointerId); ovGo(e.clientX); });
+cvO.addEventListener('pointermove', e => { if (ovDrag) ovGo(e.clientX); });
+cvO.addEventListener('pointerup', () => ovDrag = false); cvO.addEventListener('pointercancel', () => ovDrag = false);
+$('bars').addEventListener('click', e => { const R = rows(); if (!R.length) return; const r = $('bars').getBoundingClientRect(), k = Math.floor((e.clientX - r.left - PADL) / ((r.width - PADL - PADR) / R.length)); if (k >= 0 && k < R.length) selectBreath(k, true); });
+$('tab').addEventListener('click', e => { const th = e.target.closest('th'); if (th) { const c = +th.dataset.c; if (sortBy === c) sortDir = -sortDir; else { sortBy = c; sortDir = 1; } if (c === 0) sortBy = null; drawTable(); return; }
+  const tr = e.target.closest('tr[data-k]'); if (tr) { selectBreath(+tr.dataset.k, false); $('main').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } });
+$('zIn').onclick = () => zoom(0.5); $('zOut').onclick = () => zoom(2);
+$('pL').onclick = () => { const L = view.b - view.a; setView(view.a - 0.8 * L, view.b - 0.8 * L); };
+$('pR').onclick = () => { const L = view.b - view.a; setView(view.a + 0.8 * L, view.b + 0.8 * L); };
+for (const bt of document.querySelectorAll('[data-span]')) bt.onclick = () => { const s = +bt.dataset.span; if (!s) setView(D.t0, D.t1); else { const c = cursor !== null && cursor >= view.a && cursor <= view.b ? cursor : (view.a + view.b) / 2; setView(c - s / 2, c + s / 2); } };
+$('sens').onchange = () => { DET = +$('sens').value; buildOwn(); renderAll(); };
+$('src').onchange = () => { src = $('src').value; selB = -1; sortBy = null; renderAll(); };
+$('saveTab').onclick = () => {
+  const R = rows(); if (!R.length) return;
+  const L = [`# ${D.srcs[src].label} – ${D.name}`, 'n,stretch,start_s,top_s,end_s,len_s,in,out,in_minus_out,start,top,rest,top_vs_last,rest_vs_last,gap_s,moved,other_list'];
+  const f = v => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(3);
+  R.forEach((r, k) => L.push([k + 1, r.w, f(r.t), f(r.tTop), f(r.tEnd), f(r.len), f(r.inMm), f(r.outMm), f(r.net), f(r.start), f(r.top), f(r.end), f(r.topVL), f(r.restVL), f(r.gap), r.moved ? 1 : 0, r.other === undefined ? '' : r.other ? 1 : 0].join(',')));
+  const name = `breaths_${src}_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+  if (NATIVE && NATIVE.saveText) { $('srcNote').textContent = NATIVE.saveText(name, L.join('\n')); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = name; a.click();
+};
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) load(await f.text(), f.name); };
+window.addEventListener('message', e => { if (e.origin === location.origin && e.data && typeof e.data.breatheCsv === 'string') load(e.data.breatheCsv, e.data.name || 'this session'); });
+if (window.Theme) Theme.onChange(() => { if (D) renderAll(); });
+window.addEventListener('resize', () => { if (D) renderAll(); });
+if (new URLSearchParams(location.search).has('embed')) $('intro').textContent = 'This session beep by beep – zoom in to a fraction of a second – and every breath in a table.';
+</script>
+</body>
+</html>

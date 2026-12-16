@@ -211,12 +211,16 @@
     <div class="muted" style="font-size:12px"><span style="color:#257de0">━</span> displacement from the start of each stretch (up = breathed in further) · <span style="color:#8a8a8a">●</span> end of each breath out (your resting point) · <span style="color:#f47230">▬</span> movement seen (a gap in the line = left out) · ┆ echo lost</div>
     <details style="margin-top:6px"><summary>Every breath, by stretch</summary><div id="monSumList"></div></details>
   </div>
-  <div class="row"><button id="movesBtn">Check each movement</button><button id="csvBtn">Save CSV</button><button id="wavBtn">Save whole session (for replay)</button><button id="againBtn">New session</button></div>
+  <div class="row"><button id="viewBtn">Breath detail</button><button id="movesBtn">Check each movement</button><button id="csvBtn">Save CSV</button><button id="wavBtn">Save whole session (for replay)</button><button id="againBtn">New session</button></div>
   <div class="muted" id="saveMsg"></div>
   <div class="muted">The recording (WAV) opens in the <a href="inspector.html">Sonar inspector</a>: every beep, the echo profile, and each echo’s strength, fine distance and phase.</div>
   <div id="movesView" style="display:none;position:fixed;inset:0;z-index:50;background:var(--bg,#fafafa)">
     <div class="row" style="margin:6px 10px"><button id="movesClose">← Back to the summary</button></div>
     <iframe id="movesFrame" title="Movement check" style="border:0;width:100%;height:calc(100% - 52px)"></iframe>
+  </div>
+  <div id="detailView" style="display:none;position:fixed;inset:0;z-index:50;background:var(--bg,#fafafa)">
+    <div class="row" style="margin:6px 10px"><button id="detailClose">← Back to the summary</button></div>
+    <iframe id="detailFrame" title="Breath detail" style="border:0;width:100%;height:calc(100% - 52px)"></iframe>
   </div>
   <h2>Events</h2>
   <div class="box"><div id="events" style="font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap">–</div></div>
@@ -3760,6 +3764,15 @@ $('movesBtn').onclick = () => {
   if (fr.dataset.ready) send(); else { fr.onload = () => { fr.dataset.ready = 1; send(); }; fr.src = 'moves.html?embed=1'; }
 };
 $('movesClose').onclick = () => { $('movesView').style.display = 'none'; document.body.style.overflow = ''; };
+// Breath detail (16 Dec: 'sub second accurate visualization graph … for any monitor guide recording … tabular structure for breath by breath variation'):
+// breath-view.html in the same kind of layer, fed this session's CSV; it also opens any saved CSV.
+$('viewBtn').onclick = () => {
+  if (!coach) return; const txt = makeCsv().join('\n'), box = $('detailView'), fr = $('detailFrame');
+  box.style.display = 'block'; document.body.style.overflow = 'hidden';
+  const send = () => fr.contentWindow.postMessage({ breatheCsv: txt, name: 'this session' }, location.origin);
+  if (fr.dataset.ready) send(); else { fr.onload = () => { fr.dataset.ready = 1; send(); }; fr.src = 'breath-view.html?embed=1'; }
+};
+$('detailClose').onclick = () => { $('detailView').style.display = 'none'; document.body.style.overflow = ''; };
 </script>
 </body>
 </html>
