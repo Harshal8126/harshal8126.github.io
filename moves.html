@@ -141,7 +141,7 @@ function renderHead() {
   const c = D.moves.filter(m => m.counted), n = v => c.filter(m => m.verdict === v).length, phoneN = c.filter(m => m.why2.some(w => w.startsWith('the phone itself'))).length;
   $('head').innerHTML = `<b>${c.length} movements counted</b> in ${fmtT(D.len)} · my guess: ${n('false')} likely false, ${n('unsure')} unsure, ${n('real')} likely real${D.moves.length > c.length ? ` · ${D.moves.length - c.length} more flagged but not counted` : ''}<div class="muted">The phone itself ${phoneN ? `moved at ${phoneN} of them` : 'did not move at any of them (motion sensors flat)'}.</div>`;
 }
-function setupCanvas(cv) { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1, H = +cv.getAttribute('height'); cv.width = r.width * dpr; cv.height = H * dpr; cv.style.height = H + 'px'; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); return { c, W: r.width, H }; }
+function setupCanvas(cv) { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1, H = +(cv.dataset.h || (cv.dataset.h = cv.getAttribute('height'))); cv.width = r.width * dpr; cv.height = H * dpr; cv.style.height = H + 'px'; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); return { c, W: r.width, H }; }
 function drawStrip() {
   const { c, W, H } = setupCanvas($('strip')), x = t => 6 + (W - 12) * t / D.len;
   c.fillStyle = css('--surface'); c.fillRect(0, 0, W, H);
