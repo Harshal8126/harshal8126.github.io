@@ -179,7 +179,8 @@ function valAt(t) {
 const rows = () => D && D.srcs[src] ? D.srcs[src].rows : [];
 
 // ---- canvases ----
-function prep(cv) { const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = +cv.getAttribute('height'); cv.width = w * dpr; cv.height = h * dpr; cv.style.height = h + 'px'; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return { g, w, h }; }
+// the CSS height is kept in data-h: setting cv.height below also rewrites the height attribute, so reading it back grew the canvas on every redraw
+function prep(cv) { const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = +(cv.dataset.h || (cv.dataset.h = cv.getAttribute('height'))); cv.width = w * dpr; cv.height = h * dpr; cv.style.height = h + 'px'; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); return { g, w, h }; }
 const PADL = 44, PADR = 8, PADT = 8, PADB = 20;
 function niceStep(range, n) { const r = range / n, p = Math.pow(10, Math.floor(Math.log10(r))), f = r / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; }
 function drawMain() {
@@ -302,7 +303,8 @@ function readout() {
   $('read').innerHTML = `<b>${fmtT(p.t, 2)}</b> · ${sgn(p.v)} mm (that beep)${fromRest}${flag}<br>${ph}${e ? ` · ${e.text.replace(/</g, '&lt;')}` : ''}`;
 }
 function renderAll() { if (!D) return; drawMain(); drawOv(); drawStats(); drawBars(); drawTable(); readout(); $('sens').style.display = src === 'own' ? '' : 'none'; }
-function redrawView() { drawMain(); drawOv(); readout(); }
+let rvPending = false;
+function redrawView() { if (rvPending) return; rvPending = true; requestAnimationFrame(() => { rvPending = false; drawMain(); drawOv(); readout(); }); }
 function setView(a, b) { const len = Math.max(0.6, Math.min(b - a, D.t1 - D.t0)); a = Math.max(D.t0, Math.min(a, D.t1 - len)); view = { a, b: a + len }; redrawView(); }
 function zoom(f, at) { const c = at === undefined ? (view.a + view.b) / 2 : at, L = (view.b - view.a) * f; setView(c - (c - view.a) * f, c - (c - view.a) * f + L); }
 function selectBreath(k, scroll) { const r = rows()[k]; if (!r) return; selB = k; cursor = r.tTop; const L = Math.max(4, r.len + 2); setView(r.t - (L - r.len) / 2, r.t - (L - r.len) / 2 + L); drawBars(); drawTable();
@@ -310,13 +312,15 @@ function selectBreath(k, scroll) { const r = rows()[k]; if (!r) return; selB = k
 
 // ---- touch and mouse on the graph: tap/drag reads, two fingers pinch, sideways drag (after a long press or with the mouse) pans ----
 const cvM = $('main'), ptrs = new Map(); let pinch = null, pan = null;
+const fingers = () => { const [p, q] = [...ptrs.values()]; return { d: Math.max(40, Math.hypot(p.x - q.x, p.y - q.y)), mid: (p.x + q.x) / 2 }; };
 const tAt = x => { const r = cvM.getBoundingClientRect(), W = r.width - PADL - PADR; return view.a + (x - r.left - PADL) / W * (view.b - view.a); };
-cvM.addEventListener('pointerdown', e => { cvM.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e.clientX);
-  if (ptrs.size === 2) { const [x1, x2] = [...ptrs.values()]; pinch = { d: Math.abs(x1 - x2) || 1, a: view.a, b: view.b, c: tAt((x1 + x2) / 2) }; pan = null; }
+cvM.addEventListener('pointerdown', e => { if (!D) return; cvM.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size > 2) return;
+  if (ptrs.size === 2) { const F = fingers(); pinch = { d: F.d, a: view.a, b: view.b, c: tAt(F.mid) }; pan = null; }
   else { pan = { x: e.clientX, a: view.a, b: view.b, moved: false, mode: e.pointerType === 'mouse' && e.button === 0 && e.shiftKey ? 'pan' : 'read' }; cursor = tAt(e.clientX); redrawView(); } });
 cvM.addEventListener('pointermove', e => { if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse' && D) { cursor = tAt(e.clientX); redrawView(); } return; }
-  ptrs.set(e.pointerId, e.clientX);
-  if (pinch && ptrs.size === 2) { const [x1, x2] = [...ptrs.values()], f = pinch.d / (Math.abs(x1 - x2) || 1), L = (pinch.b - pinch.a) * f, c = pinch.c; setView(c - (c - pinch.a) * f, c - (c - pinch.a) * f + L); return; }
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && ptrs.size === 2) { const f = pinch.d / fingers().d, L = (pinch.b - pinch.a) * f, c = pinch.c; if (isFinite(f) && f > 0) setView(c - (c - pinch.a) * f, c - (c - pinch.a) * f + L); return; }
   if (pan) { if (pan.mode === 'pan') { const r = cvM.getBoundingClientRect(), dt = (e.clientX - pan.x) / (r.width - PADL - PADR) * (pan.b - pan.a); setView(pan.a - dt, pan.b - dt); } else { cursor = tAt(e.clientX); redrawView(); } } });
 const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) pan = null; };
 cvM.addEventListener('pointerup', up); cvM.addEventListener('pointercancel', up);
