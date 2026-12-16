@@ -310,6 +310,8 @@ const CFG = {
   gateLoad: 1, gateMu: 100,   // its design: weight size vs shut-out (these give −15 dB at 7 cm, −19 at 8, ≤ −35 from 10 cm, for no more beep noise)
   bodyMoveDb: 6,     // dB above their own last 30 s
   fadeSlip: true,    // a jump while the echo has faded ≥ 8 dB is its phase spinning in the noise, not a movement (14 Dec)
+  fadeAudit: true,   // after a run of fades the curve moves as much as the measured echo did across it, if that is less than a jump (16 Dec)
+  spikeBack: true,   // a step out and straight back on the next beep is one bad beep: neither half is added, neither is a movement (16 Dec)
   quietHop: true,    // a ≤ 2.5 cm hop of the followed echo at the same strength is a quiet re-centre, not a shift (14 Dec)
   bodyMoveWin: 8,    // s: the fits use its middle 6 s, 1–2 breaths (was 3 s – shorter than a breath, so breathing at a delay looked like movement)
   bodyMoveLag: 1,    // s: those echoes may breathe this much before or after the followed one and still count as breathing
@@ -529,7 +531,7 @@ class Coach {
     this.stl = { lastT: null, flame: null, irr: null, fid: 0, pz: null, vik: false, irrHist: [] }; this.moveEvents = []; this.moveLog = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
-  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.mlRun = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; }
+  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.mlRun = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; this.fadeEp = null; this.prevSt = null; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -755,7 +757,7 @@ class Coach {
     const m2s = this.mags.filter(x => x.t > res.t - 2).map(x => x.m), sameStrength = m2s.length >= 10 && mag > 0.7 * med(m2s) && mag < 1.4 * med(m2s);
     if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2 && !(this.quietK === k && res.t - (this.lastMoveT ?? -1e9) > 1) && !(CFG.quietHop && hopCm <= 2.5 && sameStrength)) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
-    const raw = (a + this.off) * k2mm, step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
+    const raw = (a + this.off) * k2mm; let step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
     // 1. a jump bigger than any breath makes in one beep (or a skipped half-wavelength when the body moves fast) is held through –
     //    like a GPS receiver repairing a cycle slip – so typing, a gesture or a shuffle doesn't wreck the breathing curve
     const p90 = this.cleanSteps.length >= 20 ? pct(this.cleanSteps, 0.9) : 0, jumpThr = Math.max(lmm / 8, 3 * p90);
@@ -770,9 +772,31 @@ class Coach {
     // (5–20 mm/s, 50× a breath) – small steps each, under the jump limit, yet 1–2 mm in all, so the curve stepped and read as moving for 9 s.
     // In a fade, a step over twice the usual clean step is held through too.
     const fadeSpin = CFG.fadeHold && dip && p90 > 0 && Math.abs(step) > 2 * p90;
-    const jumpRaw = Math.abs(step) > jumpThr, slip = (jumpRaw && dip) || (deep && !jumpRaw) || (fadeSpin && !jumpRaw), jumped = jumpRaw && !slip;
+    const jumpRaw = Math.abs(step) > jumpThr; let slip = (jumpRaw && dip) || (deep && !jumpRaw) || (fadeSpin && !jumpRaw), jumped = jumpRaw && !slip;
+    // 16 Dec, 11 PM (still, phone's motion sensors flat): for 2 s the echo gave one bad beep in every four, 8 dB weaker and 2.2–2.4 mm off,
+    // then straight back. The step out was just under the jump limit (2.3 mm) so it was added; the step back was over it so it was held:
+    // the curve climbed 2.2 mm every 0.16 s, 12 mm in all, and read as a 17 s movement. A step out and straight back on the next beep
+    // (back to within a third of it) is one bad beep: the step out is taken off again, the step back is not added, and neither is a movement.
+    // The same in a fade (90.3 s): a step out of 0.8 mm was added and the step back, held as fade spin, was not – 2.6 mm of drift in 0.5 s.
+    const pv = this.prevSt; let undo = 0, undoG = 0, unjump = false;
+    if (CFG.spikeBack && pv && pv.k === k && res.t - pv.t < 0.2 && step * pv.step < 0 && Math.abs(step + pv.step) < Math.max(Math.abs(step), Math.abs(pv.step)) / 3) {
+      if (pv.held && Math.abs(pv.step) > Math.max(2 * p90, 0.3 * jumpThr)) { slip = true; jumped = false; if (pv.jumped) unjump = true; }
+      else if (!pv.held && (jumpRaw || slip) && Math.abs(pv.step) > Math.max(p90, 0.15 * jumpThr)) { slip = true; jumped = false; undo = pv.step; undoG = pv.g;
+        if (pv.clean) this.cleanSteps.pop(); if (this.steps.length) this.steps[this.steps.length - 1] = 0; }
+    }
+    this.dRep -= undo;
     if (!jumpRaw && !slip) { this.cleanSteps.push(Math.abs(step)); if (this.cleanSteps.length > nB(150)) this.cleanSteps.shift(); }
     this.dRep += jumped || slip ? 0 : step;
+    // 16 Dec, 11 PM: through a run of fades (20–30 dB, again and again) the beep-by-beep holding still crept: steps out added, steps back held,
+    // 3.6 mm down in one second while the measured echo moved 0.7 mm. So each run of fades is checked once it is over (0.3 s with no held
+    // beep): if the measured echo moved less than a jump across it, the curve is set to have moved just as much. A real jump inside it (not one
+    // straight back on the next beep), or a bigger change across it (the phase slipped a whole step in the noise), leaves it as it is. The breathing group's curve is set the same way.
+    let fadeFix = null;
+    if (CFG.fadeAudit) {
+      if (dip || slip) { if (!this.fadeEp) this.fadeEp = { raw0: raw - step, rep0: this.dRep - (jumped || slip ? 0 : step), g0: this.dGrp, real: 0 }; this.fadeEp.lastT = res.t; this.fadeEp.real += (jumped ? 1 : 0) - (unjump ? 1 : 0); }
+      else if (this.fadeEp && res.t - this.fadeEp.lastT > 0.3) { const e = this.fadeEp; this.fadeEp = null;
+        if (e.real <= 0 && Math.abs(raw - e.raw0) < jumpThr) { this.dRep += (raw - e.raw0) - (this.dRep - e.rep0); fadeFix = e; } }
+    }
     if (slip) this.slipN = (this.slipN || 0) + 1;
     // 2. busy = fast small movement over the last 7 beeps, or a jump: we keep measuring (repaired). shift = a real change of position or posture:
     //    the echo got ≥ 6 dB stronger/weaker than its last 10 s, or moved ≥ 2 distance steps (not a quiet re-centre – see _follow) – measuring pauses and restarts after it
@@ -795,7 +819,7 @@ class Coach {
     let gStep = jumped || slip ? 0 : step, gN = 0, eBusy = busy, eBig = big;
     if (CFG.group && live.mode === 'near') { const g = this._groupStep(res, live, k, step, jumped || slip, busy, lmm, k2mm); gStep = g.step; gN = g.n; if (g.carried) { eBusy = false; eBig = false; } }
     let refS = 0; if (CFG.refSub && live.mode === 'near') { refS = this._refStep(res, live, k, gStep, !jumped && !slip && !busy, lmm, k2mm); gStep -= refS; }
-    this.dGrp += gStep; this.grpN = gN; this.refCum = (this.refCum || 0) + refS;
+    this.dGrp += gStep - undoG; if (fadeFix) this.dGrp = fadeFix.g0 + (raw - fadeFix.raw0); this.grpN = gN; this.prevSt = { t: res.t, k, step, jumped, held: jumpRaw || slip, clean: !jumpRaw && !slip, g: gStep }; this.refCum = (this.refCum || 0) + refS;
     if (jumped || busy || shift) this.chestOddT = res.t;   // not a slip: a one-beep dropout is the echo fading, not the chest moving
     if (CFG.bodyMove && live.mode === 'near') { this._bodyMove(res, live, k); if (this.bodyMoving) { if (this._chestStirred(res.t)) { eBig = true; this.faceNow = false; this._farEv(res.t, true); } else { if (!this.faceNow) this._farEv(res.t, false); this.faceNow = true; } } else this.faceNow = false; }
     const dbNow = 20 * Math.log10(mag + 1e-12);
