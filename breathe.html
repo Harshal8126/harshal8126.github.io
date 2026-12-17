@@ -323,6 +323,20 @@ const CFG = {
   refSub: true,      // a still echo (wall, furniture) at least refMinCm beyond or before the followed one: when the phone shakes or the sound timing
   refMinCm: 30,      // drifts, every echo moves together; that shared shift, fitted beep by beep over 20 s, is taken off the breathing curve
   refMinR: 0.15,     // (Harshal, 12 Dec: 'can't we know and subtract sonar noise?'). Used only while the still echo's drift-free curve matches ≥ refMinR at a scale of 0.7–1.4 (a shared shift moves every echo by about the same mm; a bed or table moved by breathing would not)
+  groupVote: false, // test (off), 17 Dec (Harshal: 'track all the echoes, group the related ones, drop one that doesn't act like the others'): the breathing group is a vote
+                     // with no leader. Each beep every echo in the group (the followed one too) gives its step, scaled to the followed echo's mm, and counts
+                     // by how loud it is right then (phase noise grows as an echo fades: half as loud, four times less weight). An echo whose step is far
+                     // from the rest's (odd one out) is left out for that beep. While the followed echo is held (a fade, a bad beep), the others carry the
+                     // breath; a jump at the followed echo that the loud ones don't share is a bad beep there, not a movement. The fit that picks the group
+                     // compares each echo with the others' vote (without itself), not with the followed echo.
+                     // Off for now: on the 15 and 16 Dec replays it was no clear gain. The group there is only 1–3 echoes, so there is rarely a majority;
+                     // small changes to its settings swung the results both ways (16 Dec: 0 to 66 s of 'big movements'), and the best setting (voteSpan 35,
+                     // voteTau 10) cleared 15 Dec's one flag but doubled 16 Dec's breath size and jitter. Every session keeps its telemetry, so new ones
+                     // can be replayed with it on: CFG='{"groupVote":true}' node tools/breath-model/replay.js … --at work.
+                     // Test switches: voteCarry, voteDown, voteRef, voteLoud (false turns that part off).
+  voteTau: 4,        // s: how slowly each echo's offset follows the vote (slower: a level creeping at one echo leaks in more; faster: less of each echo's own breath shape)
+  voteSpan: 21,      // cm either side of the followed echo where group echoes are looked for (every 7 cm)
+  voteZ: 4.5,        // how far off the rest an echo's step may be before it's left out for that beep, in units of its usual |step| (≈ 3× its noise)
   groupCarry: false, // …and let them carry beeps where the followed echo itself is disturbed (off: in simulation it let typing into the breaths)
   minQuality: 3,     // breath depth ÷ beep-to-beep jitter needed before sighs and tension are read (sonar). 14 Dec: the jitter alone now (was 2.5 on the old
                      // scale, whose noise included the breath's slope: 2.5 there ≈ 3 here)
@@ -531,7 +545,7 @@ class Coach {
     this.stl = { lastT: null, flame: null, irr: null, fid: 0, pz: null, vik: false, irrHist: [] }; this.moveEvents = []; this.moveLog = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
-  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.mlRun = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; this.fadeEp = null; this.prevSt = null; }
+  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.vHist = []; this.fus = null; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.mlRun = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; this.fadeEp = null; this.prevSt = null; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -755,12 +769,13 @@ class Coach {
     // while the phone's motion sensors were flat, because a far-echo flag a moment before had made it look 'not quiet'
     const hopCm = this.curK === null ? 0 : Math.abs(k - this.curK) * Math.max(1e-4, live.dist(1) - live.dist(0)) * 100;
     const m2s = this.mags.filter(x => x.t > res.t - 2).map(x => x.m), sameStrength = m2s.length >= 10 && mag > 0.7 * med(m2s) && mag < 1.4 * med(m2s);
-    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2 && !(this.quietK === k && res.t - (this.lastMoveT ?? -1e9) > 1) && !(CFG.quietHop && hopCm <= 2.5 && sameStrength)) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
+    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2 && !(this.quietK === k && res.t - (this.lastMoveT ?? -1e9) > 1) && !(CFG.quietHop && hopCm <= 2.5 && sameStrength)) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.vHist = []; this.fus = null; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
     const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
     const raw = (a + this.off) * k2mm; let step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
     // 1. a jump bigger than any breath makes in one beep (or a skipped half-wavelength when the body moves fast) is held through –
     //    like a GPS receiver repairing a cycle slip – so typing, a gesture or a shuffle doesn't wreck the breathing curve
     const p90 = this.cleanSteps.length >= 20 ? pct(this.cleanSteps, 0.9) : 0, jumpThr = Math.max(lmm / 8, 3 * p90);
+    const mv = CFG.group && CFG.groupVote && live.mode === 'near' ? this._grpMembers(res, live, k, lmm, k2mm) : null;   // the rest of the breathing group, this beep
     // 14 Dec (8 min still, phone's motion sensors flat all through): 6 of 10 'movements' were the echo fading into the noise for a beep or two –
     // 8–40 dB below its last 10 s (the chest echo and a still echo cancelling, as the strength note below says). Its phase then spins: a 3–4 mm
     // 'jump' and straight back within 80 ms (264.9 s: +3.7, −3.7 mm at −53 dB against −31), faster than a body moves. Such a jump is still held
@@ -784,6 +799,10 @@ class Coach {
       else if (!pv.held && (jumpRaw || slip) && Math.abs(pv.step) > Math.max(p90, 0.15 * jumpThr)) { slip = true; jumped = false; undo = pv.step; undoG = pv.g;
         if (pv.clean) this.cleanSteps.pop(); if (this.steps.length) this.steps[this.steps.length - 1] = 0; }
     }
+    // 17 Dec: the group's vote. A jump here that the other echoes of the breathing group don't share (together they count at least half as
+    // much as this echo does when it's clear, and they moved less than a quarter of the jump limit) is a bad beep at this distance, not you
+    // moving: held through, not a movement, and the others carry the breath.
+    if (mv && CFG.voteDown !== false && jumped && this.grpSd0 && mv.w >= 0.5 / (this.grpSd0 * this.grpSd0) && Math.abs(mv.est) < 0.25 * jumpThr) { slip = true; jumped = false; this.voteSlipN = (this.voteSlipN || 0) + 1; }
     this.dRep -= undo;
     if (!jumpRaw && !slip) { this.cleanSteps.push(Math.abs(step)); if (this.cleanSteps.length > nB(150)) this.cleanSteps.shift(); }
     this.dRep += jumped || slip ? 0 : step;
@@ -817,9 +836,10 @@ class Coach {
     //    with this one. Their steps, scaled to this echo, are averaged in: less wobble, and a disturbance at one distance (a hand near the belly,
     //    the jaw while talking) drops out on its own while the others carry the breath.
     let gStep = jumped || slip ? 0 : step, gN = 0, eBusy = busy, eBig = big;
-    if (CFG.group && live.mode === 'near') { const g = this._groupStep(res, live, k, step, jumped || slip, busy, lmm, k2mm); gStep = g.step; gN = g.n; if (g.carried) { eBusy = false; eBig = false; } }
+    let gLead = null;
+    if (CFG.group && live.mode === 'near') { const g = mv ? this._grpCombine(res, step, jumped, slip, busy, mag, mRef, mv, this.dRep) : this._groupStep(res, live, k, step, jumped || slip, busy, lmm, k2mm); gStep = g.step; gN = g.n; if (mv) gLead = g.lead; if (g.carried) { eBusy = false; eBig = false; } }
     let refS = 0; if (CFG.refSub && live.mode === 'near') { refS = this._refStep(res, live, k, gStep, !jumped && !slip && !busy, lmm, k2mm); gStep -= refS; }
-    this.dGrp += gStep - undoG; if (fadeFix) this.dGrp = fadeFix.g0 + (raw - fadeFix.raw0); this.grpN = gN; this.prevSt = { t: res.t, k, step, jumped, held: jumpRaw || slip, clean: !jumpRaw && !slip, g: gStep }; this.refCum = (this.refCum || 0) + refS;
+    this.dGrp += gStep - undoG; if (fadeFix && !mv) this.dGrp = fadeFix.g0 + (raw - fadeFix.raw0); this.grpN = gN; this.prevSt = { t: res.t, k, step, jumped, held: jumpRaw || slip, clean: !jumpRaw && !slip, g: gLead === null ? gStep : gLead }; this.refCum = (this.refCum || 0) + refS;
     if (jumped || busy || shift) this.chestOddT = res.t;   // not a slip: a one-beep dropout is the echo fading, not the chest moving
     if (CFG.bodyMove && live.mode === 'near') { this._bodyMove(res, live, k); if (this.bodyMoving) { if (this._chestStirred(res.t)) { eBig = true; this.faceNow = false; this._farEv(res.t, true); } else { if (!this.faceNow) this._farEv(res.t, false); this.faceNow = true; } } else this.faceNow = false; }
     const dbNow = 20 * Math.log10(mag + 1e-12);
@@ -957,6 +977,82 @@ class Coach {
     if (!sw) return { step: 0, n: 0, carried: false };
     return { step: sx / sw, n, carried: !ok0 && wm >= 0.5 * w0 };
   }
+  // 17 Dec, the group as a vote (CFG.groupVote). 1) every beep: each group echo's step and how much it counts now (before this echo's own
+  // jump is judged, so a jump the others don't share can be called a bad beep). Group membership is refreshed every 2 s as before.
+  _grpMembers(res, live, k, lmm, k2mm) {
+    const t = res.t, G = this.grp;
+    if (t - this.grpEvalT >= 2) { this.grpEvalT = t;
+      const cm = live.dist ? (live.dist(k + 10) - live.dist(k)) * 10 : null, m0 = Math.hypot(res.pr[k], res.pi[k]);
+      if (cm > 0) for (const off of CFG.voteSpan > 21 ? [-35, -28, -21, -14, -7, 7, 14, 21, 28, 35].filter(o => Math.abs(o) <= CFG.voteSpan) : [-21, -14, -7, 7, 14, 21]) { const kk = k + Math.round(off / cm), mm = res.pr[kk] === undefined ? 0 : Math.hypot(res.pr[kk], res.pi[kk]), d = live.dist(kk) * 100;
+        const m = G.get(kk); if (d < 12 || mm < m0 * (m && m.aRef != null && CFG.groupKeep ? 0.125 : 0.25)) continue; if (m) m.seen = t; else G.set(kk, { k: kk, distCm: d, prevA: null, off: 0, rawPrev: null, clean: [], steps: [], rolls: [], hist: [], amps: [], seen: t, a: null, r: 0, sd: null, aRef: null, use: false, aUse: null }); }
+      for (const m of [...G.values()]) if (t - m.seen > 10 || Math.abs(m.k - k) * cm > Math.max(25, (CFG.voteSpan || 21) + 4)) G.delete(m.k);
+      this._groupFit(t);
+    }
+    const V = [];
+    for (const m of G.values()) {
+      m.cur = { st: 0, ok: false, v: null };
+      if (res.pr[m.k] === undefined) continue;
+      const re = res.pr[m.k], im = res.pi[m.k], a = Math.atan2(im, re), A = Math.hypot(re, im);
+      if (m.prevA === null) { m.prevA = a; m.off = -a; m.rawPrev = 0; continue; }
+      const da = a - m.prevA; if (da > Math.PI) m.off -= TAU; else if (da < -Math.PI) m.off += TAU; m.prevA = a;
+      const raw = (a + m.off) * k2mm, st = raw - m.rawPrev; m.rawPrev = raw;
+      const p90 = m.clean.length >= 20 ? pct(m.clean, 0.9) : 0, jt = Math.max(lmm / 8, 3 * p90), jmp = Math.abs(st) > jt;
+      if (!jmp) { m.clean.push(Math.abs(st)); if (m.clean.length > nB(150)) m.clean.shift(); }
+      m.steps.push(Math.min(Math.abs(st), jt)); if (m.steps.length > nB(7)) m.steps.shift();
+      const roll = Math.sqrt(mean(m.steps.map(x => x * x))); m.rolls.push(roll); if (m.rolls.length > nB(150)) m.rolls.shift();
+      const ok = !jmp && roll <= Math.max(1, lmm / 18.5, 2.5 * pct(m.rolls, 0.3));
+      (m.amps = m.amps || []).push({ t, A }); while (m.amps.length && m.amps[0].t < t - 10) m.amps.shift();
+      const Aref = m.amps.length >= 25 ? med(m.amps.map(x => x.A)) : null, r = Aref && CFG.voteLoud !== false ? Math.min(1.5, A / Aref) : 1;   // how loud it is now against its last 10 s
+      m.rep = (m.rep || 0) + (jmp ? 0 : st); m.cur = { st: jmp ? 0 : st, ok, v: null };
+      if (ok && m.use && m.aUse && m.sd > 0) { m.cur.v = { m, est: st / m.aUse, y: m.rep / m.aUse, w: m.aUse * m.aUse * r * r / (m.sd * m.sd) }; V.push(m.cur.v); }
+    }
+    const K = this._oddOut(V); let sw = 0, sx = 0; for (const v of K) { sw += v.w; sx += v.w * v.est; }
+    return { V, w: sw, est: sw ? sx / sw : 0 };
+  }
+  // 2) the vote itself, on positions, not steps (17 Dec, first try: weighting steps by loudness made a ratchet of its own – a step out on a
+  // loud beep counted ten times more than the step back on a quiet one). Each echo's own curve (this one's repaired curve; the others' with
+  // their jumps held), scaled to this echo's mm, minus an offset that lines it up with the vote, counts by how loud it is right then. The
+  // offsets follow the vote slowly (CFG.voteTau), so an echo whose level creeps on its own (16 Dec, 54 s: one at a fifth of the scale,
+  // its noise ×5) is lined up again instead of dragging the curve. The odd one out is left out for that beep. Returns the step, how many
+  // other echoes went in, whether they carried a beep where this echo was held, and this echo's part of the step (0: nothing to undo).
+  _grpCombine(res, step, jumped, slip, busy, mag, mRef, mv, y0) {
+    const t = res.t, held = jumped || slip, ok0 = !held && !busy, sd0 = this.grpSd0, r0 = mRef && CFG.voteLoud !== false ? Math.min(1.5, mag / mRef) : 1;
+    const F = this.fus || (this.fus = { P: y0, o0: 0, lastT: t, out: false, carried: false });
+    const lead = held ? null : { m: null, est: step, y: y0, w: sd0 ? r0 * r0 / (sd0 * sd0) : 1 };
+    // a real jump here: nothing moves (as before); fast small movement here: this echo alone (as before – the others may be the typing hand).
+    // While this echo is held, the others carry the breath only if together they count at least half as much as this echo does when clear.
+    const carryOk = mv.w > 0 && sd0 > 0 && mv.w >= 0.5 / (sd0 * sd0);
+    const mem = jumped || (busy && !slip) || (CFG.voteCarry === false && !ok0) || (!ok0 && !carryOk) ? [] : mv.V;
+    if (lead && F.out && F.carried) F.o0 = y0 - F.P;   // back after the others carried the breath without it: lined up again
+    for (const v of mem) { const m = v.m; if (m.o == null || m.oA !== m.aUse || m.vT !== F.lastT) { m.o = v.y - F.P; m.oA = m.aUse; } m.vT = t; }
+    const W = (lead ? [lead] : []).concat(mem).map(v => ({ v, est: v.m ? v.y - v.m.o : v.y - F.o0, w: v.w })), K = this._oddOut(W);
+    let sw = 0, sx = 0, wm = 0, lk = null; for (const q of K) { sw += q.w; sx += q.w * q.est; if (q.v.m) wm += q.w; else lk = q.v; }
+    const P = sw > 0 && !jumped ? sx / sw : F.P, al = Math.min(1, Math.max(0, t - F.lastT) / CFG.voteTau);
+    for (const q of K) { const r = q.est - P; if (q.v.m) q.v.m.o += al * r; else F.o0 += al * r; }
+    const gStep = P - F.P, carried = !ok0 && wm > 0 && carryOk; F.P = P; F.lastT = t; F.out = !lk; if (lk) F.carried = false; else if (carried) F.carried = true;
+    // the steps, for the fit that picks the group (each echo against the others' vote without it)
+    const sv = new Set(K.map(q => q.v)); let ssx = 0, ssw = 0; for (const v of sv) { ssx += v.w * v.est; ssw += v.w; }
+    this.grpHist.push({ t, st: held ? 0 : step, ok: ok0, cx: lk ? lk.w * lk.est : 0, cw: lk ? lk.w : 0 }); while (this.grpHist.length && this.grpHist[0].t < t - 25) this.grpHist.shift();
+    (this.vHist = this.vHist || []).push({ t, sx: ssx, sw: ssw }); while (this.vHist.length && this.vHist[0].t < t - 25) this.vHist.shift();
+    for (const m of this.grp.values()) { const c = m.cur || { st: 0, ok: false, v: null }, v = c.v && sv.has(c.v) ? c.v : null;
+      m.hist.push({ t, st: c.st, ok: c.ok, cx: v ? v.w * v.est : 0, cw: v ? v.w : 0 }); while (m.hist.length && m.hist[0].t < t - 25) m.hist.shift(); m.cur = null; }
+    this.voteOutN = (this.voteOutN || 0) + (W.length - K.length);
+    return { step: gStep, n: K.length - (lk ? 1 : 0), carried, lead: 0 };
+  }
+  // the odd one out: the echo whose step is furthest from the weighted mean of the others (in units of both noises), if more than CFG.voteZ –
+  // up to two rounds. With only two left, the one that counts less goes.
+  _oddOut(V) {
+    let K = V.slice();
+    for (let it = 0; it < 2 && K.length >= 2; it++) {
+      let S = 0, X = 0; for (const v of K) { S += v.w; X += v.w * v.est; }
+      let worst = null, wz = 0;
+      for (const v of K) { const so = S - v.w; if (!(so > 0) || !(v.w > 0)) continue; const z = Math.abs(v.est - (X - v.w * v.est) / so) / Math.sqrt(1 / v.w + 1 / so); if (z > wz) { wz = z; worst = v; } }
+      if (!worst || wz <= CFG.voteZ) break;
+      if (K.length === 2) worst = K[0].w <= K[1].w ? K[0] : K[1];
+      K = K.filter(v => v !== worst);
+    }
+    return K;
+  }
   // the shared shift of a still echo: returns the step (in this echo's mm) to take off this beep
   _refStep(res, live, k, gStep, ok0, lmm, k2mm) {
     const t = res.t; let R = this.ref; if (!R || R.k0 !== k) R = this.ref = { k0: k, C: new Map(), evalT: -1e9, best: null, beta: 0, r: 0, hist: [] };
@@ -991,10 +1087,12 @@ class Coach {
     const H0 = this.grpHist.filter(x => x.t > t - 20); if (H0.length < 40) return;
     const okS = H0.filter(x => x.ok).map(x => Math.abs(x.st)); this.grpSd0 = okS.length >= 20 ? Math.max(med(okS), 1e-3) : null;
     const curve = H => { let c = 0; const y = H.map(x => (c += x.st)); const n = y.length, w = Math.round(n * 8 / 20), out = []; for (let i = 0; i < n; i++) { const a = Math.max(0, i - (w >> 1)), b = Math.min(n, i + (w >> 1) + 1); let s2 = 0; for (let j = a; j < b; j++) s2 += y[j]; out.push(y[i] - s2 / (b - a)); } return out; };
-    const L0 = curve(H0);
+    const L0 = curve(H0), V0 = CFG.groupVote && CFG.voteRef !== false && this.vHist ? this.vHist.filter(x => x.t > t - 20) : null;
     for (const m of this.grp.values()) {
-      const H = m.hist.filter(x => x.t > t - 20); if (H.length !== H0.length) { m.a = null; m.use = false; continue; }   // same beeps only
-      const M = curve(H), mL = mean(L0), mM = mean(M); let cov = 0, vL = 0, vM = 0; for (let i = 0; i < M.length; i++) { cov += (L0[i] - mL) * (M[i] - mM); vL += (L0[i] - mL) ** 2; vM += (M[i] - mM) ** 2; }
+      const H = m.hist.filter(x => x.t > t - 20); if (H.length !== H0.length || (V0 && V0.length !== H.length)) { m.a = null; m.use = false; continue; }   // same beeps only
+      // the vote: compared with the others' combined steps, without its own part (so a fading followed echo doesn't decide who breathes)
+      const R = V0 ? curve(V0.map((v, i) => ({ st: v.sw - (H[i].cw || 0) > 0 ? (v.sx - (H[i].cx || 0)) / (v.sw - (H[i].cw || 0)) : 0 }))) : L0;
+      const M = curve(H), mL = mean(R), mM = mean(M); let cov = 0, vL = 0, vM = 0; for (let i = 0; i < M.length; i++) { cov += (R[i] - mL) * (M[i] - mM); vL += (R[i] - mL) ** 2; vM += (M[i] - mM) ** 2; }
       m.r = vL > 0 && vM > 0 ? cov / Math.sqrt(vL * vM) : 0; m.a = vL > 0 ? cov / vL : null;
       const okM = H.filter(x => x.ok).map(x => Math.abs(x.st)); m.sd = okM.length >= 20 ? Math.max(med(okM), 1e-3) : null;
       const good = m.a !== null && Math.abs(m.r) >= 0.7 && Math.abs(m.a) >= 0.2;
