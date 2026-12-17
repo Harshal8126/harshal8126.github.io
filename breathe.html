@@ -1555,7 +1555,7 @@ class Coach {
     return S;
   }
   // ---- Mind (test), once a second: the state of mind read from breath alone (HYP 2.2: when the breath moves, the mind moves), against your own
-  // first 90 s of clear breathing, so it asks nothing. calm 0–1, 0.5 = like your start: slower than then, a bigger breath-out share, a longer rest after
+  // first clear breaths that fit the rhythm, so it asks nothing. calm 0–1, 0.5 = like your start: slower than then, a bigger breath-out share, a longer rest after
   // breathing out and steadier breath lengths all move it up (relaxation vs arousal research). Settled ≥ 0.65, Stirred ≤ 0.35, smoothed over ~10 s.
   // Flags: restless (= distracted, YS 1.31); sigh reset (the 5 breaths after a sigh steadier than the 5 before – a sigh as a 'resetter', Vlemincx);
   // steady focus (very even, not slower than your start, no sigh for 60 s, still for 30 s); drowsy (test: much slower, long rests, uneven depth).
@@ -1587,15 +1587,23 @@ class Coach {
     M.sq = M.sq.filter(s => { const k = B.findIndex(b => b.t <= s.t + 0.5 && s.t < b.t + b.T + 0.5); if (k < 0) return t - s.t < 90;
       const pre = B.slice(Math.max(0, k - 5), k), post = B.slice(k + 1, k + 6); if (post.length < 5) return t - s.t < 90; if (pre.length < 5) return false;
       const a = irr(pre), c = irr(post); M.checked++; if (c < 0.85 * a) { M.resets++; M.resetUntil = t + 30; this.ev(t, `sigh reset: breaths after the sigh steadier (${a.toFixed(2)} → ${c.toFixed(2)} change breath to breath)`); } return false; });
-    // your start: the whole breaths of the first 90 s with clear breathing (at least 8; or as soon as there are 16) – one odd stretch of 8 breaths
-    // set too wild a start (14 Dec replay: 8 breaths breathing out 68% made the rest read Stirred)
-    if (!M.base) { if (good && M.goodT === undefined) M.goodT = t; if (M.goodT === undefined) return;
-      const S0 = B.filter(b => b.t + b.T >= M.goodT - 10).slice(0, 20);
-      if ((t - M.goodT >= 90 && S0.length >= 8) || S0.length >= 16) { M.baseWin = [S0[0].t, S0[S0.length - 1].t]; M.base = Coach.mindFeats(S0); this.ev(t, `mind (test): your start set from ${S0.length} breaths – ${(60 / M.base.T).toFixed(1)} /min, breathing out ${Math.round(100 * M.base.exh)}%`); } else return; }
+    // only breaths the rhythm agrees with (17 Dec: split and merged breaths – 10 s and 17 s, then 25–40/min at 0.14 mm while the rhythm said
+    // ~15–18/min – set the start and read Stirred). ref = the model's rate when it shows one, else the waveform rhythm when it is clear;
+    // a breath counts when its own rate is within 1.5× of ref, and the window is read only when its median is within 1.3× of ref.
+    const ref = this.ml && this.ml.shown ? this.ml.rate : this.rn && this.rn.rate && this.rn.conf >= 0.5 ? this.rn.rate : null;
+    const fits = (b, r) => r && Math.abs(Math.log(b.rate / r)) < Math.log(1.5);
+    const W = B.filter(b => b.t + b.T >= t - 60).slice(-12), R = W.filter(b => fits(b, ref)).slice(-10);
+    const ok = good && ref !== null && R.length >= 5 && Math.abs(Math.log(med(R.map(b => b.rate)) / ref)) < Math.log(1.3) && R.length >= 0.6 * W.length;
+    M.why = !good ? 'breaths too weak against the noise' : ref === null ? 'rhythm not clear yet' : !ok ? 'breaths and rhythm disagree' : '';
+    // your start: the first clear breaths that fit the rhythm – 8 over at least 30 s, or 16 (one odd stretch of 8 set too wild a start on 14 Dec)
+    if (!M.base) { M.bq = M.bq || []; if (ok) for (const b of R) if (!M.bq.some(q => Math.abs(q.t - b.t) < 0.3)) M.bq.push({ t: b.t, ref });
+      const Q = M.bq; if (!((Q.length >= 8 && Q[Q.length - 1].t - Q[0].t >= 30) || Q.length >= 16)) { M.word = null; M.flags = []; M.ds = null; return; }
+      M.baseWin = [Q[0].t, Q[Q.length - 1].t]; M.baseRef = med(Q.map(q => q.ref)); M.baseDist = this.lockDist; M.base = null; }
     // read again from the same stretch each time: when the coach learns which way is 'in' it rebuilds the breaths, and in and out swap
-    { const S0 = B.filter(b => b.t >= M.baseWin[0] - 0.5 && b.t <= M.baseWin[1] + 0.5); if (S0.length >= 6) M.base = Coach.mindFeats(S0); }
-    const R = B.filter(b => b.t + b.T >= t - 60).slice(-10);
-    if (!good || R.length < 5) { M.word = null; M.flags = []; M.ds = null; return; }
+    { const S0 = B.filter(b => b.t >= M.baseWin[0] - 0.5 && b.t <= M.baseWin[1] + 0.5 && fits(b, M.baseRef)), first = !M.base;
+      if (S0.length >= 6) M.base = Coach.mindFeats(S0); else if (first) { M.bq = []; return; }
+      if (first) this.ev(t, `mind (test): your start set from ${S0.length} breaths – ${(60 / M.base.T).toFixed(1)} /min, breathing out ${Math.round(100 * M.base.exh)}%`); }
+    if (!ok) { M.word = null; M.flags = []; M.ds = null; return; }
     const x = Coach.mindFeats(R), raw = Coach.mindCalm(x, M.base);
     M.calm = M.calm === null ? raw : M.calm + (1 - Math.exp(-dt / 10)) * (raw - M.calm);
     M.word = M.calm >= 0.65 ? 'Settled' : M.calm <= 0.35 ? 'Stirred' : 'Neutral';
@@ -1604,7 +1612,8 @@ class Coach {
     if (t < M.resetUntil) F.push('sigh reset');
     if (x.cv <= 0.08 && x.T <= 1.05 * M.base.T && t - lastSigh > 60 && (stillFor ?? 0) >= 30 && !this.stl.vik) F.push('steady focus');
     if (x.T >= 1.25 * M.base.T && x.pz !== null && x.pz >= Math.max(1.5, (M.base.pz ?? 0) + 1) && x.dcv >= 0.5) F.push('drowsy');
-    M.flags = F; M.ds = x.depth && M.base.depth ? Math.log(x.T / M.base.T) + Math.log(M.base.depth / x.depth) : null;
+    M.flags = F;   // depth in mm changes with the distance to the chest, so long & subtle only while the phone is where your start was measured
+    M.ds = x.depth && M.base.depth && this.lockDist && M.baseDist && Math.abs(this.lockDist - M.baseDist) <= 3 ? Math.log(x.T / M.base.T) + Math.log(M.base.depth / x.depth) : null;
   }
   finish(t) { if (this.phase !== P.DONE) { this.phase = P.DONE; this.phaseTimes[P.DONE] = t; this.ev(t, 'stopped'); this.summary = this._summary(t); } return this.summary; }
 
@@ -3527,9 +3536,9 @@ function monitorView(st) {
   const lb = w ? breaths.filter(b => b.w === w.i).pop() : null;   // 0 = where the last breath out of this stretch ended
   $('monRel').textContent = lb && v !== null ? `From your last breath out: ${monFmt(v - lb.end, u)}` : '';
   $('monRelSub').textContent = lb && v !== null ? `0 = where that breath out ended (${fmt(lb.tEnd - coach.t0)}) · it ended ${lb.fromLast === null ? 'as the first of this stretch' : `${monFmt(lb.fromLast, u)} from the one before`}` : '';
-  { const M = st.mind, f2 = v => (v > 0 ? '+' : '') + v.toFixed(2);   // Mind (test): from breath only, against your first 90 s
-    $('monMind').textContent = !M ? '' : M.word ? `Mind (test): ${M.word}${M.flags.length ? ' · ' + M.flags.join(' · ') : ''}` : M.base ? 'Mind (test): waiting for 5 clear breaths in the last minute' : 'Mind (test): learning your start (first 90 s of clear breathing)';
-    $('monMindSub').textContent = M && M.word ? `calm ${M.calm.toFixed(2)} (0.5 = like your first 90 s, from breath alone)${M.ds !== null ? ` · long & subtle ${f2(M.ds)}` : ''}${M.checked ? ` · sigh resets ${M.resets} of ${M.checked}` : ''}` : ''; }
+  { const M = st.mind, f2 = v => (v > 0 ? '+' : '') + v.toFixed(2);   // Mind (test): from breath only, against your own first clear breaths
+    $('monMind').textContent = !M ? '' : M.word ? `Mind (test): ${M.word}${M.flags.length ? ' · ' + M.flags.join(' · ') : ''}` : `Mind (test): ${M.base ? 'not read now' : 'learning your start'}${M.why ? ' – ' + M.why : ''}`;
+    $('monMindSub').textContent = M && M.word ? `calm ${M.calm.toFixed(2)} (0.5 = like your start, from breath alone)${M.ds !== null ? ` · long & subtle ${f2(M.ds)}` : ''}${M.checked ? ` · sigh resets ${M.resets} of ${M.checked}` : ''}` : ''; }
   $('monLastSub').textContent = h ? `${fmt(h.t1 - coach.t0)}${h.moved ? ' · with small movement – take it with care' : ''}` : st.locked ? 'the first breath shows after a breath in and out' : '';
   if (Math.floor(st.e * 2) !== monDrawAt) { monDrawAt = Math.floor(st.e * 2);
     drawMon($('monWave'), mon, LIVE_DARK, 30); drawMon($('monAll'), mon, LIVE_DARK, null);
@@ -3726,7 +3735,7 @@ function showSummary(s, early) {
     const F = coach.log.filter(r => r.flame !== null && r.flame !== undefined).map(r => r.flame), Z = coach.allBreaths.filter(b => !b.half && b.pz !== undefined).map(b => b.pz), dS = coach.log.filter(r => r.vik).length;
     if (F.length) rows.push(['Flame (test)', `typical ${Coach.med(F).toFixed(2)} · best ${Math.max(...F).toFixed(2)} (0–1: still body, even breath) · distracted ${dS ? `${dS} s` : 'never'}${Z.length ? ` · pause after breathing out ${Coach.med(Z).toFixed(1)} s` : ''}`]);
   }
-  if (coach) { const m = Coach.Coach.mindSummary(coach); if (m) rows.push(['Mind (test)', `${m.first !== null && m.last !== null ? `calm ${m.first.toFixed(2)} at the start → ${m.last.toFixed(2)} at the end · ` : ''}settled ${pctTxt(m.settled)} · stirred ${pctTxt(m.stirred)} of the time read${m.checked ? ` · sigh resets ${m.resets} of ${m.checked}` : ''}${m.focusS ? ` · steady focus ${fmt(m.focusS)}` : ''}${m.drowsyS ? ` · drowsy ${fmt(m.drowsyS)}` : ''} (from breath alone, against your first 90 s of clear breathing)`]); }
+  if (coach) { const m = Coach.Coach.mindSummary(coach); if (m) rows.push(['Mind (test)', `${m.first !== null && m.last !== null ? `calm ${m.first.toFixed(2)} at the start → ${m.last.toFixed(2)} at the end · ` : ''}settled ${pctTxt(m.settled)} · stirred ${pctTxt(m.stirred)} of the time read${m.checked ? ` · sigh resets ${m.resets} of ${m.checked}` : ''}${m.focusS ? ` · steady focus ${fmt(m.focusS)}` : ''}${m.drowsyS ? ` · drowsy ${fmt(m.drowsyS)}` : ''} (from breath alone, against your own first clear breaths)`]); }
   if (!CALIB) rows.push(...Tinn.rows());
   const cs = cond ? cond.summary() : null;
   if (cs && !RHYTHM && !MONITOR) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
