@@ -67,7 +67,9 @@ let mi = 0; live.motionQuery = () => { const m = T.motion[mi++]; return m ? { av
 // --monitor: the guide-free breath monitor (always the working copy's – it only reads the coach), or a session that ran as one
 const MonM = args.includes('--monitor') || T.monitor ? (() => { const b = block(fileAt(null, 'breathe.html'), 'monitor'); if (!b) return null; const mod = { exports: {} }; new Function('module', b)(mod); return mod.exports; })() : null;
 const mon = MonM ? new MonM.Monitor(coach) : null;
-live.onCycle = res => { coach.onCycle(res, live); if (mon) mon.step(res.t); }; live.onAnalysis = () => coach.onAnalysis(live);
+const iqOut = opt('--iq'), iq = [];   // --iq out.json: the echo (re, im) at the followed distance step and 8 steps either side, every beep
+live.onCycle = res => { coach.onCycle(res, live); if (mon) mon.step(res.t);
+  if (iqOut && coach.lockK !== null && res.pr) { const k = coach.lockK, row = { t: res.t, k, d: coach.d, z: [] }; for (let j = k - 8; j <= k + 8; j++) row.z.push(res.pr[j] === undefined ? null : [res.pr[j], res.pi[j]]); iq.push(row); } }; live.onAnalysis = () => coach.onAnalysis(live);
 
 const t0 = Date.now(); let checked = null;
 const rnd = (k, v) => typeof v === 'number' && Number.isFinite(v) ? +v.toPrecision(T.check.round) : v;
@@ -117,6 +119,7 @@ if (mon) {   // the breath monitor's result, as its summary shows it
   if (args.includes('--breaths')) for (const b of R.breaths) console.log(`  ${(b.t - tS).toFixed(1).padStart(6)} s  stretch ${b.w + 1}  in ${b.inMm.toFixed(2)}  out ${b.outMm.toFixed(2)}  net ${f(b.net)}  rest ${f(b.end)}  top vs last ${b.topFromLast === null ? "–" : f(b.topFromLast)}  rest vs last ${b.fromLast === null ? "–" : f(b.fromLast)}${b.moved ? '  (movement)' : ''}`);
   if (opt('--monitor-csv')) { fs_.writeFileSync(opt('--monitor-csv'), 'time_s,displacement,stretch\n' + mon.series(1e9).map(p => `${(p.t - tS).toFixed(2)},${p.v === null ? '' : p.v.toFixed(3)},${p.w + 1}`).join('\n')); console.log('wrote', opt('--monitor-csv')); }
 }
+if (iqOut) { fs_.writeFileSync(iqOut, JSON.stringify(iq)); console.log('wrote', iqOut); }
 if (opt('--dump')) {
   fs_.writeFileSync(opt('--dump'), JSON.stringify({ check: checked, log: coach.log, moveLog: coach.moveLog, events: coach.events, beepLog: coach.beepLog, breaths: coach.allBreaths, info: T.info, settings: T.settings }));
   console.log('wrote', opt('--dump'));

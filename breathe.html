@@ -300,6 +300,10 @@ const CFG = {
   group: true,       // near sonar: average in other echoes of the same body that move in step (belly, chest, shoulders)
   groupKeep: true,   // an echo that breathed in step (fit ≥ 0.7) stays in the group while its fit keeps the same sign and ≥ groupKeepR, at the scale it had then:
   groupKeepR: 0.15,   // calm breathing turns shallow as the body stills (Harshal, 12 Dec), and the fit falls with it though the rhythm is the same
+  grpDrop: true,     // 17 Dec: a group echo that drifts away from the followed echo while it stays steady is left out for 10 s (see _groupStep)
+  grpDropMm: 1,
+  maskAdapt: true,   // 17 Dec: masked by speed alone for over 3 s, the usual speed keeps learning (see the speed mask)
+  medUnwrap: true,   // 17 Dec: unwrap each beep's phase against the middle of the last 3 beeps (see unwrapA)
   fadeFollow: true,
   bodyMove: true,    // echoes 6–25 cm beyond the followed one moving on their own (head, shoulders) = movement (see _bodyMove)
   fadeHold: true,   // in a fade (≥ 8 dB down) a step over 2× the usual clean step is held through, not added to the curve
@@ -498,11 +502,23 @@ function acAt(S, lag) {
 }
 // buffers counted in beeps were sized for one beep every 0.32 s; with faster beeps (test option) they keep the same length in seconds
 let BEEPS_K = 1; const nB = n => Math.round(n * BEEPS_K);
+// 17 Dec (still, hands moving sideways): every 4th beep came back 90–180° off for a minute at a time (73% of them at 118 s), and the
+// phase was unwrapped against the beep before it – a beep that far off lands on the wrong side of ±180° about half the time, so the
+// curve slipped by a whole wrap, λ/2 ≈ 9.3 mm, and stayed there: −9.6 mm at 31.5 s, −7.6 at 124 s, +7.5 at 144 s – five 'big movements',
+// 40 s left out – while the other three beeps of every four moved 2.7 mm in all over the 3 minutes. The followed echo's beeps are now
+// unwrapped against the middle of the last 3, so one bad beep can't turn the wrap (medUnwrapAll: the other echoes too – off, it moved
+// the 16 Dec start and cost 3 'movements' there).
+function unwrapA(o, a, main) {
+  const on = CFG.medUnwrap && (main || CFG.medUnwrapAll);
+  if (on && o.uH && o.uH.length >= 3) o.off += Math.round((med(o.uH) - (a + o.off)) / TAU) * TAU;
+  else { const da = a - o.prevA; if (da > Math.PI) o.off -= TAU; else if (da < -Math.PI) o.off += TAU; }
+  o.prevA = a; if (on) { if (!o.uH) o.uH = []; o.uH.push(a + o.off); if (o.uH.length > 3) o.uH.shift(); }
+}
 class EchoTrack {
   constructor(k) { this.k = k; this.prevA = null; this.off = 0; this.rawPrev = null; this.rep = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.amp = []; this.steps = []; this.rolls = []; this.clean = []; this.bigUntil = -1e9; this.rhythm = null; }
   push(t, re, im, lmm, k2mm) {
     const a = Math.atan2(im, re); if (this.prevA === null) { this.prevA = a; this.off = 0; }
-    const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
+    unwrapA(this, a);
     const raw = (a + this.off) * k2mm, step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
     const p90 = this.clean.length >= 20 ? pct(this.clean, 0.9) : 0, jumpThr = Math.max(lmm / 8, 3 * p90), jumped = Math.abs(step) > jumpThr;
     if (!jumped) { this.clean.push(Math.abs(step)); if (this.clean.length > nB(150)) this.clean.shift(); }
@@ -545,7 +561,7 @@ class Coach {
     this.stl = { lastT: null, flame: null, irr: null, fid: 0, pz: null, vik: false, irrHist: [] }; this.moveEvents = []; this.moveLog = []; this.lastMoveT = null; this.sighs = []; this.bracing = false; this.braceUntil = -1e9; this.braceN = 0; this.jit = 0; this.jitHist = []; this.prevW = null; this.ft = 0;
     this._resetSignal();
   }
-  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.vHist = []; this.fus = null; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.mlRun = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; this.fadeEp = null; this.prevSt = null; }
+  _resetSignal() { this.grp = new Map(); this.grpHist = []; this.vHist = []; this.fus = null; this.grpEvalT = -1e9; this.grpSd0 = null; this.dGrp = 0; this.grpN = 0; this.ang = 0; this.wb = null; this.u0 = null; this.var3 = null; this.mlRun = null; this.gs = []; this.spd = []; this.d = null; this.prevA = null; this.uH = []; this.off = 0; this.slow = 0; this.lpv = 0; this.lastT = null; this.sig = []; this.cand = null; this.ext = []; this.breaths = []; this.lastSampleT = -1e9; this.curK = null; this.distSince = true; this.steps = []; this.rolls = []; this.moveUntil = -1e9; this.movingNow = false; this.rawPrev = null; this.dRep = 0; this.mags = []; this.ampSig = []; this.doubledAt = null; this.doubled = false; this.dblSpans = []; this.busyUntil = -1e9; this.busyNow = false; this.cleanSteps = []; this.maskUntil = -1e9; this.vels = []; this.prevLpv = null; this.lpH = []; this.bm = null; this.bodyMoving = false; this.fadeEp = null; this.prevSt = null; }
   ev(t, text) { this.events.push({ t, e: this.t0 === null ? 0 : t - this.t0, text }); if (this.events.length > 400) this.events.shift(); }
 
   // ---- 1. which person: the nearest one the sonar reports as breathing. Once found, the coach keeps that echo itself:
@@ -769,8 +785,8 @@ class Coach {
     // while the phone's motion sensors were flat, because a far-echo flag a moment before had made it look 'not quiet'
     const hopCm = this.curK === null ? 0 : Math.abs(k - this.curK) * Math.max(1e-4, live.dist(1) - live.dist(0)) * 100;
     const m2s = this.mags.filter(x => x.t > res.t - 2).map(x => x.m), sameStrength = m2s.length >= 10 && mag > 0.7 * med(m2s) && mag < 1.4 * med(m2s);
-    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2 && !(this.quietK === k && res.t - (this.lastMoveT ?? -1e9) > 1) && !(CFG.quietHop && hopCm <= 2.5 && sameStrength)) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.vHist = []; this.fus = null; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.curK = k; }   // echo moved to another distance bin: continue smoothly
-    const da = a - this.prevA; if (da > Math.PI) this.off -= TAU; else if (da < -Math.PI) this.off += TAU; this.prevA = a;
+    if (this.curK !== k) { if (this.curK !== null && Math.abs(k - this.curK) >= 2 && !(this.quietK === k && res.t - (this.lastMoveT ?? -1e9) > 1) && !(CFG.quietHop && hopCm <= 2.5 && sameStrength)) binJump = true; if (this.grp) { this.grp.clear(); this.grpHist = []; this.vHist = []; this.fus = null; this.grpEvalT = -1e9; } const dc = this.rawPrev === null ? 0 : this.rawPrev; this.off = dc / k2mm - a; this.prevA = a; this.uH = []; this.curK = k; }   // echo moved to another distance bin: continue smoothly
+    unwrapA(this, a, true);
     const raw = (a + this.off) * k2mm; let step = this.rawPrev === null ? 0 : raw - this.rawPrev; this.rawPrev = raw;
     // 1. a jump bigger than any breath makes in one beep (or a skipped half-wavelength when the body moves fast) is held through –
     //    like a GPS receiver repairing a cycle slip – so typing, a gesture or a shuffle doesn't wreck the breathing curve
@@ -963,7 +979,7 @@ class Coach {
       if (res.pr[m.k] === undefined) { m.hist.push({ t, st: 0, ok: false }); continue; }
       const a = Math.atan2(res.pi[m.k], res.pr[m.k]);
       if (m.prevA === null) { m.prevA = a; m.off = -a; m.rawPrev = 0; m.hist.push({ t, st: 0, ok: false }); continue; }
-      const da = a - m.prevA; if (da > Math.PI) m.off -= TAU; else if (da < -Math.PI) m.off += TAU; m.prevA = a;
+      unwrapA(m, a);
       const raw = (a + m.off) * k2mm, st = raw - m.rawPrev; m.rawPrev = raw;
       const p90 = m.clean.length >= 20 ? pct(m.clean, 0.9) : 0, jt = Math.max(lmm / 8, 3 * p90), jmp = Math.abs(st) > jt;
       if (!jmp) { m.clean.push(Math.abs(st)); if (m.clean.length > nB(150)) m.clean.shift(); }
@@ -971,6 +987,12 @@ class Coach {
       const roll = Math.sqrt(mean(m.steps.map(x => x * x))); m.rolls.push(roll); if (m.rolls.length > nB(150)) m.rolls.shift();
       const ok = !jmp && roll <= Math.max(1, lmm / 18.5, 2.5 * pct(m.rolls, 0.3));
       m.hist.push({ t, st: jmp ? 0 : st, ok }); while (m.hist.length && m.hist[0].t < t - 25) m.hist.shift();
+      // 17 Dec (hands moving beside a still chest): a group echo 34 cm away moved 4.6 mm against this one in 4 s while this one stayed put
+      // (157 s), and the group curve followed it. A group echo that drifts away from this echo by over 1 mm in 4 s (and 3× its usual)
+      // while this one is steady is left out for 10 s – the odd one out.
+      if (CFG.grpDrop && m.use && m.aUse && ok && ok0) { if (!m.dv) { m.dv = []; m.dvs = []; } m.dv.push({ t, d: st / m.aUse - step }); while (m.dv[0].t < t - 4) m.dv.shift();
+        const div = m.dv.reduce((a, x) => a + x.d, 0); m.dvs.push(Math.abs(div)); if (m.dvs.length > nB(500)) m.dvs.shift();
+        if (m.dvs.length >= nB(100) && Math.abs(div) > Math.max(CFG.grpDropMm, 3 * med(m.dvs))) { m.dropUntil = t + 10; m.use = false; m.dv = []; this.grpDropN = (this.grpDropN || 0) + 1; } }
       if (ok && m.use && m.aUse && m.sd > 0) { const w = m.aUse * m.aUse / (m.sd * m.sd); sw += w; sx += w * st / m.aUse; n++; wm += w; }
     }
     if (!ok0 && !CFG.groupCarry) return { step: jumped ? 0 : step, n: 0, carried: false };   // disturbed here: as before, this echo alone
@@ -994,7 +1016,7 @@ class Coach {
       if (res.pr[m.k] === undefined) continue;
       const re = res.pr[m.k], im = res.pi[m.k], a = Math.atan2(im, re), A = Math.hypot(re, im);
       if (m.prevA === null) { m.prevA = a; m.off = -a; m.rawPrev = 0; continue; }
-      const da = a - m.prevA; if (da > Math.PI) m.off -= TAU; else if (da < -Math.PI) m.off += TAU; m.prevA = a;
+      unwrapA(m, a);
       const raw = (a + m.off) * k2mm, st = raw - m.rawPrev; m.rawPrev = raw;
       const p90 = m.clean.length >= 20 ? pct(m.clean, 0.9) : 0, jt = Math.max(lmm / 8, 3 * p90), jmp = Math.abs(st) > jt;
       if (!jmp) { m.clean.push(Math.abs(st)); if (m.clean.length > nB(150)) m.clean.shift(); }
@@ -1076,7 +1098,7 @@ class Coach {
     for (const c of R.C.values()) {   // each still echo's movement in mm, beep by beep (phase unwrapped), jumps left out
       const a = Math.atan2(res.pi[c.k], res.pr[c.k]); if (!isFinite(a)) { c.st = 0; c.ok = false; c.hist.push({ t, st: 0, ok: false }); continue; }
       if (c.prevA === null) { c.prevA = a; c.off = -a; c.rawPrev = 0; c.st = 0; c.ok = false; c.hist.push({ t, st: 0, ok: false }); continue; }
-      const da = a - c.prevA; if (da > Math.PI) c.off -= TAU; else if (da < -Math.PI) c.off += TAU; c.prevA = a;
+      unwrapA(c, a);
       const raw = (a + c.off) * k2mm, st = raw - c.rawPrev; c.rawPrev = raw; c.ok = Math.abs(st) <= lmm / 8; c.st = c.ok ? st : 0;
       c.hist.push({ t, st: c.st, ok: c.ok }); while (c.hist.length && c.hist[0].t < t - 25) c.hist.shift(); }
     R.hist.push({ t, st: gStep, ok: ok0 }); while (R.hist.length && R.hist[0].t < t - 25) R.hist.shift();
@@ -1098,7 +1120,7 @@ class Coach {
       const good = m.a !== null && Math.abs(m.r) >= 0.7 && Math.abs(m.a) >= 0.2;
       if (good) m.aRef = m.aRef === null ? m.a : 0.8 * m.aRef + 0.2 * m.a;   // its scale while it clearly breathed with this echo
       const kept = !good && CFG.groupKeep && m.aRef !== null && m.a !== null && Math.sign(m.r) === Math.sign(m.aRef) && Math.abs(m.r) >= CFG.groupKeepR;
-      m.use = good || kept; m.aUse = good ? m.a : kept ? m.aRef : null; if (kept) this.grpKeptN = (this.grpKeptN || 0) + 1;
+      m.use = (good || kept) && !(CFG.grpDrop && t < (m.dropUntil ?? -1e9)); m.aUse = good ? m.a : kept ? m.aRef : null; if (kept) this.grpKeptN = (this.grpKeptN || 0) + 1;
     }
   }
   // contact mode: one 0.1 s bin of motion-sensor data → tilt of the phone along the breathing axis (°)
@@ -1153,8 +1175,11 @@ class Coach {
     const span = this.every < 0.09 ? CFG.velSpan : 1e-6;
     this.lpH = this.lpH || []; this.lpH.push({ t, v: this.lpv }); while (this.lpH.length > 1 && this.lpH[1].t <= t - span) this.lpH.shift();
     const h0 = this.lpH[0], vel = t > h0.t ? Math.abs(this.lpv - h0.v) / (t - h0.t) : 0; this.prevLpv = this.lpv;
-    if (!this.movingNow && t >= this.maskUntil) { this.vels = this.vels || []; this.vels.push(vel); if (this.vels.length > 300) this.vels.shift(); }
-    if (this.vels && this.vels.length > 40 && vel > 4 * Math.max(pct(this.vels, 0.5), 1e-6)) this.maskUntil = Math.max(this.maskUntil, t + 0.5);
+    // 17 Dec (hands moving beside a still chest): after the hands had stirred the echoes the curve stayed a little rougher, every beep was then
+    // '4× faster than usual', and as the usual speed was learnt only from unmasked beeps it never caught up – masked for 50 s non-stop
+    // (133–183 s), one long 'movement'. Masked by speed alone for over 3 s, the usual speed keeps learning, so it settles to the new normal.
+    if (t >= this.maskUntil || !this.movingNow && CFG.maskAdapt && t - (this.velMaskT ?? t) > 3) { if (t >= this.maskUntil) this.velMaskT = null; this.vels = this.vels || []; if (!this.movingNow) { this.vels.push(vel); if (this.vels.length > 300) this.vels.shift(); } }
+    if (this.vels && this.vels.length > 40 && vel > 4 * Math.max(pct(this.vels, 0.5), 1e-6)) { if (t >= this.maskUntil && this.velMaskT == null) this.velMaskT = t; this.maskUntil = Math.max(this.maskUntil, t + 0.5); }
     const masked = this.movingNow || t < this.maskUntil;
     this.sig.push({ t, v: this.lpv, m: masked, b: this.busyNow }); while (this.sig.length && this.sig[0].t < t - 45) this.sig.shift();
     if (masked) { this.distSince = true; this.cand = null; return; }   // breaths across movement are not used
