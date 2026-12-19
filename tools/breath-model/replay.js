@@ -11,7 +11,7 @@
 //   node replay.js rec.wav --csv out.csv    write the CSV the app showed (saved inside the WAV)
 //   node replay.js rec.wav --monitor        also run the guide-free breath monitor on it (--breaths: each breath; --monitor-csv f: its running displacement)
 //   node replay.js rec.wav --inject virtual_head.js   add a made-up moving echo (a head nodding beyond the chest) – see that file
-// Experiments: change Coach CFG values with env CFG='{"fadeSlip":false}' – the check then shows where the result changes.
+// Experiments: change Coach CFG values with env CFG='{"fadeSlip":false}' – the check then shows where the result changes; coach options with env COACH='{"effortless":true}'.
 const fs_ = require('fs'), path = require('path'), { execSync } = require('child_process'), REPO = path.join(__dirname, '../../');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const files = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
@@ -62,6 +62,7 @@ const scale = T.native ? 1 : 32768 / 32767, nFrames = parts.reduce((a, p) => a +
 const audio = (f, n) => { const out = new Float32Array(n); for (const p of parts) { const a = Math.max(f, p.F0), b = Math.min(f + n, p.F0 + p.x.length); for (let g = a; g < b; g++) out[g - f] = p.x[g - p.F0] * scale; } return out; };
 
 const L = T.live, live = new Sonar.Live({ fs: L.fs, f0: L.f0, f1: L.f1, every: L.every, maxRange: L.maxRange, gapM: L.gapM, mode: L.mode, alt: L.alt });
+if (process.env.COACH) { Object.assign(T.coach, JSON.parse(process.env.COACH)); console.log('coach options changed:', process.env.COACH); }   // e.g. COACH='{"gate":"count","effortless":true,"remedies":true}'
 const coach = new CoachM.Coach(T.coach); coach.mlModel = model('breath-model.json', T.models.ml); coach.phModel = model('breath-phase.json', T.models.ph); coach.usualRate = T.usualRate;
 let mi = 0; live.motionQuery = () => { const m = T.motion[mi++]; return m ? { avail: !!m[0], moving: !!m[1], rotMax: m[2], accMax: m[3], rotMean: m[4], accMean: m[5], jolt: !!m[6] } : { avail: false, moving: false, rotMax: 0, accMax: 0, rotMean: 0, accMean: 0, jolt: false }; };
 // --monitor: the guide-free breath monitor (always the working copy's – it only reads the coach), or a session that ran as one
@@ -121,6 +122,6 @@ if (mon) {   // the breath monitor's result, as its summary shows it
 }
 if (iqOut) { fs_.writeFileSync(iqOut, JSON.stringify(iq)); console.log('wrote', iqOut); }
 if (opt('--dump')) {
-  fs_.writeFileSync(opt('--dump'), JSON.stringify({ check: checked, log: coach.log, moveLog: coach.moveLog, events: coach.events, beepLog: coach.beepLog, breaths: coach.allBreaths, info: T.info, settings: T.settings }));
+  fs_.writeFileSync(opt('--dump'), JSON.stringify({ check: checked, release: CoachM.Coach.releaseTest ? CoachM.Coach.releaseTest(coach) : null, phaseTimes: coach.phaseTimes, t0: coach.t0, log: coach.log, moveLog: coach.moveLog, events: coach.events, beepLog: coach.beepLog, breaths: coach.allBreaths, info: T.info, settings: T.settings }));
   console.log('wrote', opt('--dump'));
 }
