@@ -93,7 +93,7 @@
     </div>
     <div class="row">
       <label>Sound <select id="bed"><option value="auto" selected>Garden → raga → silence</option><option value="converge">Beat → one tone (wind down)</option><option value="song">My song → its own home note (test)</option><option value="nature">Stream and birds</option><option value="raga">Tanpura and flute (raga)</option><option value="pink">Pink noise (waves)</option><option value="tanpura">Tanpura only</option></select></label>
-      <label>Length <select id="len"><option value="480">8 min</option><option value="720" selected>12 min</option><option value="960">16 min</option><option value="1200">20 min</option></select></label>
+      <label>Length <select id="len"><option value="180">3 min</option><option value="300">5 min</option><option value="480">8 min</option><option value="720" selected>12 min</option><option value="960">16 min</option><option value="1200">20 min</option></select></label>
     </div>
     <div class="row" id="songRow" style="display:none">
       <label>Your song <input type="file" id="songFile" accept="audio/*"></label>
@@ -108,7 +108,7 @@
       <label>Practice <select id="gate"><option value="rotate" selected>Your breath picks (tries each, keeps what settles you)</option><option value="guide">Guide – the sound sets a slower pace</option><option value="count">Count – a soft tick each breath, one to ten</option><option value="follow">Follow – the sound only follows your breath</option><option value="stop">Stop – the sound goes quiet early, just rest</option></select></label>
       <label class="muted"><input type="checkbox" id="chantOn" checked> chant ending</label>
     </div>
-    <div class="muted" style="font-size:13px;margin:2px 0 6px">From the breath and mind research (test). Calm is read from how even and foreseeable your breath is, not from how slow: a <b>breath read</b> (scattered, comes and goes, steady, absorbed) and Zhiyi's <b>four breaths</b> (catching, coarse, even, subtle, and a breath that fades while you stay still counts as arriving). The guide steps back when it makes your breathing work, lets go once you're comfortable, and the silence comes when your breath reaches the subtle rung. When the mind seems scattered soft ticks count the breaths; when drowsy the sound brightens; when tense it goes quieter. <b>Your breath picks:</b> each session tries one practice (Zhiyi's gates: count, follow, stop, or the guide) and keeps choosing the one after which your breath was most even in the minutes after it let go. <b>Chant ending:</b> before the bell, five tones on your breaths out, up, down, right, left and forward, growing richer, then one tone and silence – let your head move gently with them (after Abraham Abulafia). Nothing asks you anything.</div>
+    <div class="muted" style="font-size:13px;margin:2px 0 6px">From the breath and mind research (test). Calm is read from how even and foreseeable your breath is, not from how slow: a <b>breath read</b> (scattered, comes and goes, steady, absorbed) and Zhiyi's <b>four breaths</b> (catching, coarse, even, subtle, and a breath that fades while you stay still counts as arriving). The guide steps back when it makes your breathing work, lets go once you're comfortable, and the silence comes when your breath reaches the subtle rung. When the mind seems scattered soft ticks count the breaths; when drowsy the sound brightens; when tense it goes quieter. <b>Your breath picks:</b> each session tries one practice (Zhiyi's gates: count, follow, stop, or the guide) and keeps choosing the one after which your breath was most even in the minutes after it let go. <b>Chant ending:</b> before the bell, five tones on your breaths out, up, down, right, left and forward, growing richer, then one tone and silence – let your head move gently with them (after Abraham Abulafia; three tones in a 5 min session, none in 3 min). In 3 and 5 min sessions every part is shorter, and the end screen says when one was too short to score the release test. Nothing asks you anything.</div>
     <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="showLive" checked> show live breathing on the session screen – rate every second and the breath wave (for testing)</label>
     <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="pondOn"> pond ripples on the session screen (test) – a drop falls at the top of each breath in and its ring spreads while you breathe out; even breaths nest, uneven ones cross, moving ruffles the water, and in the silent ending it goes still and a moon appears. Picture only.</label>
     <label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0 4px;font-size:14px;cursor:pointer"><input type="checkbox" id="tinnOn" style="margin-top:3px">
@@ -1971,9 +1971,9 @@ class Conductor {
     this.lastBreathT = -1e9; this.nSigh = 0; this.lastBloom = -1e9; this.lastSoften = -1e9; this.bellDone = false;
     this.counts = { bird: 0, phrase: 0, tour: 0, bloom: 0, soften: 0, rewarded: 0, paused: 0, beat: 0 };
     this.sndLog = []; this.log = []; this.lastLogE = -1; this.silStart = null; this.closeStart = null;
-    this.chant = !!o.chant; this.ch = { n: 0, lastOn: -1e9, endAt: -1e9 }; this.tickDone = -1e9;   // chant ending (Abulafia); counting ticks already played
+    this.chant = !!o.chant; this.chantN = o.chantN || 5; this.ch = { n: 0, lastOn: -1e9, endAt: -1e9 }; this.tickDone = -1e9;   // chant ending (Abulafia); counting ticks already played
   }
-  chantDone() { return !this.chant || this.ch.n >= 5; }
+  chantDone() { return !this.chant || this.ch.n >= this.chantN; }
   rnd() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
   note(e, type, detail) { this.sndLog.push({ e, type, detail }); if (this.sndLog.length > 3000) this.sndLog.shift(); }
 
@@ -2132,11 +2132,12 @@ class Conductor {
     for (const k of (coach.vr && coach.vr.ticks) || []) if (k.t > this.tickDone) { this.tickDone = k.t; if (t - k.t < 2) { cues.push({ type: 'tick', at: Math.max(t, k.t), n: k.n }); this.note(e, 'tick', String(k.n)); } }
     // chant ending (after Abraham Abulafia, 13th c.: sound, breath and a small movement of the head as one practice): five tones, each on one of your
     // breaths out and as long as it – up (higher), down (lower), right, left, forward – richer each time, the last one plain; then the bell and the Om
-    if (ph === 'closing' && this.chant && this.ch.n < 5 && coach.L - e < 26) this.ch.n = 5;   // no time left: the bell and the Om still get theirs
-    if (ph === 'closing' && this.chant && this.ch.n < 5) {
+    if (ph === 'closing' && this.chant && this.ch.n < this.chantN && coach.L - e < 26) this.ch.n = this.chantN;   // no time left: the bell and the Om still get theirs
+    if (ph === 'closing' && this.chant && this.ch.n < this.chantN) {
       const x = this.exhale(coach, st, t), F = this.song ? 2 * this.songBase : 2 * TANPURA_SA, k = this.ch.n, waited = t - Math.max(this.closeStart, this.ch.endAt);
       let at = null, dur = 4; if (x && x.on > this.ch.endAt + 0.5 && x.on >= t - 0.2 && x.on < t + 4) { at = Math.max(t + 0.05, x.on); dur = clamp(x.Te, 2.5, 8); } else if (waited > 5) at = t + 0.1;   // no breath out seen: go on anyway
-      if (at !== null) { const dir = [[1.5, 0], [0.75, 0], [1, 0.7], [1, -0.7], [1, 0]][k]; cues.push({ type: 'chant', at, f: F * dir[0], pan: dir[1], dur, rich: k < 4 ? (k + 1) / 4 : 0 }); this.ch.n++; this.ch.lastOn = at; this.ch.endAt = at + dur; this.note(e, 'chant', ['up', 'down', 'right', 'left', 'forward'][k] + (x ? '' : ' (no breath seen)')); }
+      if (at !== null) { const order = this.chantN === 3 ? [0, 1, 4] : [0, 1, 2, 3, 4], d = order[k], dir = [[1.5, 0], [0.75, 0], [1, 0.7], [1, -0.7], [1, 0]][d], last = k === this.chantN - 1;   // 3 tones: up, down, forward
+        cues.push({ type: 'chant', at, f: F * dir[0], pan: dir[1], dur, rich: last ? 0 : (k + 1) / (this.chantN - 1) }); this.ch.n++; this.ch.lastOn = at; this.ch.endAt = at + dur; this.note(e, 'chant', ['up', 'down', 'right', 'left', 'forward'][d] + (x ? '' : ' (no breath seen)')); }
     }
     if (ph === 'closing' && !this.bellDone && (this.chantDone() && t >= this.ch.endAt + 1.5 || (coach.L - e) < 22)) {
       this.bellDone = true; const x = this.exhale(coach, st, t), at = x && x.end > t + 0.3 && x.end < t + 8 ? x.end : t + 0.5;
@@ -3242,9 +3243,13 @@ async function start(calib = false, plan = null, opts = {}) {
   // breath and mind (test): the practice (gate), the effortless guide and Zhiyi's remedies – off for tests, the monitor and 'Classic guide only';
   // the guide gate when the ringing-in-the-ears test runs (it is built around the guide's phases)
   const plain = CALIB || RHYTHM || MONITOR || $('only').value === 'classic'; GATE = plain ? { gate: 'guide', why: 'test' } : $('tinnOn').checked ? { gate: 'guide', why: 'ringing test' } : pickGate();
-  const chant = !plain && $('chantOn').checked;
-  cond = new Conductor.Conductor({ bed: bedSel, only: CALIB ? 'classic' : $('only').value, seed: (Date.now() & 0xffff) + 1, songF: si ? si.f : undefined, songMinor: si ? si.mode === 'minor' : false, chant });   // calibration: just the bed and the guide
-  const coachOpts = { silenceS: cond.on.silence ? undefined : 0, braceHold: cond.on.brace, ...(CALIB ? { calib: CAL_PLAN, openS: 0, closeS: 0 } : { prev: lastProgress() }), ...(plain ? {} : { gate: GATE.gate, effortless: true, remedies: true, ...(chant ? { closeS: 75 } : {}) }) };   // tests: no opening, measuring from the first second
+  const chantN = !plain && $('chantOn').checked ? (len >= 480 ? 5 : len >= 300 ? 3 : 0) : 0, chant = chantN > 0;   // the chant ending needs time: 3 tones in a 5 min session, none in 3 min
+  // short sessions (3 and 5 min): every part shorter, in the same order – 3 min: opening 20 s, your own breathing ~30 s, guide ~30 s, release 20 s,
+  // silence 35 s, closing 25 s; 5 min: 30 / 40 / ~80 / 40 / 60 / 50 (with the chant)
+  const shortOpts = CALIB || len > 300 ? {} : len <= 180 ? { openS: 20, mirrorS: 30, releaseS: 20, silenceS: 35, closeS: 25, listenMaxS: 60 } : { openS: 30, mirrorS: 40, releaseS: 40, silenceS: 60, closeS: chant ? 50 : 35, listenMaxS: 90 };
+  cond = new Conductor.Conductor({ bed: bedSel, only: CALIB ? 'classic' : $('only').value, seed: (Date.now() & 0xffff) + 1, songF: si ? si.f : undefined, songMinor: si ? si.mode === 'minor' : false, chant, chantN });   // calibration: just the bed and the guide
+  const coachOpts = { silenceS: cond.on.silence ? undefined : 0, braceHold: cond.on.brace, ...(CALIB ? { calib: CAL_PLAN, openS: 0, closeS: 0 } : { prev: lastProgress() }), ...(plain ? {} : { gate: GATE.gate, effortless: true, remedies: true, ...(chant && len >= 480 ? { closeS: 75 } : {}) }), ...shortOpts };
+  if (shortOpts.silenceS !== undefined && !cond.on.silence) coachOpts.silenceS = 0;   // tests: no opening, measuring from the first second
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: NATIVE || CONTACT ? 'playback' : 'interactive' });
   if (!NATIVE && !CONTACT) stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
   await ctx.resume();
@@ -3887,7 +3892,8 @@ function showSummary(s, early) {
   if (coach && !CALIB && !RHYTHM && !MONITOR) { const r = Coach.Coach.releaseTest(coach); saveGate(r);
     const pc = v => v === null || v === undefined ? '–' : Math.round(100 * v) + '%', side = x => `breath surprise ${x.s.toFixed(2)}${x.e ? ` · ${x.e.toFixed(1)} cut-short in-breaths a minute` : ''} · steady or absorbed ${pc((x.words.steady || 0) + (x.words.absorbed || 0))} · subtle ${pc((x.rungs.subtle || 0) + (x.rungs.faded || 0))}`;
     rows.push(['Practice', `${{ guide: 'Guide', count: 'Count', follow: 'Follow', stop: 'Stop' }[coach.gate] || coach.gate}${GATE.why && GATE.why !== 'chosen' ? ` (${GATE.why})` : ''}`]);
-    if (r) rows.push(['Release test (test)', `${r.verdict ? r.verdict + ': ' : ''}${r.before ? 'before it let go ' + side(r.before) : 'too few breaths read before it let go'} → ${r.after ? 'after ' + side(r.after) : 'too few breaths read after'}${r.fadedS ? ` · breath faded (arrival) ${fmt(r.fadedS)}` : ''}${r.softRestarts + r.catchRestarts ? ` · after long pauses the breath restarted softly ${r.softRestarts}×, with a catch ${r.catchRestarts}×` : ''}${r.strainAt !== null ? ` · the guide stepped back at ${fmt(r.strainAt)} (${r.strainWhy})` : ''} (calm judged in the minutes after the practice, from how foreseeable your breath is)`]); }
+    if (!r || !r.before || !r.after) rows.push(['Release test (test)', `${coach.L <= 300 ? 'this session was too short to score it' : 'not scored'}: it needs about 20 s of breaths read in the 2 min before the ${coach.gate === 'guide' ? 'guide' : 'practice'} let go and 20 s after${r ? ` (read: ${r.before ? r.before.n : 0} s before, ${r.after ? r.after.n : 0} s after)` : ''}`]);
+    if (r && r.before && r.after) rows.push(['Release test (test)', `${r.verdict ? r.verdict + ': ' : ''}${r.before ? 'before it let go ' + side(r.before) : 'too few breaths read before it let go'} → ${r.after ? 'after ' + side(r.after) : 'too few breaths read after'}${r.fadedS ? ` · breath faded (arrival) ${fmt(r.fadedS)}` : ''}${r.softRestarts + r.catchRestarts ? ` · after long pauses the breath restarted softly ${r.softRestarts}×, with a catch ${r.catchRestarts}×` : ''}${r.strainAt !== null ? ` · the guide stepped back at ${fmt(r.strainAt)} (${r.strainWhy})` : ''} (calm judged in the minutes after the practice, from how foreseeable your breath is)`]); }
   if (coach) { const m = Coach.Coach.mindSummary(coach); if (m) rows.push(['Mind (test)', `${m.first !== null && m.last !== null ? `calm ${m.first.toFixed(2)} at the start → ${m.last.toFixed(2)} at the end · ` : ''}settled ${pctTxt(m.settled)} · stirred ${pctTxt(m.stirred)} of the time read${m.checked ? ` · sigh resets ${m.resets} of ${m.checked}` : ''}${m.focusS ? ` · steady focus ${fmt(m.focusS)}` : ''}${m.drowsyS ? ` · drowsy ${fmt(m.drowsyS)}` : ''} (from breath alone, against your own first clear breaths)`]); }
   if (!CALIB) rows.push(...Tinn.rows());
   const cs = cond ? cond.summary() : null;
