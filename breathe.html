@@ -1734,11 +1734,11 @@ class Coach {
         const r0 = 60 / base.T, ref = X.calmRef && X.calmRef.rate > 3 ? Math.min(r0, X.calmRef.rate) : r0, rate = med(W.map(b => b.rate));
         const same = base.depth && this.lockDist && M.baseDist && Math.abs(this.lockDist - M.baseDist) <= 3, dd = same ? med(W.map(b => b.depth)) / base.depth : null;
         X.rr = rate / ref; X.vent = X.rr * (dd ?? 1);
-        const sg = this.sighs.filter(x => t - x.t < 60).length, hb = Math.max(0.8, 1.6 * (base.ph ?? 0.3)), xb = Math.min(0.42, (base.exh ?? 0.6) - 0.15);   // pushed out: against your own start too (a wrong in/out guess would flip it)
-        X.pushSh = W.filter(b => (b.ph !== null && b.ph !== undefined && b.ph >= hb) || b.Te / b.T < xb).length / W.length;
+        const sg = this.sighs.filter(x => t - x.t < 60).length, hb = Math.max(0.8, 1.6 * (base.ph ?? 0.3)), hr = Math.max(0.3, 1.6 * (base.ph ?? 0.3) / base.T), xb = Math.min(0.42, (base.exh ?? 0.6) - 0.15);   // pushed out: against your own start too (a wrong in/out guess would flip it)
+        X.pushSh = W.filter(b => (b.ph !== null && b.ph !== undefined && b.ph >= hb && b.ph / b.T >= hr) || b.Te / b.T < xb).length / W.length;   // held: long AND a big share of the breath (20 Dec, virtual users: a calm slow breath stays near its top for 15–25% of the breath (0.9–1.4 s at 6–10/min, read in 0.32 s beeps), so a fixed 0.8 s read slow calm breaths as pushed and the recovery clock never stopped)
         over = X.rr >= 1.3 || (X.rr >= 1.2 && X.vent >= 1.3) || (X.rr >= 1.15 && sg >= 2); push = X.pushSh >= 0.5;   // depth alone never counts: on 20 Dec it grew 0.13 → 0.24 mm in a calm 20 min as the echo settled
         high = V.rung === 'coarse' && X.rr >= 1.1;   // (the echoes beyond the chest were tried: on 14 Dec they breathed 1.7–2× more while the followed breath went subtle under the guide – not 'high')
-        calmNow = X.rr <= 1.1 && !push && V.word !== null && V.word !== 'scattered'; }
+        calmNow = X.rr <= 1.1 && X.pushN < 10 && V.word !== null && V.word !== 'scattered'; }   // pushing by the smoothed count (20 Dec, virtual users: one breath read as pushed in a calm 6-breath window reset the 30 s calm run, so the clock ran on long after the breath was calm)
     }
     X.high = high;
     const step = (k, on, cap) => { X[k] = on ? Math.min(cap, X[k] + 1) : Math.max(0, X[k] - 2); };   // capped, so a remedy ends within ~15–35 s of the breath easing
@@ -3059,6 +3059,18 @@ const Tinn = (() => {
   // (3) the silent score compares the breathing in the silence with the breathing just before the burst (no questions).
   // (6) hidden pitch finder: the faint test tones (now also 3 kHz) give hearing edges; where they drop by 10 dB the ringing likely sits half an octave above,
   //     tried as its own pitch ('est'); until then a hiss sweeping slowly over 4–8 kHz ('sweep') covers it.
+  // 20 Dec, four fixes from the virtual tinnitus users (virtual-tinnitus-user/ in the project files; Harshal: "agree to implement them"), still asking nothing:
+  // (a) loudness self-check: in the opening the phone plays 4 short tones (1, 4, 6, 8 kHz, app 20 dB) and its own mic measures them; a speaker that is
+  //     weaker at the ringing's pitch than at 1 kHz, or quieter than a typical phone (CAL_REF: a first guess, logged so real phones can set it), gets the
+  //     relief sound raised by up to 12 dB, ceilings up by at most 6 dB. Only when this session's tones were clearly heard by the mic (with earphones they
+  //     aren't: nothing is raised). Not used when a hearing edge already sets the level (a test tone at that pitch already went through the same speaker).
+  // (b) the session's own sound dips to 15% for the 1.5 s of each test moment, so a faint tone isn't covered by the bed (1–3 kHz above all).
+  // (c) clear anchor tones: every 4th test moment is a plain 2 kHz tone most people hear; 'do tones move your breath?' is now anchors vs silent moments,
+  //     and the faint tones' staircase steps 4 dB down after a pause but only ~1.3 dB up otherwise, so it settles where tones bring a pause halfway between
+  //     the anchors' and the silent moments' rates (1 up / 1 down aimed at 50% pauses, which a person who catches their breath on 1 tone in 3 never reaches).
+  //     Test moments every 12–20 s (was 18–30).
+  // (d) the score reads the silence's first 60 s – the quiet after the burst lasts about a minute (it read from 20 s on, when most of it was gone).
+  const CAL_HZ = [1000, 4000, 6000, 8000], CAL_DB = 20, CAL_REF = -30, CORR_MAX = 12, BOOST_MAX = 8, HEAD_UP = 6, ANCHOR_HZ = 2000, ANCHOR_DB = 14, DUCK = 0.15;
   const MODES = ['glide', 'sparkle'], SWEEP = [4000, 8000], SWEEP_S = 60, GLIDE_TO = 4500, EARN_DB = 2, EARN_N = 3, END_WIN = 12, SPARK_HZ = 5657, SONG_SPARK_DB = 5;
   const name = hz => hz === 'none' ? 'nothing (comparison)' : hz === 0 ? 'broad hiss' : hz === 'sweep' ? 'hiss sweeping 4–8 kHz' : hz === 'est' ? 'pitch finder’s guess' : (hz / 1000) + ' kHz tone';
   const modeName = m => m === 'glide' ? 'glide down on breath-out' : m === 'sparkle' ? 'sparkle up on breath-out' : '–';
@@ -3089,9 +3101,11 @@ const Tinn = (() => {
   // do the test tones cause more breath pauses than the silent test moments? (all sessions; a pause = pause score below 0.5)
   function evidence(H) {
     const all = H.flatMap(h => h.probes || []).filter(p => !p.moved && p.score !== null && p.score !== undefined);
-    const T = all.filter(p => !p.sham), Sh = all.filter(p => p.sham), pT = T.length ? T.filter(p => p.score < 0.5).length / T.length : null, pS = Sh.length ? Sh.filter(p => p.score < 0.5).length / Sh.length : null;
-    let z = null; if (T.length && Sh.length) { const p = (pT * T.length + pS * Sh.length) / (T.length + Sh.length), se = Math.sqrt(Math.max(1e-6, p * (1 - p) * (1 / T.length + 1 / Sh.length))); z = (pT - pS) / se; }
-    return { nT: T.length, nS: Sh.length, pT, pS, z, ok: T.length >= 20 && Sh.length >= 10 && pT - pS >= 0.15 && z >= 2 };
+    const pz = A => A.length ? A.filter(p => p.score < 0.5).length / A.length : null;
+    const T = all.filter(p => !p.sham && !p.anchor), An = all.filter(p => p.anchor), Sh = all.filter(p => p.sham), pT = pz(T), pA = pz(An), pS = pz(Sh);
+    // (c) anchors (clearly audible) vs silent moments: does a heard tone move this person's breath at all?
+    let z = null; if (An.length && Sh.length) { const p = (pA * An.length + pS * Sh.length) / (An.length + Sh.length), se = Math.sqrt(Math.max(1e-6, p * (1 - p) * (1 / An.length + 1 / Sh.length))); z = (pA - pS) / se; }
+    return { nT: T.length, nA: An.length, nS: Sh.length, pT, pA, pS, z, ok: An.length >= 6 && Sh.length >= 6 && pA - pS >= 0.2 && z >= 1.65 };
   }
   // hearing edge at a pitch: mean of the staircase's last turning points (needs 4)
   const edgeOf = (E, hz) => { const e = E[hz]; return e && e.revs && e.revs.length >= 4 ? e.revs.slice(-6).reduce((a, b) => a + b, 0) / Math.min(6, e.revs.length) : null; };
@@ -3121,7 +3135,9 @@ const Tinn = (() => {
     const p = pick();
     S = { arm: p.arm, hz: p.hz, est: p.est, mode: p.mode, stage: p.stage, off: p.off, edge: p.edge, levelDb: p.levelDb, ev: p.ev, edgeState: JSON.parse(JSON.stringify(p.P.edge || {})), curDb: p.levelDb - RAMP_DB, lastBack: -1e9, rates: [],
       ctx, burstOn: null, burstOff: null, probes: [], nextProbe: null, nProbe: 0, win: null, res: null, lastT: null,
-      earn: 0, earnLog: [], r0: null, preRate: null, fade: null, glides: 0, sparks: 0, songSpark: 0 };
+      earn: 0, earnLog: [], r0: null, preRate: null, fade: null, glides: 0, sparks: 0, songSpark: 0,
+      cal: { i: 0, next: null, tones: [], blocks: [], res: null, done: false }, duckFrom: -1, duckTo: -1, aOff: 0,
+      target: p.ev.pA !== null && p.ev.pS !== null && p.ev.nA >= 3 && p.ev.nS >= 3 ? clampT((p.ev.pA + p.ev.pS) / 2, 0.1, 0.4) : 0.25 };
     // own path → limiter → two 11 kHz low-passes → speaker; master only follows ducking for spoken prompts and the overload turn-down, not the Sound volume slider
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -14; lim.knee.value = 3; lim.ratio.value = 12; lim.attack.value = 0.005; lim.release.value = 0.3;
     const a = ctx.createBiquadFilter(), b = ctx.createBiquadFilter(); a.type = b.type = 'lowpass'; a.frequency.value = b.frequency.value = 11000; a.Q.value = b.Q.value = 0.7;
@@ -3144,34 +3160,74 @@ const Tinn = (() => {
     S.probeG = ctx.createGain(); S.probeG.gain.value = 1; S.probeG.connect(S.master);
   }
   function off() { S = null; }
+  // (b) the page multiplies its own sound by this: 15% during a test moment
+  function duck(now) { return S && now >= S.duckFrom && now <= S.duckTo ? DUCK : 1; }
+  // (a) the mic's samples (t0 on the coach clock); Goertzel power at each self-check pitch over ~21 ms blocks, kept only while the self-check runs
+  function mic(x, t0, fs) {
+    if (!S || S.cal.done || !x || !x.length || !fs) return; const N = 1024, C = S.cal;
+    for (let i = 0; i + N <= x.length; i += N) { const t = t0 + (i + N / 2) / fs + S.aOff, row = { t };
+      for (const hz of CAL_HZ) { const w = 2 * Math.cos(2 * Math.PI * hz / fs); let s1 = 0, s2 = 0; for (let k = 0; k < N; k++) { const s0 = x[i + k] + w * s1 - s2; s2 = s1; s1 = s0; }
+        row[hz] = 20 * Math.log10(2 * Math.sqrt(Math.max(1e-20, s1 * s1 + s2 * s2 - w * s1 * s2)) / N); }
+      C.blocks.push(row); }
+    if (C.blocks.length > 2000) C.blocks.splice(0, C.blocks.length - 2000);
+  }
+  function calFinish() {
+    const C = S.cal; C.done = true; const m = {}, nz = {};
+    for (const q of C.tones) { const on = C.blocks.filter(b => b.t >= q.a - 0.05 && b.t <= q.a + 0.85).map(b => b[q.hz]), pre = C.blocks.filter(b => b.t >= q.a - 1.2 && b.t <= q.a - 0.15).map(b => b[q.hz]);
+      // the tone: the mean of its 3 loudest blocks; the noise: the 90th percentile before it (a lone noise spike can't pass for a tone)
+      if (on.length >= 3 && pre.length >= 3) { const top = on.slice().sort((x, y) => y - x).slice(0, 3).reduce((x, y) => x + y, 0) / 3, ps = pre.slice().sort((x, y) => x - y), fl = ps[Math.floor(0.9 * (ps.length - 1))];
+        nz[q.hz] = +fl.toFixed(1); if (top - fl >= 12 && top >= -70) m[q.hz] = +top.toFixed(1); } }
+    // heard only if 1 kHz and at least 2 more came through, and 1 kHz isn't 20 dB below a typical phone (earphones, a covered speaker): else nothing is raised
+    const ok = m[1000] !== undefined && Object.keys(m).length >= 3 && m[1000] >= CAL_REF - 20, boost = ok ? clampT(CAL_REF - m[1000], 0, BOOST_MAX) : 0;
+    C.res = { ok, m, noise: nz, boost: +boost.toFixed(1) };
+    cond.note(coach.log.length ? coach.log[coach.log.length - 1].e : 0, 'ringing', ok ? `loudness self-check: mic heard ${Object.keys(m).map(h => (h / 1000) + ' kHz ' + m[h] + ' dBFS').join(', ')}; quiet-phone boost ${C.res.boost} dB` : 'loudness self-check: the mic did not hear the tones (earphones?) – levels unchanged');
+  }
+  // (a) dB added to the relief sound at hz: the speaker's drop vs 1 kHz (log-interpolated between measured pitches) + the quiet-phone boost
+  function corrAt(hz) {
+    const R = S && S.cal.res; if (!R || !R.ok || S.edge !== null) return 0;
+    const F = CAL_HZ.filter(f => f > 1000 && R.m[f] !== undefined); let drop = 0;
+    if (F.length) { const at = f => Math.max(0, R.m[1000] - R.m[f]); if (hz <= F[0]) drop = at(F[0]) * clampT(Math.log(hz / 1000) / Math.log(F[0] / 1000), 0, 1);
+      else if (hz >= F[F.length - 1]) drop = at(F[F.length - 1]);
+      else for (let i = 1; i < F.length; i++) if (hz <= F[i]) { const x = Math.log(hz / F[i - 1]) / Math.log(F[i] / F[i - 1]); drop = at(F[i - 1]) + x * (at(F[i]) - at(F[i - 1])); break; } }
+    return clampT(drop + R.boost, 0, CORR_MAX);
+  }
+  const playDb = (db, cap, hz) => { const c = corrAt(hz); return inChain(db + c, cap + Math.min(c, HEAD_UP)); };
   const mGain = () => volScale * (performance.now() < duckUntil ? 0.35 : 1);
   const inChain = (db, cap) => Math.min(dbA(cap), dbA(db) * distF());   // output amplitude; the ceiling holds wherever the phone is
   // the next test tone: the pitch tried least so far; every 3rd moment silent
   function nextProbe() {
-    const k = S.nProbe++; if (k % 3 === 2) return { sham: true, hz: 0, db: null };
+    const k = S.nProbe++; if (k % 4 === 2) return { sham: true, hz: 0, db: null };
+    if (k % 4 === 3) return { sham: false, anchor: true, hz: ANCHOR_HZ, db: ANCHOR_DB };   // (c) a clear tone
     const cnt = hz => (S.edgeState[hz] && S.edgeState[hz].n) || 0, hz = PROBE_HZ.slice().sort((a, b) => cnt(a) - cnt(b) || Math.random() - 0.5)[0];
     const e = S.edgeState[hz] || (S.edgeState[hz] = { db: START_DB, dir: 0, revs: [], n: 0 });
     return { sham: false, hz, db: e.db };
   }
-  function stair(p) {   // 1 up / 1 down: a pause → 4 dB softer next time; none → 4 dB louder
-    if (p.sham || p.moved || p.score === null) return; const e = S.edgeState[p.hz]; e.n++;
-    const d = p.score < 0.5 ? -1 : 1; if (e.dir && d !== e.dir) e.revs.push(e.db); e.dir = d; e.db = clampT(e.db + d * STEP_DB, PROBE_MIN, PROBE_MAX); if (e.revs.length > 12) e.revs.shift();
+  function stair(p) {   // (c) weighted: a pause → 4 dB softer next time; none → STEP·target/(1−target) louder (settles where 'target' of tones bring a pause)
+    if (p.sham || p.anchor || p.moved || p.score === null) return; const e = S.edgeState[p.hz]; e.n++;
+    const d = p.score < 0.5 ? -1 : 1, up = STEP_DB * S.target / (1 - S.target); if (e.dir && d !== e.dir) e.revs.push(e.db); e.dir = d;
+    e.db = +clampT(e.db + (d < 0 ? -STEP_DB : up), PROBE_MIN, PROBE_MAX).toFixed(1); if (e.revs.length > 12) e.revs.shift();
   }
   // ~10 times a second, after the conductor
   function step(st, t, now) {
     if (!S) return; const ph = st.phase, e = st.e;
-    S.master.gain.setTargetAtTime(mGain(), now, 0.5); const dt = S.lastT === null ? 0 : Math.min(1, Math.max(0, t - S.lastT)); S.lastT = t;
+    S.master.gain.setTargetAtTime(mGain(), now, 0.5); const dt = S.lastT === null ? 0 : Math.min(1, Math.max(0, t - S.lastT)); S.lastT = t; S.aOff = now - t;
+    // (a) loudness self-check in the opening: one 0.5 s tone every 1.6 s from 4 s, the session's sound dipped under each
+    if (!S.cal.done) { const C = S.cal;
+      if (C.i < CAL_HZ.length && ph === 'opening' && e >= 4 && (C.next === null || t >= C.next)) { const hz = CAL_HZ[C.i++], a = now + 0.25, A = dbA(CAL_DB), o = S.ctx.createOscillator(), g = S.ctx.createGain();
+        o.frequency.value = hz; o.kind = 'cal'; g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(A, a + 0.03); g.gain.setValueAtTime(A, a + 0.5); g.gain.linearRampToValueAtTime(0, a + 0.53);
+        o.connect(g); g.connect(S.probeG); o.start(a); o.stop(a + 0.6); C.tones.push({ hz, a }); C.next = t + 1.6; S.duckFrom = now; S.duckTo = a + 0.7; }
+      else if ((C.i >= CAL_HZ.length && C.next !== null && t >= C.next + 0.5) || ph !== 'opening') calFinish(); }
     // test moments: before the guide, while you breathe on your own and are still; one every 18–30 s (a faint 1.2 s tone, or nothing)
     if ((ph === 'listening' || ph === 'mirroring') && st.known && !st.moving && (st.stillFor ?? 0) > 8 && S.probes.length < 15 && !S.win) {
       if (S.nextProbe === null) S.nextProbe = t + 4 + 6 * Math.random();
       if (t >= S.nextProbe) {
-        const q = nextProbe(), a = now + 0.05;
+        const q = nextProbe(), a = now + 0.25; S.duckFrom = now; S.duckTo = a + 1.3;   // (b) the session's sound dips from now until the tone has ended
         if (!q.sham) { const o = S.ctx.createOscillator(), g = S.ctx.createGain(), A = inChain(q.db, PROBE_MAX);
           o.frequency.value = q.hz; g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(A, a + 0.1); g.gain.setValueAtTime(A, a + 1.1); g.gain.linearRampToValueAtTime(0, a + 1.2);
           o.connect(g); g.connect(S.probeG); o.start(a); o.stop(a + 1.3); }
         const pre = (coach.sig || []).filter(x => x.t >= t - 3).map(x => ({ dt: x.t - t, v: x.v }));
-        S.win = { e, t, hz: q.hz, db: q.db, sham: q.sham, dist: coach.lockDist, rate: st.lastRate, pre, post: [] }; S.nextProbe = t + 18 + 12 * Math.random();
-        cond.note(e, 'probe', q.sham ? 'silent test moment' : `${q.hz} Hz faint tone, ${q.db} dB`);
+        S.win = { e, t, hz: q.hz, db: q.db, sham: q.sham, anchor: !!q.anchor, dist: coach.lockDist, rate: st.lastRate, pre, post: [] }; S.nextProbe = t + 12 + 8 * Math.random();
+        cond.note(e, 'probe', q.sham ? 'silent test moment' : q.anchor ? `${q.hz} Hz clear tone, ${q.db} dB` : `${q.hz} Hz faint tone, ${q.db} dB`);
       }
     }
     if (S.win) {   // follow the breath signal for 6 s after the moment
@@ -3214,7 +3270,7 @@ const Tinn = (() => {
     // soft: fades by up to 6 dB as you calm; −3 dB on the breath-in. burst: +10 dB over the current level, minus the earned steps;
     // glide: even level (only the pitch moves); sparkle: −4 dB on the breath-in, and the breath-out adds the 4–8 kHz sparkle band 8 dB under it
     const softDb = S.curDb - 6 * cond.calm - (out ? 0 : 3), burstDb = S.curDb + BURST_UP - EARN_DB * S.earn - (S.mode === 'sparkle' && !out ? 4 : 0);
-    const soft = active && !burst ? inChain(softDb, SOFT_MAX) : 0, bst = burst ? inChain(burstDb, BURST_MAX) : 0, spk = burst && S.mode === 'sparkle' && out ? inChain(burstDb - 8, BURST_MAX - 8) : 0;
+    const soft = active && !burst ? playDb(softDb, SOFT_MAX, cHz) : 0, bst = burst ? playDb(burstDb, BURST_MAX, fNow) : 0, spk = burst && S.mode === 'sparkle' && out ? playDb(burstDb - 8, BURST_MAX - 8, SPARK_HZ) : 0;   // (a) self-check correction
     S.soft.gain.setTargetAtTime(soft, now, soft ? 0.6 : 1.5);
     // (2) the end: in the burst's last 12 s (after 40 s of it), the first long breath-out (≥ 3.5 s; in the last 6 s any ≥ 1.5 s) fades it to nothing as that breath-out ends;
     // with no breath-out to go by, a 3 s fade as the silence begins
@@ -3242,21 +3298,25 @@ const Tinn = (() => {
     if (!S) return; const r = { t: Date.now(), arm: S.arm, hz: S.arm === 'est' ? S.hz : undefined, mode: S.mode || undefined, off: S.arm === 'none' ? null : S.off, levelDb: S.levelDb, raw: null, why: '',
       earn: S.earn, fadeLong: S.fade ? S.fade.long : undefined, glides: S.glides, sparks: S.sparks };
     const pt = coach.phaseTimes || {}, sil = pt.silence;
+    // (d) the silence's first 60 s (the quiet after the burst); the coach's own reading (from 20 s on) only if too few breaths were read there
+    const B60 = sil ? (coach.allBreaths || []).filter(b => !b.half && b.t >= sil && b.t + b.T <= sil + 60).map(b => b.T) : [], mT = B60.length ? B60.reduce((a, b) => a + b, 0) / B60.length : 0;
+    const own = B60.length >= 4 ? { rate: 60 / md(B60), cv: Math.sqrt(B60.reduce((a, b) => a + (b - mT) ** 2, 0) / B60.length) / mT, n: B60.length, win: 'first 60 s' } : s.own && s.ownWhere === 'silence' ? { ...s.own, win: '20 s on' } : null;
     if (early) r.why = 'stopped early';
     else if (!sil) r.why = 'no silent ending';
-    else if (!s.own || s.ownWhere !== 'silence' || s.own.n < 4) r.why = 'too few breaths read in the silence';
+    else if (!own || own.n < 4) r.why = 'too few breaths read in the silence';
     else if (S.arm !== 'none' && (S.burstOn === null || (S.burstOff ?? S.burstOn) - S.burstOn < 30)) r.why = 'burst too short';
     else {
       // (3) compared with the breathing just before the burst (its last minute's median), else with the guided pace
       const ref = S.preRate || s.followedRate || (s.guided && s.guided.rate) || null; r.ref = S.preRate ? 'before the burst' : 'guided pace'; r.refRate = ref ? +ref.toFixed(2) : null;
       if (!ref) r.why = 'no guided pace to compare';
       else {
-        const s0 = sil - coach.t0 + 20, F = coach.log.filter(q => q.e >= s0 && q.phase === 'silence' && q.flame !== null && q.flame !== undefined).map(q => q.flame);
-        r.drift = (s.own.rate - ref) / ref; r.cv = s.own.cv; r.flame = F.length >= 10 ? md(F) : null;
+        const s0 = sil - coach.t0 + (own.win === 'first 60 s' ? 0 : 20), s1 = own.win === 'first 60 s' ? s0 + 60 : Infinity, F = coach.log.filter(q => q.e >= s0 && q.e < s1 && q.phase === 'silence' && q.flame !== null && q.flame !== undefined).map(q => q.flame);
+        r.drift = (own.rate - ref) / ref; r.cv = own.cv; r.flame = F.length >= 10 ? md(F) : null; r.win = own.win;
         r.raw = -r.drift - 0.5 * r.cv + 0.5 * (r.flame ?? 0);
       }
     }
-    r.probes = S.probes.map(p => ({ hz: p.hz, db: p.db, sham: p.sham, score: p.score === null ? null : +p.score.toFixed(3), moved: p.moved }));
+    r.probes = S.probes.map(p => ({ hz: p.hz, db: p.db, sham: p.sham, ...(p.anchor ? { anchor: true } : {}), score: p.score === null ? null : +p.score.toFixed(3), moved: p.moved }));
+    if (S.cal.res) r.cal = S.cal.res;
     const P = load(); P.hist = P.hist.concat([r]).slice(-200); P.edge = S.edgeState; store(P); S.result = r; S.after = arms(P.hist); S.evAfter = evidence(P.hist); S.edgeAfter = P.edge;
   }
   // the 1-minute check's best sound (tinnitus.html), only to compare while testing
@@ -3281,7 +3341,7 @@ const Tinn = (() => {
     out.push(['Pitch learning', `${scored.length} scored session${scored.length === 1 ? '' : 's'} · ${A.stage}${A.lead !== null && A.lead !== undefined ? ' · leading: ' + name(A.lead) : ''}` + (St.length ? ' · ' + St.map(s => `${name(s.arm)} ${s.mu >= 0 ? '+' : ''}${s.mu.toFixed(1)} (${s.n})`).join(', ') : '')]);
     if (Lo.length) out.push(['Loudness learning', Lo.map(s => `${s.arm >= 0 ? '+' : ''}${s.arm} dB ${s.mu >= 0 ? '+' : ''}${s.mu.toFixed(1)} (${s.n})`).join(', ')]);
     const ev = S.evAfter, E = S.edgeAfter || {};
-    out.push(['Hearing edge (test)', `breath paused after ${pc(ev.pT)} of tones (${ev.nT}) vs ${pc(ev.pS)} of silent moments (${ev.nS}) – ${ev.ok ? 'clear difference: edges in use' : 'not clear yet: default level in use'} · ` +
+    out.push(['Hearing edge (test)', `breath paused after ${pc(ev.pA)} of clear tones (${ev.nA}) vs ${pc(ev.pS)} of silent moments (${ev.nS}); faint tones ${pc(ev.pT)} (${ev.nT}) – ${ev.ok ? 'clear difference: edges in use' : 'not clear yet: default level in use'} · ` +
       PROBE_HZ.map(hz => { const v = edgeOf(E, hz), e = E[hz]; return `${hz / 1000} kHz ${v !== null ? v.toFixed(0) + ' dB' : e ? '…' + (e.n || 0) : '–'}`; }).join(' · ')]);
     const g = estimate(E, ev); out.push(['Pitch finder (test)', g ? `hearing drops about ${g.drop / 1000} kHz → ringing guessed near ${(g.hz / 1000).toFixed(1)} kHz (tried as its own pitch)` : 'no guess yet: the hiss sweeps 4–8 kHz until the faint tones show where hearing drops']);
     const cb = checkBest(); if (cb !== null) out.push(['1-minute check (compare)', `its best so far: ${name(cb)}`]);
@@ -3293,13 +3353,14 @@ const Tinn = (() => {
     L.push(`pitch_tried,${S.arm}`, `pitch_hz,${S.hz === 'sweep' ? '4000-8000 sweep' : S.hz}`, `breath_out_mode,${S.mode || ''}`, `earned_steps,${S.earn}`, `earned_at_s,"${S.earnLog.join(' ')}"`,
       `end_fade,"${S.fade ? (S.fade.long ? 'breath-out ' : 'plain ') + S.fade.at + ' s, ' + S.fade.Te + ' s' : ''}"`, `glide_breaths,${S.glides}`, `sparkle_breaths,${S.sparks}`, `song_sparkle_breaths,${S.songSpark}`,
       `score_compared_with,"${r.ref || ''}"`, `rate_before_burst,${f3(S.preRate)}`, `pitch_finder_guess_hz,${S.est ? S.est.hz : ''}`, `stage,"${S.stage}"`, `level_db,${S.levelDb.toFixed(1)}`, `hearing_edge_db,${S.edge !== null ? S.edge.toFixed(1) : ''}`, `loudness_step_db,${S.off}`,
-      `edge_evidence,"tones ${pc(S.ev.pT)} of ${S.ev.nT} vs silent ${pc(S.ev.pS)} of ${S.ev.nS}${S.ev.z !== null ? ', z ' + S.ev.z.toFixed(1) : ''}"`, `burst_start_s,${S.burstOn ?? ''}`, `burst_end_s,${S.burstOff ?? ''}`,
+      `edge_evidence,"clear tones ${pc(S.ev.pA)} of ${S.ev.nA} vs silent ${pc(S.ev.pS)} of ${S.ev.nS}${S.ev.z !== null ? ', z ' + S.ev.z.toFixed(1) : ''}; faint ${pc(S.ev.pT)} of ${S.ev.nT}"`, `staircase_target_pause,${S.target.toFixed(2)}`,
+      `loudness_self_check,"${S.cal.res ? (S.cal.res.ok ? CAL_HZ.map(h => (h / 1000) + 'k ' + (S.cal.res.m[h] ?? '–') + '/' + (S.cal.res.noise[h] ?? '–')).join(' ') + ' dBFS (tone/noise), boost ' + S.cal.res.boost + ' dB' : 'not heard by the mic') : ''}"`, `level_correction_db_at_pitch,${S.hz === 'sweep' ? corrAt(6000).toFixed(1) : corrAt(S.hz || 5000).toFixed(1)}`, `score_window,"${r.win || ''}"`, `burst_start_s,${S.burstOn ?? ''}`, `burst_end_s,${S.burstOff ?? ''}`,
       `drift,${f3(r.drift)}`, `cv,${f3(r.cv)}`, `flame_in_silence,${f3(r.flame)}`, `raw_score,${f3(r.raw)}`, `not_scored_because,"${r.why || ''}"`);
     if (S.lvLog && S.lvLog.length) { L.push('', '# ringing tone level each second (dB, after ramp, calm fade and breath swell; burst 1 = relief burst; hz = hiss pitch now, glide included; out 1 = breath-out)', 'time_s,level_db,burst,hz,out'); for (const x of S.lvLog) L.push(x.join(',')); }
-    if (S.probes.length) { L.push('', '# hearing-edge test moments (faint 1.2 s tones before the guide, every 3rd silent; pause_score = breath-signal steps 0.5–4 s after ÷ 3 s before; below 0.5 = paused)', 'time_s,hz,level_db,silent,dist_cm,rate_before,pause_score,moved,signal_after (dt:v ...)');
-      for (const p of S.probes) L.push([p.e.toFixed(1), p.sham ? '' : p.hz, p.db ?? '', p.sham ? 1 : 0, p.dist ? p.dist.toFixed(0) : '', p.rate ? p.rate.toFixed(1) : '', p.score === null ? '' : p.score.toFixed(3), p.moved ? 1 : 0, '"' + p.post.map(q => q.dt.toFixed(2) + ':' + q.v.toFixed(4)).join(' ') + '"'].join(',')); }
+    if (S.probes.length) { L.push('', '# hearing-edge test moments (1.2 s tones before the guide, the session sound dipped; every 4th moment silent, every 4th a clear 2 kHz anchor; pause_score = breath-signal steps 0.5–4 s after ÷ 3 s before; below 0.5 = paused)', 'time_s,hz,level_db,silent,anchor,dist_cm,rate_before,pause_score,moved,signal_after (dt:v ...)');
+      for (const p of S.probes) L.push([p.e.toFixed(1), p.sham ? '' : p.hz, p.db ?? '', p.sham ? 1 : 0, p.anchor ? 1 : 0, p.dist ? p.dist.toFixed(0) : '', p.rate ? p.rate.toFixed(1) : '', p.score === null ? '' : p.score.toFixed(3), p.moved ? 1 : 0, '"' + p.post.map(q => q.dt.toFixed(2) + ':' + q.v.toFixed(4)).join(' ') + '"'].join(',')); }
   }
-  return { begin, off, step, finish, rows, csv, name, _test: { pick, arms, stats, zs, load, evidence, edgeOf, estimate, KEY, get S() { return S; } } };
+  return { begin, off, step, finish, rows, csv, name, duck, mic, _test: { pick, arms, stats, zs, load, evidence, edgeOf, estimate, KEY, get S() { return S; } } };
 })();
 try { const v = localStorage.getItem('breathe.tinnOn'); if (v !== null) $('tinnOn').checked = v === '1'; } catch (e) { }
 $('tinnOn').addEventListener('change', () => { try { localStorage.setItem('breathe.tinnOn', $('tinnOn').checked ? '1' : '0'); } catch (e) { } });
@@ -3369,7 +3430,7 @@ async function start(calib = false, plan = null, opts = {}) {
     ev: [], motion: [], info: [] };
   { const addB = live.addBeep.bind(live), feedL = live.feed.bind(live);
     live.addBeep = (F, c) => { telPush(['b', F, c ?? null]); addB(F, c); };
-    live.feed = (x, f) => { telPush(['f', f, x.length]); feedL(x, f); };
+    live.feed = (x, f) => { telPush(['f', f, x.length]); feedL(x, f); if (!CALIB) try { const fsM = NATIVE ? nativeFs : ctx.sampleRate; Tinn.mic(x, f / fsM, fsM); } catch (e) { } };   // the ringing option's loudness self-check listens to the mic (20 Dec)
     live.motionQuery = () => { const m = motionQuery(); if (tel && tel.motion.length < TEL_MAX) tel.motion.push([m.avail ? 1 : 0, m.moving ? 1 : 0, m.rotMax, m.accMax, m.rotMean, m.accMean, m.jolt ? 1 : 0]); return m; }; }
   live.onCycle = res => {
     const m = res.motion; beepLog.push([res.t, res.snr, res.latencyMs, res.bad ? 1 : 0, res.phoneMoving ? 1 : 0, res.jolt ? 1 : 0, res.phoneMoved ? 1 : 0, m && m.avail ? m.rotMean : null, m && m.avail ? m.accMean : null, m && m.avail ? m.rotMax : null, m && m.avail ? m.accMax : null]);
@@ -3629,7 +3690,7 @@ function step() {
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
   // (in the app with the speaker held at full, the app steps the beeps down itself instead)
   if (micPeak > 0.98 && !(NATIVE && appVolInfo && appVolInfo.held)) { if (++micHot >= 20) { volScale = Math.max(0.2, volScale * 0.8); micHot = 0; cev(tS, 'sound turned down (microphone overloaded)'); } } else micHot = 0;
-  master.gain.setTargetAtTime(CALIB ? 0 : therapyVol(), now, 0.5);
+  { const dk = CALIB ? 1 : Tinn.duck(now); master.gain.setTargetAtTime(CALIB ? 0 : therapyVol() * dk, now, dk < 1 ? 0.06 : 0.5); }   // the ringing option's test moments dip the session's sound (20 Dec)
   checkAndAsk(st, e);
   // screen
   $('orb').style.transform = `scale(${(0.35 + 0.6 * mix).toFixed(3)})`;
