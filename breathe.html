@@ -44,6 +44,14 @@
   /* live breathing panel on the session screen (rate every second + the breath wave), like the inspector's Breathing box */
   #liveBox { display: none; margin: 8px 10px 0; font-size: 12px; color: #6f8599; }
   #session.withLive { overflow-y: auto; }
+  /* Mind view: only the mind, large – the breath read, the four breaths, the remedy and the practice; the rest stays in the CSV */
+  #mindBox { display: none; position: absolute; left: 0; right: 0; top: 7%; text-align: center; padding: 0 16px; }
+  #session.mindOnly #mindBox { display: block; }
+  #session.mindOnly #liveBox, #session.mindOnly #monBox, #session.mindOnly #detail, #session.mindOnly #lvl, #session.mindOnly #dbg { display: none !important; }
+  #mindWord { font-size: 40px; font-weight: 600; margin: 4px 0; }
+  #mindRung { font-size: 22px; opacity: .85; }
+  #mindNote { font-size: 15px; opacity: .7; margin-top: 8px; min-height: 1.2em; }
+  #summary.mindOnly #sumRateBox, #summary.mindOnly #monSumBox, #summary.mindOnly #pulseSum, #summary.mindOnly #evHead, #summary.mindOnly #evBox { display: none !important; }
   #session.withLive #liveBox { display: block; }
   #session.withLive #dbg { position: static; margin: 6px 10px 0; }
   #session.withLive #orb { top: 64%; width: 34vmin; height: 34vmin; margin: -17vmin 0 0 -17vmin; }
@@ -107,6 +115,7 @@
     <div class="row">
       <label>Practice <select id="gate"><option value="rotate" selected>Your breath picks (tries each, keeps what settles you)</option><option value="guide">Guide – the sound sets a slower pace</option><option value="count">Count – a soft tick each breath, one to ten</option><option value="follow">Follow – the sound only follows your breath</option><option value="stop">Stop – the sound goes quiet early, just rest</option></select></label>
       <label class="muted"><input type="checkbox" id="chantOn" checked> chant ending</label>
+      <label class="muted"><input type="checkbox" id="mindView"> Mind view – show only the mind, large</label>
     </div>
     <div class="muted" style="font-size:13px;margin:2px 0 6px">From the breath and mind research (test). Calm is read from how even and foreseeable your breath is, not from how slow: a <b>breath read</b> (scattered, comes and goes, steady, absorbed) and Zhiyi's <b>four breaths</b> (catching, coarse, even, subtle, and a breath that fades while you stay still counts as arriving). The guide steps back when it makes your breathing work, lets go once you're comfortable, and the silence comes when your breath reaches the subtle rung. When the mind seems scattered soft ticks count the breaths; when drowsy the sound brightens; when tense it goes quieter. <b>Your breath picks:</b> each session tries one practice (Zhiyi's gates: count, follow, stop, or the guide) and keeps choosing the one after which your breath was most even in the minutes after it let go. <b>Chant ending:</b> before the bell, five tones on your breaths out, up, down, right, left and forward, growing richer, then one tone and silence – let your head move gently with them (after Abraham Abulafia; three tones in a 5 min session, none in 3 min). In 3 and 5 min sessions every part is shorter, and the end screen says when one was too short to score the release test. Nothing asks you anything.</div>
     <label class="muted" style="display:block;margin:4px 0"><input type="checkbox" id="showLive" checked> show live breathing on the session screen – rate every second and the breath wave (for testing)</label>
@@ -228,8 +237,8 @@
     <div class="row" style="margin:6px 10px"><button id="detailClose">← Back to the summary</button></div>
     <iframe id="detailFrame" title="Breath detail" style="border:0;width:100%;height:calc(100% - 52px)"></iframe>
   </div>
-  <h2>Events</h2>
-  <div class="box"><div id="events" style="font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap">–</div></div>
+  <h2 id="evHead">Events</h2>
+  <div class="box" id="evBox"><div id="events" style="font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap">–</div></div>
 </div>
 
 <div id="session">
@@ -264,6 +273,7 @@
   </div>
   <div id="dbg"></div>
   <canvas id="pond"></canvas>
+  <div id="mindBox"><div style="font-size:14px;opacity:.6">Your mind, read from your breath</div><div id="mindWord">Listening…</div><div id="mindRung"></div><div id="mindNote"></div></div>
   <div id="orb"></div>
   <div id="phase">Opening</div>
   <div id="detail"></div>
@@ -3335,7 +3345,8 @@ async function start(calib = false, plan = null, opts = {}) {
   volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; quietSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
-  $('session').classList.toggle('withLive', $('showLive').checked && !MONITOR); $('session').classList.toggle('monitor', MONITOR); monDrawAt = -1; liveRateAt = -1; ROUGH = roughRate(); roughTally = { at: -1, shown: 0, agree: 0 }; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
+  MINDVIEW = $('mindView').checked && !CALIB && !RHYTHM && !MONITOR; $('session').classList.toggle('mindOnly', MINDVIEW); $('summary').classList.toggle('mindOnly', MINDVIEW);
+  $('session').classList.toggle('withLive', $('showLive').checked && !MONITOR && !MINDVIEW); $('session').classList.toggle('monitor', MONITOR); monDrawAt = -1; liveRateAt = -1; ROUGH = roughRate(); roughTally = { at: -1, shown: 0, agree: 0 }; searchLog = []; searchAt = -1; sonarView = ''; qualLog = [];
   $('recNow').style.display = $('showDbg').checked ? 'block' : 'none';
   Pond.start();
   paramTimer = setInterval(step, 100);
@@ -3436,6 +3447,27 @@ function checkAndAsk(st, e) {
 }
 const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', mirroring: 'The sound follows your breath', guiding: 'Let your breath follow the sound', releasing: 'Breathe on your own', silence: 'Silence – just rest', closing: 'Closing', done: 'Done' };
 // a timed cue from the conductor → sound
+// Mind view: the breath read (Hemachandra's four states), Zhiyi's four breaths, the remedy now and the practice – nothing else
+let MINDVIEW = false;
+const MIND_RUNG = { catching: 'Breath catching', coarse: 'Breath coarse', even: 'Breath even', subtle: 'Breath subtle', faded: 'Breath faded – arrived' };
+const MIND_REM = { count: 'Soft ticks are counting your breaths, one to ten', lift: 'The sound brightens a little (drowsy)', quiet: 'The sound goes quieter (tense)' };
+function mindView(st) {
+  const V = st.vr || {}, M = st.mind || {}, cap = w => w ? w[0].toUpperCase() + w.slice(1) : '';
+  $('mindWord').textContent = V.word ? cap(V.word) : M.base ? 'Reading…' : 'Learning your breath…';
+  $('mindRung').textContent = V.rung ? MIND_RUNG[V.rung] || V.rung : '';
+  $('mindNote').textContent = [V.remedy ? MIND_REM[V.remedy] : '', coach ? `Practice: ${{ guide: 'Guide', count: 'Count', follow: 'Follow', stop: 'Stop' }[coach.gate] || coach.gate}` : ''].filter(Boolean).join(' · ');
+}
+// the end screen in Mind view: how the breath read and the four breaths went over the session, the remedies used, and the release test
+function mindRows(c) {
+  const L = c.log, W = L.filter(r => r.vw), G = L.filter(r => r.rg), sh = (A, k, w) => A.length ? A.filter(r => r[k] === w).length / A.length : 0, pc = v => Math.round(100 * v) + '%';
+  const words = ['absorbed', 'steady', 'comes and goes', 'scattered'], rungs = ['faded', 'subtle', 'even', 'coarse', 'catching'], rem = { count: 0, lift: 0, quiet: 0 }; for (const r of L) if (r.rem) rem[r.rem]++;
+  const top = W.length ? words.slice().sort((a, b) => sh(W, 'vw', b) - sh(W, 'vw', a))[0] : null;
+  const rows = [];
+  rows.push(['Breath read', W.length ? words.map(w => `${w} ${pc(sh(W, 'vw', w))}`).join(' · ') + ` (of ${fmt(W.length)} read)` : 'not read – too few clear breaths']);
+  if (G.length) rows.push(['Four breaths', rungs.map(w => `${w} ${pc(sh(G, 'rg', w))}`).join(' · ')]);
+  rows.push(['Remedies', rem.count + rem.lift + rem.quiet ? [rem.count ? `counting ticks ${fmt(rem.count)}` : '', rem.lift ? `brighter (drowsy) ${fmt(rem.lift)}` : '', rem.quiet ? `quieter (tense) ${fmt(rem.quiet)}` : ''].filter(Boolean).join(' · ') : 'none needed']);
+  return { rows, top };
+}
 function phaseText(st) {
   const V = st.vr || {};
   if (st.phase === 'mirroring' && coach && coach.gate === 'count') return 'Count each breath with the tick – one to ten';
@@ -3491,6 +3523,7 @@ function step() {
   // screen
   $('orb').style.transform = `scale(${(0.35 + 0.6 * mix).toFixed(3)})`;
   Pond.feed(st, coach);
+  if (MINDVIEW) mindView(st);
   const cq = coach.calib && coach.calSilent && st.phase === 'guiding' ? coach.calib[coach.calibIdx] : null;
   $('phase').textContent = MONITOR ? 'Monitoring · breathe however you like' : cq ? (cq.rate ? `On your own · keep ${cq.rate} a minute` : 'Just breathe naturally') : phaseText(st);
   const left = Math.max(0, coach.L - e), mm = Math.floor(left / 60), ss = Math.floor(left % 60);
@@ -3898,6 +3931,12 @@ function showSummary(s, early) {
   if (!CALIB) rows.push(...Tinn.rows());
   const cs = cond ? cond.summary() : null;
   if (cs && !RHYTHM && !MONITOR) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
+  if (MINDVIEW && coach) {   // Mind view: only the mind results, the rest stays in the CSV
+    const mv = mindRows(coach), keep = rows.filter(r => r[0] === 'Practice' || r[0].startsWith('Release test') || r[0] === 'Mind (test)'), rt = Coach.Coach.releaseTest(coach);
+    const headM = mv.top ? `Mostly ${mv.top}${rt && rt.verdict ? ` · ${rt.verdict} after it let go` : ''}` : 'Too few clear breaths to read the mind';
+    $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · your mind, read from your breath</div><div class="big">${headM}</div><table>${[...mv.rows, ...keep].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
+    $('sumRateBox').style.display = 'none'; $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n'); renderPulseSum(); return;
+  }
   const head = mr ? mr.head : rh ? rh.head : s.measured && s.own ? `${s.base.rate.toFixed(1)} → ${s.own.rate.toFixed(1)} breaths/min` : s.measured && s.guided ? `${s.base.rate.toFixed(1)} → ${s.guided.rate.toFixed(1)} breaths/min` : 'Session finished';
   $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · ${monR ? monR.breaths.length : s.nBreaths} breaths measured</div><div class="big">${head}</div>${!rh && !mr && s.measured && (s.own || s.guided) ? `<div class="muted" style="margin:-2px 0 6px">your breathing: at the start → ${s.own ? 'on your own at the end' : 'while guided'} (the guide's own pace is in the events)</div>` : ''}<table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
   $('sumRateBox').style.display = coach && coach.log.some(r => r.rn !== null) ? '' : 'none';
