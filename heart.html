@@ -28,7 +28,7 @@
 
 <div id="setup">
   <div class="card">
-    <p style="margin-top:0">The phone sends a continuous silent sweep (17–20 kHz, about 94 echoes a second) and listens to the tiny knock each heartbeat makes on your chest wall, under the much bigger movement of breathing. It shows your heart rate, each beat, and beat-to-beat variability (RMSSD).</p>
+    <p style="margin-top:0">The phone sends a continuous silent sweep (17–20 kHz, about 94 echoes a second) and listens to the tiny knock each heartbeat makes on your chest wall, under the much bigger movement of breathing. It shows your heart rate, each beat, and beat-to-beat variability (RMSSD). Under the heart and breathing numbers, two small models (test) read them too: a heartbeat model trained on made-up sessions, and Breathe’s breathing model; both are saved in the CSV.</p>
     <p><b>Set up:</b> sit back and keep still. Put the phone <b>still on a table or your lap, 20–40 cm from your chest</b>, bottom edge pointing at the middle or left of your chest, nothing in between. Breathe gently. The first 20–30 s it finds your chest echo.</p>
     <p class="muted">Please also <b>save the recording</b> at the end: it lets every distance and method be tried again on the same session. To check it, wear a watch or pulse oximeter and note what it shows; you can enter it at the end so it goes into the CSV. This is an experiment, not a medical device.</p>
     <div style="margin:8px 0">
@@ -46,8 +46,8 @@
   <div class="card">
     <div id="status" class="muted">Starting…</div>
     <div class="big">
-      <div class="heart">Heart<br><b id="hr">–</b> /min <div class="muted" id="hrNote"></div></div>
-      <div>Breathing<br><b id="br">–</b> /min</div>
+      <div class="heart">Heart<br><b id="hr">–</b> /min <div class="muted" id="hrNote"></div><div class="muted" id="hrModel"></div></div>
+      <div>Breathing<br><b id="br">–</b> /min <div class="muted" id="brModel"></div></div>
       <div>RMSSD<br><b id="rmssd">–</b> ms <div class="muted" id="beatsN"></div></div>
     </div>
     <div class="muted">Heart band, last 8 s (red ticks: beats found)</div>
@@ -70,9 +70,15 @@
 </div>
 
 <script src="heart_core.js"></script>
+<script src="heart_ml.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const NATIVE = typeof window.NativeSonar !== 'undefined';
+// models (test): the heartbeat model (heart-model.json, tools/heart-model) and Breathe's breathing-rate model (breath-model.json), shown beside
+// the counting and saved in the CSV; without them everything works as before
+let HM = null, BM = null, mlLog = [];
+fetch('heart-model.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j) HM = HeartML.mlLoad(j); }).catch(() => { });
+fetch('breath-model.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => { if (j) BM = HeartML.mlLoad(j); }).catch(() => { });
 const APK_URL = 'https://github.com/Harshal8126/harshal8126.github.io/releases/download/breathe-app/breathe.apk';
 let Sonar = null, ctx = null, stream = null, live = null, H = null, running = false, timers = [], wakeLock = null, t0 = null, lastT = 0, lenS = 300, E = 512, fsUsed = 48000;
 let pauses = [], pauseNow = null, nextPause = 45, micEndF = 0, zLog = [], recBuf = null, recEnd = 0, recMarks = [], sessStart = null, sessEnd = null, outLast = null;
@@ -123,7 +129,7 @@ async function start() {
   live = new Sonar.Live({ fs: fsUsed, f0: 17000, f1: 20000, every: E / fsUsed, maxRange: 1, gapM: 0, mode: 'near', sweep: true, windowS: 30 });
   live.motionQuery = motionQuery; live.onCycle = onCycle;
   const k2mm = -live.lambda / (4 * Math.PI) * 1000; H = new HeartCore.Heart({ every: live.every, k2mm, kMin: live.lagMin, kMax: Math.floor(live.lagOf(0.8)) }); H.distOf = k => live.dist(k) * 100;
-  zLog = []; t0 = null; outLast = null; pauses = []; pauseNow = null; nextPause = 45; const amp = 0.45 * Math.pow($('vol').value / 100, 2);
+  zLog = []; mlLog = []; models.last = null; t0 = null; outLast = null; pauses = []; pauseNow = null; nextPause = 45; const amp = 0.45 * Math.pow($('vol').value / 100, 2);
   if (NATIVE) {
     window.__nativeIn = onNative; running = true;
     const r = NativeSonar.start(JSON.stringify({ E, chirp: Array.from(live.ch.play, v => Math.round(v * amp * 1e5) / 1e5) }));
@@ -145,7 +151,7 @@ async function start() {
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { }
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = '';
   const startPerf = performance.now();
-  timers.push(setInterval(() => { if (!running || t0 === null) return; H.hint = live.tracker.people.length ? live.tracker.people[0].k : null; outLast = H.analyze(lastT); draw(outLast);
+  timers.push(setInterval(() => { if (!running || t0 === null) return; H.hint = live.tracker.people.length ? live.tracker.people[0].k : null; outLast = H.analyze(lastT); models(outLast); draw(outLast);
     const el = (performance.now() - startPerf) / 1000; $('clock').textContent = `${fmt(el)} of ${fmt(lenS)}${pauseNow ? ' · pause your breath…' : ''}`; pauseStep(el); if (el >= lenS) stop(); }, 500));
 }
 function speak(text) {
@@ -170,18 +176,31 @@ function stop() {
   $('session').style.display = 'none'; $('summary').style.display = ''; $('saveMsg').textContent = ''; summary();
 }
 const median = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : null; };
+function modelLine(L) {   // the models' medians after the first 30 s, and how often each was sure
+  const M = mlLog.filter(r => r.t - t0 >= 30); if (!M.length) return '';
+  const part = (k, d) => { const q = M.filter(r => r[k] && r[k].shown); return q.length ? `${median(q.map(r => r[k].rate)).toFixed(d)} /min (sure ${Math.round(100 * q.length / M.length)}% of the time)` : 'not sure'; };
+  return `<b>Models (test)</b> heart ${part('mh', 0)} · breathing ${part('mb', 1)}<br>`;
+}
 function summary() {
   const L = H.log.filter(r => r.t - t0 >= 30), clear = L.filter(r => r.hr && r.clear >= 0.5), last = H.log[H.log.length - 1] || {};
   const hrMed = clear.length ? median(clear.map(r => r.hr)) : null, brMed = median(L.filter(r => r.breath).map(r => r.breath));
   $('sumText').innerHTML = `<b>Heart rate</b> ${hrMed ? hrMed.toFixed(0) + ' /min' : 'not clear'} <span class="muted">(clear ${L.length ? Math.round(100 * clear.length / L.length) : 0}% of the time after the first 30 s)</span><br>` +
     `<b>From the beats</b> ${last.beatHr ? last.beatHr.toFixed(0) + ' /min' : '–'} · ${H.beats.length} beats · RMSSD ${last.rmssd ? last.rmssd.toFixed(0) + ' ms' : '–'} <span class="muted">(in tests it reads 10–20 ms high)</span><br>` +
+    modelLine(L) +
     `<b>Breathing</b> ${brMed ? brMed.toFixed(1) + ' /min' : '–'} · chest echo at ${last.distCm ? last.distCm.toFixed(0) + ' cm' : '–'}` +
     (pauses.length ? '<br><b>During the breath pauses</b> ' + pauses.map(p => { const a = p.r && p.r.clear >= 0.5 ? p.r : null, q = p.sc; return a ? `${a.hr.toFixed(0)}/min (${Math.round(100 * a.clear)}% clear)` : q ? `${q.hr.toFixed(0)}/min at ${q.distCm.toFixed(0)} cm (${Math.round(100 * q.clear)}% clear)` : 'not clear'; }).join(' · ') + ' <span class="muted">(clear ≥ 50% = a real heartbeat rhythm)</span>' : '');
+}
+function models(o) {   // once a second is enough for the models
+  if (o.t - (models.last ?? -1e9) < 0.95) { o.mh = models.mh; o.mb = models.mb; return; } models.last = o.t;
+  let mh = null, mb = null; try { if (HM && o.bands) mh = HeartML.heartPredict(HM, o); } catch (e) { } try { if (BM && o.mlSig) mb = HeartML.breathPredict(BM, o); } catch (e) { }
+  o.mh = models.mh = mh; o.mb = models.mb = mb; mlLog.push({ t: o.t, mh, mb });
 }
 function draw(o) {
   $('status').textContent = o.k === null ? 'Looking for your chest echo… keep still' : `Following your chest echo at ${o.distCm.toFixed(0)} cm`;
   $('hr').textContent = o.hr && o.clear >= 0.3 ? o.hr.toFixed(0) : '–'; $('br').textContent = o.breath ? o.breath.toFixed(1) : '–'; $('rmssd').textContent = o.rmssd ? o.rmssd.toFixed(0) : '–';
   $('hrNote').textContent = o.hr ? `clear ${Math.round(100 * o.clear)}%${o.band ? ' · ' + o.band : ''}${o.harmonic ? ' · may be breathing, not heart' : ''}` : ''; $('beatsN').textContent = `${o.n} beats in the last minute`;
+  const mt = (q, d) => !q ? '' : q.shown ? `model (test): ${q.rate.toFixed(d)} · sure ${Math.round(100 * q.conf)}%` : `model (test): not sure${q.none >= 0.5 ? ' – nothing to read' : ''}`;
+  $('hrModel').textContent = mt(o.mh, 0); $('brModel').textContent = mt(o.mb, 1);
   $('events').textContent = H.events.slice(-6).map(e => `${fmt(Math.max(0, e.t - (t0 ?? e.t)))} ${e.text}`).join('\n');
   if (o.hBand) { const n = o.hBand.length, m = Math.min(n, Math.round(8 / live.every)), y = o.hBand.slice(n - m), tt = o.hT.slice(n - m);
     plot('cvH', y, tt, H.beats.filter(b => b.t >= tt[0]).map(b => b.t), getComputedStyle(document.documentElement).getPropertyValue('--accent')); }
@@ -200,6 +219,10 @@ function csv() {
     `# reference heart rate (watch/oximeter): ${ref || '–'}`, '', '# every half second (heart: rate from the beat-to-beat repeat; clear 0–1; maybe_breathing: the rate is a whole multiple of the breathing rate and repeats with each breath)',
     'time_s,echo_bin,dist_cm,breath_per_min,heart_per_min,clear,maybe_breathing,rmssd_ms,heart_from_beats,beats_last_min');
   for (const r of H.log) L.push([(r.t - t0).toFixed(1), r.k ?? '', r.distCm ? r.distCm.toFixed(1) : '', r.breath ? r.breath.toFixed(2) : '', r.hr ? r.hr.toFixed(1) : '', r.clear.toFixed(2), r.harmonic ? 1 : 0, r.rmssd ? r.rmssd.toFixed(0) : '', r.beatHr ? r.beatHr.toFixed(1) : '', r.n].join(','));
+  L.push('', '# models (test), once a second: heartbeat model (heart-model.json) and Breathe\'s breathing-rate model (breath-model.json); sure 0–1, none = chance there is nothing to read, shown = sure ≥ 0.6 and none < 0.5',
+    'time_s,model_heart,model_heart_sure,model_heart_none,model_heart_shown,model_breath,model_breath_sure,model_breath_none,model_breath_shown');
+  const mc = q => q ? [q.rate ? q.rate.toFixed(1) : '', q.conf.toFixed(2), q.none.toFixed(2), q.shown ? 1 : 0] : ['', '', '', ''];
+  for (const r of mlLog) L.push([(r.t - t0).toFixed(1), ...mc(r.mh), ...mc(r.mb)].join(','));
   L.push('', '# beats (time of each beat; rr = time since the previous beat)', 'time_s,rr_ms');
   H.beats.forEach((b, i) => L.push([(b.t - t0).toFixed(3), i ? (1000 * (b.t - H.beats[i - 1].t)).toFixed(0) : ''].join(',')));
   L.push('', '# breath pauses (heart rate over each pause alone, from 2 s in; scan: the clearest distance in the pause, with how many neighbouring distances agree)', 'start_s,end_s,heart_per_min,clear,band,movement_um,scan_dist_cm,scan_heart_per_min,scan_clear,scan_agree');

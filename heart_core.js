@@ -175,8 +175,8 @@
       if (t - this.pickT >= 2) { this.pickT = t; this._pick(t); }
       const o = { t, k: this.k, distCm: this.k === null ? null : this.distCm(this.k), breath: null, hr: null, clear: 0, harmonic: false, rmssd: null, beatHr: null, n: 0 };
       this.out = o; if (this.k === null) return o;
-      // the last continuous stretch (short gaps under 0.3 s bridged), up to 30 s: breathing is read over all of it, the heart over its last 20 s
-      const N = this.zr.length, maxN = Math.round(Math.max(this.winS, 30) * this.fsB); let i0 = N, gapRun = 0;
+      // the last continuous stretch (short gaps under 0.3 s bridged), up to 34 s: breathing is read over all of it (the breath model reads 32 s), the heart over its last 20 s
+      const N = this.zr.length, maxN = Math.round(Math.max(this.winS, 34) * this.fsB); let i0 = N, gapRun = 0;
       for (let i = N - 1; i >= 0 && N - i <= maxN; i--) { if (isNaN(this.zr[i])) { if (++gapRun > 0.3 * this.fsB) break; } else { gapRun = 0; i0 = i; } }
       if (N - i0 < 10 * this.fsB) return o;
       const tB = this.dt.slice(i0), Zr = this.zr.slice(i0), Zi = this.zi.slice(i0), Zp = this.zp.slice(i0), okR = [], okI = []; for (let i = 0; i < Zr.length; i++) if (!isNaN(Zr[i])) { okR.push(Zr[i]); okI.push(Zi[i]); }
@@ -189,13 +189,18 @@
       // breathing: smoothed, slow sway taken out (20 s mean), ~10 a second; rate from the time between breaths, breath pauses left out
       const D = Math.max(1, Math.round(fs / 10)), bs = movAvg(detrend(xB), Math.round(0.4 * fs)), bw = movAvg(bs, Math.round(10 * fs)), b10 = [], p10 = [];
       for (let i = 0; i < bs.length; i += D) { b10.push(bs[i] - bw[i]); p10.push(Zp[i]); }
+      // for Breathe's breath model (heart_ml.js): the smoothed chest distance (mm) and the echo's strength (dB), ~10 a second, gaps marked
+      o.mlSig = []; o.mlAmp = [];
+      for (let i = 0; i < bs.length; i += D) { let gap = false, m2 = 0, k = 0; for (let j = i; j < Math.min(bs.length, i + D); j++) { if (isNaN(Zr[j])) gap = true; else { m2 += (Zr[j] - cr) ** 2 + (Zi[j] - ci) ** 2; k++; } }
+        o.mlSig.push({ t: tB[i], v: bs[i], m: gap }); if (k) o.mlAmp.push({ t: tB[i], v: 10 * Math.log10(m2 / k + 1e-24), m: gap }); }
       const brNow = breathRate(b10, fs / D, p10), inPause = Zp[Zp.length - 1] === 1;
       if (brNow) this.lastBreath = brNow; o.breath = brNow || (inPause ? this.lastBreath || null : null);   // in a pause: the last rate before it
       // heart band, then its energy envelope (one smooth hump per beat, whatever the knock's shape or sign)
       // two heart bands: 0.9–6 Hz (the whole knock) and 4–15 Hz (its sharp part – breathing can't reach up there); the clearer one counts
-      let h = null, e = null, hp = null;
+      let h = null, e = null, hp = null; o.bands = []; o.fs = fs;
       for (const [lo, hi] of [[0.9, 6], [4, Math.min(15, 0.4 * fs)]]) { const hh = filtfilt(x, [biquad('hp', lo, fs), biquad('hp', lo, fs), biquad('lp', hi, fs), biquad('lp', hi, fs)]);
         const ee = movAvg(Float64Array.from(hh, v => v * v), Math.round(0.06 * fs)), pk = beatPeak(ee, fs);
+        o.bands.push({ lo, hi, h: hh, e: ee, pk });   // both bands, for the heartbeat model (heart_ml.js)
         if (!h || (pk && (!hp || pk.r > hp.r))) { h = hh; e = ee; hp = pk; o.band = `${lo}–${hi} Hz`; } }
       o.hBand = h; o.hT = tt; o.env = e; o.x = x;
       if (hp) { o.hr = 60 / (hp.lag / fs); o.clear = Math.max(0, hp.r); }
