@@ -33,6 +33,55 @@
     const den = r[L0 - 1] - 2 * r[L0] + r[L0 + 1], o = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (r[L0 - 1] - r[L0 + 1]) / den)) : 0;
     return { lag: L0 + o, r: r[L0] };
   }
+  // normalised autocorrelation at every lag 0…hi
+  function acAll(x, hi) {
+    const n = x.length, m = mean(x), v = Float64Array.from(x, q => q - m); let e0 = 0; for (const q of v) e0 += q * q; const r = new Float64Array(hi + 2); if (e0 <= 0) return r;
+    for (let L = 1; L <= hi + 1 && L < n; L++) { let s = 0; for (let i = 0; i + L < n; i++) s += v[i] * v[i + L]; r[L] = s / e0 * n / (n - L); } return r;
+  }
+  // the heartbeat's repeat in an energy envelope. Each beat knocks the chest twice (the valves closing: S1, then S2 about 0.3 s later), so the
+  // envelope also repeats at about half a beat – 20 Dec: the page read 150–175 for a resting heart. So each candidate lag is judged by how well
+  // the envelope repeats at 1, 2, 3… times it (up to 2.4 s): a half beat repeats well only at its even multiples, a whole beat at all of them.
+  function beatPeak(e, fs) {
+    const lo = Math.round(0.333 * fs), hi = Math.round(1.5 * fs), top = Math.min(Math.round(2.4 * fs), e.length - 3); if (top < 2 * lo) return null;
+    const r = acAll(e, top), near = (c, w) => { let b = -Infinity; for (let L = Math.max(1, Math.round(c * (1 - w))); L <= Math.min(top, Math.round(c * (1 + w))); L++) b = Math.max(b, r[L]); return b; };
+    const cand = []; for (let L = lo; L <= Math.min(hi, top); L++) if (r[L] > r[L - 1] && r[L] >= r[L + 1] && r[L] > 0) {
+      const v = []; for (let k = 1; k * L <= top * 1.03; k++) v.push(k === 1 ? r[L] : near(k * L, 0.06));
+      cand.push({ L, r: r[L], S: v.length >= 2 ? mean(v) : 0.8 * r[L] }); }   // a lag with no second repeat in range (a heart under 50) counts a little less
+    if (!cand.length) return null;
+    const bestS = Math.max(...cand.map(c => c.S)); let c = cand.find(q => q.S >= bestS - 0.08 * Math.abs(bestS));
+    // a fast reading whose double lag repeats almost as well: is it two different knocks taking turns? Then the beat is the double.
+    // Taking turns: next-door humps differ in height or spacing much more than humps two apart. Above 140, with no such sign either way,
+    // the double is taken too (a sitting heart that fast is rarer than two evenly spaced knocks).
+    const d = 60 * fs / c.L > 95 ? cand.find(q => Math.abs(q.L - 2 * c.L) <= 0.08 * 2 * c.L) : null;
+    if (d && d.S >= c.S - 0.15 * Math.abs(c.S)) { const alt = turns(e, c.L); if (alt > 1.6 || (60 * fs / c.L > 140 && alt > 1.2)) c = d; }
+    const L0 = c.L, den = r[L0 - 1] - 2 * r[L0] + r[L0 + 1], o = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (r[L0 - 1] - r[L0 + 1]) / den)) : 0;
+    return { lag: L0 + o, r: r[L0] };
+  }
+  // how much the envelope's humps (about L apart) take turns: next-door differences in height and spacing against differences two apart (about 1 if not)
+  function turns(e, L) {
+    const p = []; for (let i = 1; i < e.length - 1; i++) if (e[i] > e[i - 1] && e[i] >= e[i + 1]) p.push(i);
+    const sel = []; for (const i of p.slice().sort((a, b) => e[b] - e[a])) if (sel.every(j => Math.abs(j - i) > 0.6 * L)) sel.push(i); sel.sort((a, b) => a - b);
+    if (sel.length < 8) return 1;
+    const ratio = v => { let a = 0, b = 0; for (let i = 0; i + 2 < v.length; i++) { a += Math.abs(v[i + 1] - v[i]); b += Math.abs(v[i + 2] - v[i]); } return b > 0 ? a / b : 1; };
+    const ht = sel.map(i => e[i]), iv = []; for (let i = 1; i < sel.length; i++) iv.push(sel[i] - sel[i - 1]);
+    return Math.max(ratio(ht), ratio(iv));
+  }
+  // breathing rate from the time between breaths (top to top and bottom to bottom), not from a repeat score: uneven breaths (a deep one, a shallow one)
+  // made the old repeat score land on two breaths – 20 Dec: 4.5–5 /min shown for normal breathing. b: smoothed chest distance, fs its rate,
+  // skip[i]: inside a breath pause. Each swing must be at least 30% of the window's usual breath size.
+  function breathRate(b, fs, skip) {
+    const n = b.length; if (n < 8 * fs) return null; const srt = Array.from(b).sort((p, q) => p - q), R = srt[Math.floor(0.9 * (n - 1))] - srt[Math.floor(0.1 * (n - 1))]; if (!(R > 0)) return null;
+    const h = 0.3 * R, ext = []; let dir = 0, ei = 0, mx = 0, mn = 0;   // alternating tops (+1) and bottoms (−1), each swing at least h
+    for (let i = 1; i < n; i++) {
+      if (dir === 0) { if (b[i] > b[mx]) mx = i; if (b[i] < b[mn]) mn = i;
+        if (b[mx] - b[mn] >= h) { if (mx > mn) { if (mn > 2) ext.push({ i: mn, s: -1 }); dir = 1; ei = mx; } else { if (mx > 2) ext.push({ i: mx, s: 1 }); dir = -1; ei = mn; } } continue; }   // a turn at the window's edge is no turn
+      if (dir === 1) { if (b[i] > b[ei]) ei = i; else if (b[ei] - b[i] >= h) { ext.push({ i: ei, s: 1 }); dir = -1; ei = i; } }
+      else { if (b[i] < b[ei]) ei = i; else if (b[i] - b[ei] >= h) { ext.push({ i: ei, s: -1 }); dir = 1; ei = i; } }
+    }
+    const iv = []; for (const s of [1, -1]) { const E = ext.filter(q => q.s === s); for (let j = 1; j < E.length; j++) { let p = false; for (let i = E[j - 1].i; i <= E[j].i && !p; i++) p = skip && skip[i]; if (!p) iv.push((E[j].i - E[j - 1].i) / fs); } }
+    iv.sort((p, q) => p - q); const f = iv.filter(v => v >= 1.5 && v <= 20); if (f.length < 2) return null;
+    return 60 / f[f.length >> 1];
+  }
 
   // least-squares circle through complex points (Kåsa): centre and radius; null when the arc is too short to place the centre
   function circleFit(re, im) {
@@ -50,7 +99,7 @@
       this.D = Math.max(1, Math.round(0.05 / o.every)); this.decHz = 1 / (this.D * o.every); this.nb = this.kMax - this.kMin + 1;   // decimated to ~20 a second: enough for the heart's main rhythm too
       this.acc = new Float64Array(2 * this.nb); this.accN = 0; this.dec = []; this.decT = [];   // 10 a second, every distance step: for choosing the chest echo
       this.k = null; this.score = 0; this.better = 0; this.pickT = -1e9; this.switchT = -1e9; this.events = []; this.cen = null;
-      this.zr = []; this.zi = []; this.dt = [];   // the chosen echo's complex value, every beep
+      this.zr = []; this.zi = []; this.dt = []; this.zp = []; this.paused = false;   // the chosen echo's complex value, every beep (zp: the page's breath pause was on)
       this.beats = []; this.out = null; this.log = []; this.hint = null;
     }
     ev(t, text) { this.events.push({ t, text }); if (this.events.length > 300) this.events.shift(); }
@@ -62,7 +111,8 @@
       if (this.k === null) return;
       if (!ok) { this.zr.push(NaN); this.zi.push(NaN); this.dt.push(t); }
       else { this.zr.push(res.pr[this.k]); this.zi.push(res.pi[this.k]); this.dt.push(t); }
-      while (this.dt.length && this.dt[0] < t - 40) { this.zr.shift(); this.zi.shift(); this.dt.shift(); }
+      this.zp.push(this.paused ? 1 : 0);
+      while (this.dt.length && this.dt[0] < t - 40) { this.zr.shift(); this.zi.shift(); this.dt.shift(); this.zp.shift(); }
     }
     // the chest echo: the distance step whose distance swings most with a slow, smooth (breath-like) rhythm, well above its own jitter
     _pick(t) {
@@ -84,7 +134,7 @@
       if (bj < 0) return;
       const cur = this.k === null ? 0 : sc[this.k - this.kMin], kNew = this.kMin + bj;
       if (this.k === null || (cur === 0 && t - this.switchT >= 10) || (Math.abs(kNew - this.k) > 1 && sc[bj] > 1.5 * cur && t - this.switchT >= 20 && ++this.better >= 3)) {   // 8 Dec: 4 switches in 2 min
-        if (this.k !== kNew) { this.ev(t, `${this.k === null ? 'following' : 'now following'} the echo at ${this.distCm(kNew).toFixed(0)} cm`); this.k = kNew; this.zr = []; this.zi = []; this.dt = []; this.switchT = t; }   // beats found so far are kept
+        if (this.k !== kNew) { this.ev(t, `${this.k === null ? 'following' : 'now following'} the echo at ${this.distCm(kNew).toFixed(0)} cm`); this.k = kNew; this.zr = []; this.zi = []; this.dt = []; this.zp = []; this.switchT = t; }   // beats found so far are kept
         this.better = 0;
       } else if (!(sc[bj] > 1.3 * cur)) this.better = 0;
       this.score = sc[this.k - this.kMin];
@@ -117,7 +167,7 @@
       ii.forEach((i, n) => { const a = Math.atan2(this.zi[i] - this.cen.ci, this.zr[i] - this.cen.cr); if (pa !== null) { const da = a - pa; if (da > Math.PI) off -= TAU; else if (da < -Math.PI) off += TAU; } pa = a; x[n] = (a + off) * this.k2mm; });
       let best = null;
       for (const [lo, hi] of [[0.7, 6], [4, Math.min(15, 0.4 * fs)]]) { const h = filtfilt(detrend(x), [biquad('hp', lo, fs), biquad('hp', lo, fs), biquad('lp', hi, fs), biquad('lp', hi, fs)]);
-        const e = movAvg(Float64Array.from(h, v => v * v), Math.round(0.06 * fs)), pk = acPeak(e, Math.round(0.333 * fs), Math.min(Math.round(1.5 * fs), e.length - 3));
+        const e = movAvg(Float64Array.from(h, v => v * v), Math.round(0.06 * fs)), pk = beatPeak(e, fs);
         if (pk && (!best || pk.r > best.clear)) best = { hr: 60 / (pk.lag / fs), clear: Math.max(0, pk.r), band: `${lo}–${hi} Hz`, mm: std(x) }; }
       return best;
     }
@@ -125,24 +175,27 @@
       if (t - this.pickT >= 2) { this.pickT = t; this._pick(t); }
       const o = { t, k: this.k, distCm: this.k === null ? null : this.distCm(this.k), breath: null, hr: null, clear: 0, harmonic: false, rmssd: null, beatHr: null, n: 0 };
       this.out = o; if (this.k === null) return o;
-      // the last continuous stretch (short gaps under 0.3 s bridged), up to 20 s
-      const N = this.zr.length, maxN = Math.round(this.winS * this.fsB); let i0 = N, gapRun = 0;
+      // the last continuous stretch (short gaps under 0.3 s bridged), up to 30 s: breathing is read over all of it, the heart over its last 20 s
+      const N = this.zr.length, maxN = Math.round(Math.max(this.winS, 30) * this.fsB); let i0 = N, gapRun = 0;
       for (let i = N - 1; i >= 0 && N - i <= maxN; i--) { if (isNaN(this.zr[i])) { if (++gapRun > 0.3 * this.fsB) break; } else { gapRun = 0; i0 = i; } }
       if (N - i0 < 10 * this.fsB) return o;
-      const tt = this.dt.slice(i0), Zr = this.zr.slice(i0), Zi = this.zi.slice(i0), okR = [], okI = []; for (let i = 0; i < Zr.length; i++) if (!isNaN(Zr[i])) { okR.push(Zr[i]); okI.push(Zi[i]); }
+      const tB = this.dt.slice(i0), Zr = this.zr.slice(i0), Zi = this.zi.slice(i0), Zp = this.zp.slice(i0), okR = [], okI = []; for (let i = 0; i < Zr.length; i++) if (!isNaN(Zr[i])) { okR.push(Zr[i]); okI.push(Zi[i]); }
       const cf = circleFit(okR, okI), cr = cf ? cf.cr : 0, ci = cf ? cf.ci : 0; o.arcR = cf ? cf.R : null; if (cf) this.cen = { cr, ci, k: this.k };
-      const x = new Float64Array(Zr.length); let off = 0, pa = null, last = 0;
-      for (let i = 0; i < Zr.length; i++) { if (isNaN(Zr[i])) { x[i] = last; continue; }
-        const a = Math.atan2(Zi[i] - ci, Zr[i] - cr); if (pa !== null) { const da = a - pa; if (da > Math.PI) off -= TAU; else if (da < -Math.PI) off += TAU; } pa = a; x[i] = last = (a + off) * this.k2mm; }
+      const xB = new Float64Array(Zr.length); let off = 0, pa = null, last = 0;
+      for (let i = 0; i < Zr.length; i++) { if (isNaN(Zr[i])) { xB[i] = last; continue; }
+        const a = Math.atan2(Zi[i] - ci, Zr[i] - cr); if (pa !== null) { const da = a - pa; if (da > Math.PI) off -= TAU; else if (da < -Math.PI) off += TAU; } pa = a; xB[i] = last = (a + off) * this.k2mm; }
       const fs = this.fsB;
-      // breathing: smoothed, detrended; rate from the repeat 2–15 s
-      const b = movAvg(detrend(x), Math.round(0.4 * fs)), D = Math.max(1, Math.round(fs / 10)), b10 = []; for (let i = 0; i < b.length; i += D) b10.push(b[i]);
-      const bp = acPeak(b10, 20, Math.min(150, b10.length - 3), 0.9); if (bp && bp.r > 0.3) o.breath = 60 / (bp.lag * D / fs);
+      const h0 = Math.max(0, xB.length - Math.round(this.winS * fs)), x = xB.subarray(h0), tt = tB.slice(h0);
+      // breathing: smoothed, slow sway taken out (20 s mean), ~10 a second; rate from the time between breaths, breath pauses left out
+      const D = Math.max(1, Math.round(fs / 10)), bs = movAvg(detrend(xB), Math.round(0.4 * fs)), bw = movAvg(bs, Math.round(10 * fs)), b10 = [], p10 = [];
+      for (let i = 0; i < bs.length; i += D) { b10.push(bs[i] - bw[i]); p10.push(Zp[i]); }
+      const brNow = breathRate(b10, fs / D, p10), inPause = Zp[Zp.length - 1] === 1;
+      if (brNow) this.lastBreath = brNow; o.breath = brNow || (inPause ? this.lastBreath || null : null);   // in a pause: the last rate before it
       // heart band, then its energy envelope (one smooth hump per beat, whatever the knock's shape or sign)
       // two heart bands: 0.9–6 Hz (the whole knock) and 4–15 Hz (its sharp part – breathing can't reach up there); the clearer one counts
       let h = null, e = null, hp = null;
       for (const [lo, hi] of [[0.9, 6], [4, Math.min(15, 0.4 * fs)]]) { const hh = filtfilt(x, [biquad('hp', lo, fs), biquad('hp', lo, fs), biquad('lp', hi, fs), biquad('lp', hi, fs)]);
-        const ee = movAvg(Float64Array.from(hh, v => v * v), Math.round(0.06 * fs)), pk = acPeak(ee, Math.round(0.333 * fs), Math.round(1.5 * fs));
+        const ee = movAvg(Float64Array.from(hh, v => v * v), Math.round(0.06 * fs)), pk = beatPeak(ee, fs);
         if (!h || (pk && (!hp || pk.r > hp.r))) { h = hh; e = ee; hp = pk; o.band = `${lo}–${hi} Hz`; } }
       o.hBand = h; o.hT = tt; o.env = e; o.x = x;
       if (hp) { o.hr = 60 / (hp.lag / fs); o.clear = Math.max(0, hp.r); }
@@ -177,6 +230,6 @@
       return o;
     }
   }
-  const api = { Heart, filtfilt, biquad, acPeak, movAvg, detrend, circleFit };
+  const api = { Heart, filtfilt, biquad, acPeak, acAll, beatPeak, breathRate, movAvg, detrend, circleFit };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HeartCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

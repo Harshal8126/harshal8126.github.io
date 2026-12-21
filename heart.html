@@ -100,7 +100,7 @@ function recPush(x, frame) {   // browser only (the app keeps the whole session 
   recEnd = Math.max(recEnd, frame + x.length - sessStart);
 }
 function onCycle(res) {
-  if (t0 === null) t0 = res.t; lastT = res.t; H.push(res);
+  if (t0 === null) t0 = res.t; lastT = res.t; H.paused = !!pauseNow; H.push(res);   // breath pauses are left out of the breathing rate
   if (H.k !== null && !res.bad && zLog.length < 200000) zLog.push([res.t - t0, H.k, res.pr[H.k], res.pi[H.k], res.jolt ? 1 : 0]);
 }
 function onNative(m) {
