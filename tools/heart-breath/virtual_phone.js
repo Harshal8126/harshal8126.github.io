@@ -1,0 +1,20 @@
+// A virtual phone on real people: Fantasia's heartbeats (ECG) and breathing belt (40 healthy people awake, 21–34 and 68–85 years, PhysioNet, ODC-By) are turned into what the
+// phone would see – a fingertip pulse at 30 frames a second with this camera's noise, and a phone tilting on the belly – and read back by heart_breath.js. The ECG and the belt themselves are the reference.
+//   node virtual_phone.js <folder with the fantasia files> [part of 4]     → one JSON line per 3 min reading
+const W = require('./wfdb.js'), HB = require('../../heart_breath.js'), PC = require('../../pulse_core.js');
+let seed = 1; const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296, gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+function phone(beats, resp, a, len, o = {}) {   // resp: [t0 = 0, 4 Hz]; o: pulse size red/green (share of brightness), noise, tilt in degrees, grow = how much the pulse grows by the end, press = brightness change by the end
+  const { red = 0.004, green = 0.006, noise = 0.05, tilt = 1, tiltNoise = 0.04, grow = 1, press = 0 } = o, P = new PC.Pulse({ seconds: len, settle: 4 }), M = [], X = resp.slice(a * 4, (a + len + 5) * 4), hi = HB.med(X), sp = 1.4826 * HB.med(X.map(v => Math.abs(v - hi))) || 1; let j = beats.findIndex(t => t > a - 1);
+  const shape = u => u < 0 ? 0 : u < 0.12 ? 0.5 - 0.5 * Math.cos(Math.PI * u / 0.12) : Math.exp(-(u - 0.12) / 0.22) + 0.18 * Math.exp(-(((u - 0.38) / 0.06) ** 2));
+  for (let t = a; t < a + len + 5; t += 1 / 30 + 0.0005 * gauss()) { while (j + 1 < beats.length && beats[j + 1] + 0.2 <= t) j++; const w = shape(t - beats[j] - 0.2) + (j > 0 ? shape(t - beats[j - 1] - 0.2) * 0 : 0), u = (t - a) / len, g = 1 + (grow - 1) * Math.min(1, u / 0.7), dc = 1 + press * u;
+    const r = 120 * dc * (1 - red * g * w) + noise * gauss(), gr = 80 * dc * (1 - green * g * w) + noise * gauss(); P.push(1000 * t, r, gr); }
+  for (let i = 0; i < X.length; i++) { const d = (tilt / 4 * Math.max(-4, Math.min(4, (X[i] - hi) / sp)) + tiltNoise * gauss()) * Math.PI / 180; M.push([a + i / 4, 9.81 * Math.sin(0.4 + d), 9.81 * 0.1, 9.81 * Math.cos(0.4 + d)]); }
+  return { P, M };
+}
+module.exports = { phone };
+if (require.main === module) { const D = process.argv[2], part = +(process.argv[3] || 0), LEN = 180, ids = []; for (const g of ['f1y', 'f1o', 'f2y', 'f2o']) for (let i = 1; i <= 10; i++) ids.push(g + String(i).padStart(2, '0'));
+  for (const id of ids.filter((_, i) => i % 4 === part)) { const r = W.sig(D, id), beats = W.ann(`${D}/${id}.ecg`).filter(q => q.type && q.type <= 13).map(q => q.i / r.fs), x = W.at4(r, 0);
+    for (const a of [600, 1500, 2400, 3300, 4200, 5100, 6000]) { const { P, M } = phone(beats, x, a, LEN), o = HB.read(P, M); if (!o.ok) { console.log(JSON.stringify({ id, age: r.age, why: o.why })); continue; }
+      const E = beats.filter(t => t >= a + 4 && t <= a + LEN + 4), R = E.map((t, i) => ({ t, ms: i ? 1000 * (t - E[i - 1]) : NaN })); for (let i = 0; i < R.length; i++) { const m = HB.med(R.slice(Math.max(1, i - 4), i + 5).map(q => q.ms)); R[i].ok = Math.abs(R[i].ms - m) < 0.2 * m; }
+      const n = LEN * 4, B = { t0: a + 4, p: HB.phase(x.slice((a + 4) * 4, (a + 4) * 4 + n)).p }, tr = 240 * (B.p[n - 1] - B.p[0]) / (n - 1), s = HB.swing(R, B), l = HB.lock(E, B);
+      console.log(JSON.stringify({ id, age: r.age, clean: +o.clean.toFixed(2), from: o.from || null, by: o.by || null, c: o.breaths ? +(o.breaths[0].c || 0).toFixed(2) : null, why: o.heartWhy || o.breathWhy || null, rate: o.rate ? +o.rate.toFixed(1) : null, rateT: +tr.toFixed(1), sw: o.swing ? +o.swing.ms.toFixed(1) : null, swT: s ? +s.ms.toFixed(1) : null, lock: o.lock ? +o.lock.onS.toFixed(0) : null, lockT: +l.onS.toFixed(0), chance: o.lock && o.lock.chance !== null ? +o.lock.chance.toFixed(3) : null, years: o.age ? o.age.years : null, ageWhy: o.age ? o.age.why : null, yearsT: HB.age(s, tr).years, hands: o.hands.x ? +o.hands.x.toFixed(2) : null, hw: o.hands.why || o.hands.word })); } } }

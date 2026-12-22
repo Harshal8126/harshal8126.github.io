@@ -65,7 +65,7 @@
   #liveBox .lt { font-size: 11px; color: #7b90a3; margin-top: 4px; }
   #liveEv { font-size: 11px; color: #5d7184; white-space: pre-line; margin-top: 3px; }
   /* tabs on the start screen: Guided session | Monitor (no guide) */
-  .tabs { display: flex; gap: 6px; margin: 2px 0 6px; } .tabs button { flex: 1; padding: 8px 10px; font-size: 14px; border-radius: 8px; }
+  .tabs { display: flex; gap: 6px; margin: 2px 0 6px; } .tabs button { flex: 1; padding: 8px 6px; font-size: 14px; border-radius: 8px; }
   .tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   /* breath monitor on the session screen (no guide): the running displacement and each breath in mm */
   #monBox { display: none; padding: 12px 14px 90px; color: #8aa0b4; font-size: 13px; }
@@ -86,7 +86,7 @@
 <div class="top"><h1>Breathe with sound</h1><select id="themeSel" aria-label="Light or dark"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
 
 <div id="setup">
-  <div class="tabs" id="tabs"><button id="tabGuided" class="on">Guided session</button><button id="tabMon">Monitor · no guide</button></div>
+  <div class="tabs" id="tabs"><button id="tabGuided" class="on">Guided session</button><button id="tabMon">Monitor · no guide</button><button id="tabBody">Heart and breath</button></div>
   <div class="box">
     <div><b>Before you start</b></div>
     <ol>
@@ -113,7 +113,7 @@
       <label>Voice prompts <select id="voice"><option value="en" selected>English</option><option value="hi">हिन्दी</option><option value="gu">ગુજરાતી</option><option value="off">Chime only</option></select></label>
     </div>
     <div class="row">
-      <label>Practice <select id="gate"><option value="rotate" selected>Your breath picks (tries each, keeps what settles you)</option><option value="guide">Guide – the sound sets a slower pace</option><option value="count">Count – a soft tick each breath, one to ten</option><option value="follow">Follow – the sound only follows your breath</option><option value="stop">Stop – the sound goes quiet early, just rest</option><option value="hum">Hum – hum softly on each breath-out (bhramari)</option></select></label>
+      <label>Practice <select id="gate"><option value="rotate" selected>Your breath picks (tries each, keeps what settles you)</option><option value="guide">Guide – the sound sets a slower pace</option><option value="count">Count – a soft tick each breath, one to ten</option><option value="follow">Follow – the sound only follows your breath</option><option value="stop">Stop – the sound goes quiet early, just rest</option><option value="hum">Hum – hum softly on each breath-out (bhramari)</option><option value="glow">Afterglow – just after a warm shower or sauna: no guide, it only watches</option></select></label>
       <label class="muted"><input type="checkbox" id="chantOn" checked> chant ending</label>
       <label class="muted"><input type="checkbox" id="mindView"> Mind view – show only the mind, large</label>
     </div>
@@ -147,6 +147,29 @@
   </div>
   <label id="pulseOpt" class="box" style="display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer"><input type="checkbox" id="pulseOn" style="margin-top:3px">
     <span><b>Pulse check at the start and end</b> – your fingertip on the back camera for about 45 s, before the session and again after it: heart rate and how much it varies beat to beat (HRV), to see what the session did. <span class="muted">Not a medical test.</span></span></label>
+  <div id="bodyBox" style="display:none">
+    <div class="box"><div><b>Heart and breath together</b> (test)</div>
+      <div style="font-size:14px;margin:4px 0">Lean back or lie down. Hold the phone <b>against your belly</b>, screen towards you, and rest one fingertip <b>lightly over the back camera</b>. Keep the finger where it is and breathe as it comes, without slowing it on purpose. No sound, no guide.</div>
+      <ul style="margin:4px 0">
+        <li><b>Warm hands:</b> how much the pulse in your fingertip grows as you let go. More blood reaches the hand when the body stops guarding.</li>
+        <li><b>Sleep ladder:</b> how much of the time your heart beats in step with your breath, on the scale of sleep: dream sleep about 3%, awake 5%, light sleep 8.5%, deep sleep 13%. It adds up over readings and shows from 30 minutes on.</li>
+        <li><b>Breath age:</b> a game. The breath moves the heart less as people get older; this tells which age moves like yours.</li>
+      </ul>
+      <div class="row"><label>Length <select id="bodyLen"><option value="180" selected>3 min</option><option value="300">5 min</option><option value="600">10 min</option></select></label>
+        <label>Camera light <select id="bodyLight"><option value="auto">Auto – only when too dim</option><option value="on">Always on</option><option value="off">Off</option></select></label></div>
+      <div id="bodySoFar" style="font-size:14px"></div>
+    </div>
+    <button id="bodyHold" class="rh"><div class="fill"></div><span>Press and hold to start the reading</span></button>
+    <details style="margin-top:12px"><summary>What these can and can’t tell</summary>
+      <ul>
+        <li><b>Warm hands</b> is blood flow in the fingertip, not a temperature: in 22 people sitting still the pulse’s size and the finger’s skin temperature hardly moved together within 3 minutes. At rest it wanders by about 17% on its own, so only a change of 25% or more counts. Pressing harder, sliding or new light changes it too, and then nothing is shown. Two readings can’t be compared with each other, because the finger never sits quite the same.</li>
+        <li><b>The ladder needs time:</b> in recordings of 40 people awake, 85% of 3-minute pieces held no such stretch at all, and even in deep sleep 67% held none. Two rhythms also fall in step by chance, so that part is worked out from your own reading and shown.</li>
+        <li><b>Breath age</b> comes from how far the heart speeds up and slows down with each breath, in 372 healthy people of 18 to 92 lying at rest, checked on 40 others. A typical miss is 9 years, one in four is off by more than 15, and sitting up, coffee or a cold make it read older. Your age is never asked. It says nothing about your health.</li>
+        <li>The breath is read from the phone tilting on your belly and must agree with what the heart and the pulse show; otherwise nothing is shown.</li>
+      </ul>
+      <div class="muted" style="font-size:12px">Scale of sleep: Bartsch and others, PNAS 2012. Ages: Autonomic Aging and Fantasia, PhysioNet (Schumann and Bär 2022, ODbL; Iyengar and others 1996, ODC-By).</div>
+    </details>
+  </div>
   <div id="monitorBox" style="display:none">
     <div class="box"><div><b>Monitor your breathing – no guide</b></div>
       <div style="font-size:14px;margin:4px 0">Nothing to follow: no sound, no voice, no pace. Breathe however you like while the phone listens. Each breath in and each breath out shows in mm, and a <b>running displacement</b> starts at 0 the moment the phone finds your chest echo (usually within 10–30 s): breathing in adds, breathing out takes away. A big movement is left out, and the next still stretch starts again from 0. At the end you see, for each still stretch on its own, whether it came back to 0 or settled somewhere else.</div>
@@ -198,6 +221,7 @@
       <li><b>Silence (≈2 min):</b> almost no sound (a faint bed stays). How you breathe here is the honest result.</li>
       <li><b>Closing:</b> a bell at the end of a breath-out and an Om, then a summary. Sit for a moment and rise slowly.</li>
     </ol>
+    <div style="font-size:14px;margin:6px 0"><b>Afterglow</b> (under Practice) is for just after a warm shower or sauna: a bell, then only a faint sound, no guide. It tells how soon the calm came, how long it held and how fast it came back. <b>Your own calm</b> in the summary is your usual resting breath, learned from your last sessions and moving with you; it shows once three sessions are in.</div>
     <div class="muted">A relaxation experiment, not a medical device. If you feel dizzy or uncomfortable, just breathe normally – or hold Stop.</div>
   </details>
 </div>
@@ -212,6 +236,25 @@
     <div class="muted" id="pulseNote" style="min-height:1.2em"></div>
     <label class="muted" style="font-size:13px;display:block;margin:4px 0">Camera light: <select id="pulseLight" style="font-size:13px"><option value="auto">Auto – only when the room is too dim</option><option value="on">Always on</option><option value="off">Off – bright room or window</option></select></label>
     <div class="row"><button id="pulseSkip">Skip</button><button id="pulseRetry" style="display:none">Try again</button><button id="pulseGo" style="display:none">Continue</button></div>
+  </div>
+</div>
+
+<div id="body" style="display:none">
+  <div class="box">
+    <div style="font-size:17px;font-weight:600">Heart and breath</div>
+    <div id="bodyMsg" style="font-size:16px;font-weight:600;min-height:1.3em;margin-top:4px">Starting the camera…</div>
+    <div style="height:8px;border-radius:4px;background:var(--track);margin:8px 0;overflow:hidden"><div id="bodyBar" style="height:100%;width:0;background:var(--green)"></div></div>
+    <canvas id="bodyWave" style="width:100%;height:56px;display:block"></canvas>
+    <div id="bodyLive">
+      <div style="margin-top:8px"><b>Warm hands</b> <span id="bodyHands" style="font-variant-numeric:tabular-nums"></span></div>
+      <canvas id="bodyChart" style="width:100%;height:120px;display:block;margin-top:4px"></canvas>
+      <div class="muted" style="font-size:12px"><span style="color:var(--red)">━</span> fingertip pulse against its start · <span style="color:var(--blue)">━</span> breaths a minute</div>
+      <div style="margin-top:8px"><b>Heart and breath</b> <span id="bodyLock" style="font-variant-numeric:tabular-nums"></span></div>
+    </div>
+    <div class="muted" id="bodyNote" style="min-height:1.2em;margin-top:6px"></div>
+    <div id="bodyRes" style="display:none"></div>
+    <div class="row"><button id="bodyStop">Stop</button><button id="bodyCsv" style="display:none">Save CSV</button><button id="bodyDone" style="display:none">Done</button></div>
+    <div class="muted" id="bodySave"></div>
   </div>
 </div>
 
@@ -284,6 +327,7 @@
 </div>
 
 <script src="pulse_core.js"></script>
+<script src="heart_breath.js"></script>
 <!-- ================= Coach: turns the sonar's view of one person into a breathing guide (no DOM; also run by the Node tests) ================= -->
 <script id="coach">
 const Coach = (() => {
@@ -576,6 +620,9 @@ class Coach {
     // usual calm rate from earlier sessions ({rate}), so a session that starts out of breath (after stairs) is still read against your calm, not its own start
     this.ex = { calmRef: o.calmRef || null, rr: null, vent: null, pushSh: null, high: false, overN: 0, pushN: 0, highN: 0, rem: { smaller: false, release: false, low: false }, spell: null, spells: [], calmRun: 0, lastHot: null };
     this.vr.ex = this.ex.rem;
+    // fair baselines (22 Dec): how your own calm breath usually reads, from earlier sessions ({s, e}: breath surprise and cut-short in-breaths a minute; null until a few are kept)
+    const W0 = o.own || null, sc = (v, k, lo) => W0 && v > 0 ? Math.max(lo, k * v) : lo;   // only ever kinder than the fixed limits: a breath that always varies more (age, habit) isn't read as a restless mind
+    this.fair = { own: W0, sHi: sc(W0 && W0.s, 2.4, 0.25), sMid: sc(W0 && W0.s, 1.3, 0.12), sLo: sc(W0 && W0.s, 0.8, 0.07), eHi: sc(W0 && W0.e, 2.5, 3), eMid: sc(W0 && W0.e, 1.5, 1) };
     this.t0 = null; this.phase = P.OPEN; this.phaseStart = 0; this.phaseTimes = {}; this.openLoop = false;
     this.lockId = null; this.lockK = null; this.lockDist = null; this.state = 'none';
     this.busyS = 0; this.shiftN = 0; this.beepLog = []; this.candLog = []; this.noLockSince = null; this.cands = new Map(); this.chal = new Map(); this.chalGood = {}; this.chalAfter = 0; this.candGood = {}; this.tried = {}; this.lastGood = null; this.probation = null; this.magRef = null; this.goodMags = [];
@@ -1528,7 +1575,8 @@ class Coach {
         else go(P.CLOSE, 'calibration done'); }
       else if (this.phase === P.CLOSE && e >= this.L) { go(P.DONE, 'session complete'); this.summary = this._summary(t); }
     } else switch (this.phase) {
-      case P.OPEN: if (e >= this.openS) { if (this.lockId !== null && this._mlSteady(t)) { this.base = this._makeBaseML(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min by the model (${Math.round(t - this.mlRun.from)} s steady) – the sound now follows your breath`); } else go(P.LISTEN, 'listening to your breathing'); } break;
+      case P.OPEN: if (e >= this.openS) { if (this.gate === 'glow') { go(P.SILENCE, 'afterglow: no guide – it only watches, and helps softly if the calm breaks'); break; }
+        if (this.lockId !== null && this._mlSteady(t)) { this.base = this._makeBaseML(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min by the model (${Math.round(t - this.mlRun.from)} s steady) – the sound now follows your breath`); } else go(P.LISTEN, 'listening to your breathing'); } break;
       case P.LISTEN:
         if (this.lockId !== null && this._steady() && this._agrees()) { this.base = this._makeBase(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min – the sound now follows your breath`); }
         else if (this.lockId !== null && this._mlSteady(t)) { this.base = this._makeBaseML(); go(P.MIRROR, `your pace: ${this.base.rate.toFixed(1)}/min by the model (${Math.round(t - this.mlRun.from)} s steady) – the sound now follows your breath`); }
@@ -1553,7 +1601,9 @@ class Coach {
         break;
       case P.RELEASE: if (this.effortless && this.silenceS > 0 && e < silAt && t - this.phaseStart >= 30 && this.vr.subtleSince !== null && t - this.vr.subtleSince >= 45) { go(P.SILENCE, 'your breath reached the subtle rung – silence now (earned, not timed)'); break; }
         if (e >= silAt || (this.arrivedAt !== null && this.silenceS > 0 && t - this.phaseStart >= this.releaseS)) { if (this.silenceS > 0) go(P.SILENCE, 'silence – the sound almost stops; breathe on your own'); else go(P.CLOSE, 'closing'); } break;
-      case P.SILENCE: if (e >= closeAt) go(P.CLOSE, 'closing'); break;
+      case P.SILENCE: if (e >= closeAt) go(P.CLOSE, 'closing');
+        else if (this.gate === 'glow' && !this.base && this.lockId !== null) { if (this._steady() && this._agrees()) this.base = this._makeBase(); else if (this._mlSteady(t)) this.base = this._makeBaseML(); if (this.base) this.ev(t, `your pace: ${this.base.rate.toFixed(1)}/min`); }
+        break;
       case P.CLOSE: if (e >= this.L) { go(P.DONE, 'session complete'); this.summary = this._summary(t); } break;
     }
     const live = this.livePos(t); let pos = 0.3, swell = 0, src = 'steady';
@@ -1628,7 +1678,7 @@ class Coach {
       for (let i = 4; i < W.length; i++) { const m = med(W.slice(i - 4, i).map(b => b.T)); S.push(Math.abs(W[i].T - m) / m); if (W[i].T < 0.7 * m && W[i].t + W[i].T >= t - 60) early++; }
       const rcv = a => { const m = med(a); return m > 0 ? 1.4826 * med(a.map(v => Math.abs(v - m))) / m : 0; };
       V.s = med(S.slice(-8)); V.e = early * 60 / clamp(t - W[0].t, 30, 60); V.ev = rcv(W.slice(-8).map(b => b.Ti / b.T));
-      V.word = V.s >= 0.25 || V.e >= 3 ? 'scattered' : V.s >= 0.12 || V.e >= 1 ? 'comes and goes' : V.s < 0.07 && V.ev < 0.15 && (stillFor ?? 0) >= 30 ? 'absorbed' : 'steady';
+      const F = this.fair; V.word = V.s >= F.sHi || V.e >= F.eHi ? 'scattered' : V.s >= F.sMid || V.e >= F.eMid ? 'comes and goes' : V.s < F.sLo && V.ev < 0.15 && (stillFor ?? 0) >= 30 ? 'absorbed' : 'steady';
       const K = W.slice(-6).filter(b => b.ck !== null && b.ck !== undefined);
       if (K.length >= 4) { const stuck = K.filter(b => b.ck > 0 || b.fin > 0.5).length / K.length, same = base.depth && this.lockDist && M.baseDist && Math.abs(this.lockDist - M.baseDist) <= 3, dep = same ? med(K.map(b => b.depth)) / base.depth : null;
         V.rung = stuck >= 0.5 ? 'catching' : dep !== null && dep >= 1.3 ? 'coarse' : stuck === 0 && V.s < 0.12 && (dep === null || dep <= 0.85) ? 'subtle' : 'even'; }
@@ -1661,10 +1711,11 @@ class Coach {
       // in the silence (20 Dec, Harshal: yes): the same remedies, but soft, rare and brief – only when a state has lasted (scattered 40 s;
       // drowsy, or a coarse breath for 60 s), for at most 45 s (sooner when the breath has settled), then at least 90 s of plain silence
       const S = V.sil || (V.sil = { on: null, kind: null, restUntil: -1e9, n: 0 });
-      const want = V.scatSince !== null && t - V.scatSince >= 40 ? 'count' : (M.flags || []).includes('drowsy') || (V.coarseSince !== null && t - V.coarseSince >= 60) ? 'lift' : null;
-      const settled = S.kind === 'count' ? V.calmSince !== null && t - V.calmSince >= 20 : V.rung === 'even' || V.rung === 'subtle' || V.rung === 'faded';
-      if (S.on !== null && (t - S.on >= 45 || (t - S.on >= 10 && settled))) { this.ev(t, `silence: the ${S.kind === 'count' ? 'counting ticks stop' : 'brighter floor fades'} after ${Math.round(t - S.on)} s${settled ? ' – the breath settled' : ''}`); S.on = null; S.restUntil = t + 90; }
-      else if (S.on === null && want && t >= S.restUntil) { S.on = t; S.kind = want; S.n++; this.ev(t, want === 'count' ? 'silence: scattered for 40 s – soft ticks count a few breaths (Zhiyi)' : `silence: ${(M.flags || []).includes('drowsy') ? 'drowsy' : 'coarse breath for a minute'} – the faint floor brightens a little (Zhiyi: lift to the nose tip)`); }
+      const glow = this.gate === 'glow';   // afterglow: the calm is already there, so no counting and nothing against dozing – only a warm low sound when the breath has been scattered for 40 s
+      const want = glow ? (V.scatSince !== null && t - V.scatSince >= 40 ? 'warm' : null) : V.scatSince !== null && t - V.scatSince >= 40 ? 'count' : (M.flags || []).includes('drowsy') || (V.coarseSince !== null && t - V.coarseSince >= 60) ? 'lift' : null;
+      const settled = S.kind === 'count' || S.kind === 'warm' ? V.calmSince !== null && t - V.calmSince >= 20 : V.rung === 'even' || V.rung === 'subtle' || V.rung === 'faded';
+      if (S.on !== null && (t - S.on >= 45 || (t - S.on >= 10 && settled))) { this.ev(t, `silence: the ${S.kind === 'warm' ? 'warm low sound fades' : S.kind === 'count' ? 'counting ticks stop' : 'brighter floor fades'} after ${Math.round(t - S.on)} s${settled ? ' – the breath settled' : ''}`); S.on = null; S.restUntil = t + 90; }
+      else if (S.on === null && want && t >= S.restUntil) { S.on = t; S.kind = want; S.n++; this.ev(t, want === 'warm' ? 'afterglow: the calm broke 40 s ago – a warm low sound for up to 45 s' : want === 'count' ? 'silence: scattered for 40 s – soft ticks count a few breaths (Zhiyi)' : `silence: ${(M.flags || []).includes('drowsy') ? 'drowsy' : 'coarse breath for a minute'} – the faint floor brightens a little (Zhiyi: lift to the nose tip)`); }
       V.remedy = S.on !== null ? S.kind : null;
     } else V.remedy = null;
     V.counting = !this.calib && ((this.gate === 'count' && this.phase === P.MIRROR) || V.remedy === 'count');
@@ -1703,9 +1754,21 @@ class Coach {
     const sh = (L, k, w) => L.length ? L.filter(r => r[k] === w).length / L.length : null, words = ['scattered', 'comes and goes', 'steady', 'absorbed'], rungs = ['catching', 'coarse', 'even', 'subtle', 'faded'];
     const side = L => L.length < 20 ? null : { n: L.length, s: med(L.map(r => r.vs)), e: med(L.map(r => r.ve)), ev: med(L.map(r => r.vev)), words: Object.fromEntries(words.map(w => [w, sh(L, 'vw', w)])), rungs: Object.fromEntries(rungs.map(w => [w, sh(L.filter(r => r.rg), 'rg', w)])) };
     const before = side(A), after = side(Z), fadedS = c.log.filter(r => r.e >= e0 && r.rg === 'faded').length;
-    const verdict = !after ? null : after.s < 0.15 && (!before || after.s <= 1.1 * before.s) ? 'settled' : before && after.s >= 1.5 * before.s && after.s >= 0.15 ? 'strained' : 'mixed';
+    const lim = c.fair && c.fair.own && c.fair.own.s > 0 ? Math.max(0.15, 1.5 * c.fair.own.s) : 0.15;   // against your own usual calm, never harsher than 0.15
+    const verdict = !after ? null : after.s < lim && (!before || after.s <= 1.1 * before.s) ? 'settled' : before && after.s >= 1.5 * before.s && after.s >= lim ? 'strained' : 'mixed';
     const R = c.vr.restarts;
     return { at: e0, skip, remS, silRemedies: c.vr.sil ? c.vr.sil.n : 0, gate: c.gate, before, after, verdict, fadedS, softRestarts: R.filter(x => x.rs <= 1.6).length, catchRestarts: R.filter(x => x.rs > 1.6).length, strainAt: c.vr.strainAt !== null ? c.vr.strainAt - c.t0 : null, strainWhy: c.vr.strainWhy };
+  }
+  // Afterglow (22 Dec): just after a warm bath, shower or sauna the calm comes by itself while the body cools (sauna study, n = 93: the heart settles in the half hour after the heat, not during it).
+  // How soon it came (the first 45 s read steady or absorbed), how long it held, how often it broke (20 s in a row read scattered or as coming and going) and how fast it came back; breath rate over the first and last 2 min read.
+  static glowSummary(c) {
+    if (c.gate !== 'glow') return null; const R = c.log.filter(r => r.phase === P.SILENCE), W = R.filter(r => r.vw), o = { watchedS: R.length, readS: W.length, at: null, calmS: 0, longest: 0, breaks: 0, back: null, open: false, warmS: R.filter(r => r.rem === 'warm').length }; if (W.length < 60) return o;
+    let run = 0, bad = 0, on = false, t0 = 0, brokeAt = null, last = null; const backs = [];
+    for (const r of W) { const calm = r.vw === 'steady' || r.vw === 'absorbed'; if (last !== null && r.e - last > 20 && !on) run = 0; last = r.e; if (calm) o.calmS++;
+      if (calm) { run++; bad = 0; } else { bad++; run = 0; }
+      if (!on && run >= 45) { on = true; t0 = r.e - 44; if (o.at === null) o.at = t0 - R[0].e; if (brokeAt !== null) backs.push(t0 - brokeAt); }
+      if (on) { if (bad >= 20) { on = false; o.breaks++; brokeAt = r.e - 19; o.longest = Math.max(o.longest, brokeAt - t0); } else o.longest = Math.max(o.longest, r.e - t0 + 1); } }
+    o.back = backs.length ? med(backs) : null; o.open = on; const Q = R.filter(r => r.mls ? r.ml : r.rn), v = r => r.mls ? r.ml : r.rn; if (Q.length >= 120) { o.rate0 = med(Q.slice(0, 120).map(v)); o.rate1 = med(Q.slice(-120).map(v)); } return o;
   }
   static mindCalm(x, b) {
     const z = -Math.log(b.T / x.T) / 0.25 + (x.exh - b.exh) / 0.08 + (x.pz !== null && b.pz !== null ? (x.pz - b.pz) / 0.4 : 0) - (x.cv - b.cv) / 0.15;
@@ -1871,7 +1934,7 @@ class Coach {
       followedRate: this.bestT ? 60 / this.bestT : null, followedPzf: this.bestPz, followedPzS: this.bestT ? this.bestPz * this.bestT : null, arrivedS: this.arrivedAt !== null ? this.arrivedAt - this.t0 : null };
   }
 }
-return { Coach, P, CFG, pct, med, mlFeatures, mlLoad, mlPredict, mlProbs, phFeatures, phDecode };
+return { Coach, P, CFG, pct, med, mean, mlFeatures, mlLoad, mlPredict, mlProbs, phFeatures, phDecode };
 })();
 if (typeof module !== 'undefined') module.exports = Coach;
 </script>
@@ -2274,7 +2337,8 @@ class Conductor {
     if (this.conv) { rain *= dropped ? 0 : 1 - sstep(this.u, 0.2, 0.6); if (dropped) pad = 0; }
     if (this.song) pad = 0;
     const liftT = ph === 'silence' && st.vr && st.vr.remedy === 'lift' ? 1 : 0; this.silLift = (this.silLift || 0) + (1 - Math.exp(-dt / (liftT ? 4 : 6))) * (liftT - (this.silLift || 0));   // remedy in the silence: the faint floor brightens a little, then fades back
-    if (ph === 'silence') { bed = this.wind ? bed * silF : Math.max(FLOOR, bed * silF); bub *= silF; pad *= silF; drone *= silF; rain = 0; hum = this.wind ? Math.max(1.3 * FLOOR * sw, hum * silF) : 0; solf *= silF; song = 0; bed += 1.2 * FLOOR * this.silLift; cut = Math.max(cut, 500) * (1 + 0.8 * this.silLift); if (this.wind) hum += FLOOR * this.silLift; }   // converge and your song: the faint floor that stays is the hum, still rising and falling with your breath
+    const warmT = ph === 'silence' && st.vr && st.vr.remedy === 'warm' ? 1 : 0; this.silWarm = (this.silWarm || 0) + (1 - Math.exp(-dt / 6)) * (warmT - (this.silWarm || 0));   // afterglow: the warm low pad comes and goes over ~10 s
+    if (ph === 'silence') { bed = this.wind ? bed * silF : Math.max(FLOOR, bed * silF); bub *= silF; pad *= silF; drone *= silF; rain = 0; hum = this.wind ? Math.max(1.3 * FLOOR * sw, hum * silF) : 0; solf *= silF; song = 0; bed += 1.2 * FLOOR * this.silLift; if (this.silWarm > 0.003) { pad = Math.max(pad, 0.3 * this.silWarm); padCut = 260; } cut = Math.max(cut, 500) * (1 + 0.8 * this.silLift); if (this.wind) hum += FLOOR * this.silLift; }   // converge and your song: the faint floor that stays is the hum, still rising and falling with your breath
     if (ph === 'closing') { const c = clamp((t - this.closeStart) / (0.6 * coach.closeS), 0, 1), out = clamp((coach.L - e) / 8, 0, 1); bed = (FLOOR + 0.07 * c) * out; cut = 500 + 700 * c; bub = this.water ? 0.15 * c * out : 0; pad = 0; drone = 0; rain = 0;
       if (this.wind) { hum = (1.3 * FLOOR + 0.07 * c) * out; humCut = this.song ? 2000 : 450; solf = this.conv ? 0.3 * hum : 0; bed = 0; bub = 0; } song = 0; }
     if (ph === 'done') { bed = bub = pad = drone = rain = hum = solf = song = 0; }
@@ -2985,18 +3049,23 @@ if (TEST_RHYTHM) {
 // tabs (15 Dec): Guided session | Monitor · no guide. The monitor hides everything about the guide and its sound; ?test=monitor opens it.
 const MON_HIDE = () => [$('bed').closest('.row'), $('songRow'), $('target').closest('.row'), $('showLive').closest('label'), $('pondOn').closest('label'), $('tinnOn').closest('label'),
   $('roughRate').closest('label'), $('only').closest('details'), $('pulseOpt'), $('hold'), $('calPace').closest('label'), $('calHold'), $('calNote'), $('rhLink'), $('tinnLink'), $('heartLink'), $('howDetails'), $('followNote')];
-function setTab(mon) {
-  for (const el of MON_HIDE()) if (el) el.style.display = mon ? 'none' : '';
-  if (!mon) songRowShow();
-  $('monitorBox').style.display = mon ? '' : 'none'; $('tabGuided').classList.toggle('on', !mon); $('tabMon').classList.toggle('on', mon);
-  document.querySelector('h1').textContent = document.title = mon ? 'Breath monitor' : 'Breathe with sound';
-  try { localStorage.setItem('breathe.tab', mon ? 'monitor' : 'guided'); } catch (e) { }
+const BODY_HIDE = () => [...document.querySelectorAll('#setup > .box'), $('viewLink')];   // the two boxes about the sonar and its settings: not for the fingertip reading
+function setTab(which) {   // 'guided' | 'monitor' | 'body' (22 Dec: Heart and breath)
+  const mon = which === 'monitor', body = which === 'body';
+  for (const el of MON_HIDE()) if (el) el.style.display = mon || body ? 'none' : '';
+  for (const el of BODY_HIDE()) if (el && el !== $('pulseOpt')) el.style.display = body ? 'none' : '';
+  if (which === 'guided') songRowShow();
+  $('monitorBox').style.display = mon ? '' : 'none'; $('bodyBox').style.display = body ? '' : 'none';
+  $('tabGuided').classList.toggle('on', which === 'guided'); $('tabMon').classList.toggle('on', mon); $('tabBody').classList.toggle('on', body);
+  document.querySelector('h1').textContent = document.title = mon ? 'Breath monitor' : body ? 'Heart and breath' : 'Breathe with sound'; if (body) bodySoFar();
+  try { localStorage.setItem('breathe.tab', which); } catch (e) { }
 }
 if (TEST_RHYTHM) $('tabs').style.display = 'none';
 else {
-  $('tabGuided').onclick = () => setTab(false); $('tabMon').onclick = () => setTab(true);
+  $('tabGuided').onclick = () => setTab('guided'); $('tabMon').onclick = () => setTab('monitor'); $('tabBody').onclick = () => setTab('body');
   let t0 = null; try { t0 = localStorage.getItem('breathe.tab'); } catch (e) { }
-  if (new URLSearchParams(location.search).get('test') === 'monitor' || t0 === 'monitor') setTab(true);
+  const q = new URLSearchParams(location.search).get('test');
+  setTimeout(() => { if (q === 'monitor' || q === 'body') setTab(q); else if (t0 === 'monitor' || t0 === 'body') setTab(t0); }, 0);   // after the rest of the page has loaded
 }
 try { const v = localStorage.getItem('breathe.monLen'); if (v && [...$('monLen').options].some(o => o.value === v)) $('monLen').value = v; } catch (e) { }
 $('monLen').addEventListener('change', () => { try { localStorage.setItem('breathe.monLen', $('monLen').value); } catch (e) { } });
@@ -3025,12 +3094,12 @@ function pickGate() {
   if (Math.random() < 0.25) { const o = GATES.filter(g => g !== best); return { gate: o[Math.floor(Math.random() * o.length)], why: 'tried again now and then' }; }
   return { gate: best, why: `most settled after it so far (${GATES.map(g => `${g} ${mean(g).toFixed(2)}`).join(', ')})` };
 }
-function saveGate(rt) { if (!rt || !rt.after || !rt.gate || CALIB || RHYTHM || MONITOR) return; try { const S = gateStats(), g = S[rt.gate] || { n: 0, sum: 0 }; g.n++; g.sum += rt.after.s; S[rt.gate] = g; localStorage.setItem('breathe.gates', JSON.stringify(S)); } catch (e) { } }
+function saveGate(rt) { if (!rt || !rt.after || !rt.gate || rt.gate === 'glow' || CALIB || RHYTHM || MONITOR) return; try { const S = gateStats(), g = S[rt.gate] || { n: 0, sum: 0 }; g.n++; g.sum += rt.after.s; S[rt.gate] = g; localStorage.setItem('breathe.gates', JSON.stringify(S)); } catch (e) { } }
 let GATE = { gate: 'guide', why: '' };
 function lastProgress() { try { const v = JSON.parse(localStorage.getItem('breathe.progress') || 'null'); return v && v.rate > 2 && v.rate < 30 ? v : null; } catch (e) { return null; } }
 function saveProgress(s) { if (CALIB || !s || !s.followedRate) return; try { localStorage.setItem('breathe.progress', JSON.stringify({ rate: +s.followedRate.toFixed(2), pzf: +(s.followedPzf || 0).toFixed(3), at: new Date().toISOString() })); } catch (e) { } }
 function roughRate() { const v = +$('roughRate').value; return $('roughRate').value !== '' && v >= 3 && v <= 42 ? v : null; }   // the rate the user typed, or null
-function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; $('pulse').style.display = 'none'; }
+function showSetup() { $('setup').style.display = ''; $('session').style.display = 'none'; $('summary').style.display = 'none'; $('pulse').style.display = 'none'; $('body').style.display = 'none'; }
 const therapyVol = () => 0.26 * Math.pow($('vol').value / 100, 2) * volScale * (performance.now() < duckUntil ? 0.35 : 1);   // quieter while a prompt is spoken   // with the beep (0.62) the speaker stays below full scale
 // ---- Ringing in the ears (tinnitus), test option: relief inside the session; pitch and loudness learned from breathing alone, no questions ----
 // The soft layer: a 40 Hz pulsing tone (or broad hiss) at the pitch being tried, under the guide (Reavis 2012: pulsing tones near the ringing's pitch,
@@ -3389,21 +3458,22 @@ let CALIB = false, RHYTHM = false, MONITOR = false, mon = null, calCue = { ph: n
 async function start(calib = false, plan = null, opts = {}) {
   CALIB = calib; MONITOR = !!opts.monitor; RHYTHM = !!plan && !MONITOR; mon = null; calCue = { ph: null, idx: -1, said: -2 }; tel = null; if (plan) CAL_PLAN = plan; else if (CALIB) calPaceChanged();
   $('err').textContent = '';
-  if (!calib && !plan && $('bed').value === 'song' && !Song.info) { $('err').textContent = Song.busy ? 'Your song is still getting ready – a moment.' : 'Pick your song first (under Sound).'; return; }
+  if (!calib && !plan && $('bed').value === 'song' && !Song.info && $('gate').value !== 'glow') { $('err').textContent = Song.busy ? 'Your song is still getting ready – a moment.' : 'Pick your song first (under Sound).'; return; }
   await loadEngine();
   const [f0, f1] = $('band').value.split(',').map(Number);
   if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
   const mode = $('sonarMode').value, len = CALIB ? CAL_PLAN.reduce((a, q) => a + q.s, 0) : +$('len').value; CONTACT = mode === 'contact'; lastClock = 0;
-  const bedSel = $('bed').value === 'song' && (CALIB || RHYTHM || !Song.info) ? 'auto' : $('bed').value, si = bedSel === 'song' ? Song.info : null;
+  const bedSel = $('gate').value === 'glow' && !CALIB && !RHYTHM && !MONITOR && $('only').value !== 'classic' ? 'nature' : $('bed').value === 'song' && (CALIB || RHYTHM || !Song.info) ? 'auto' : $('bed').value, si = bedSel === 'song' ? Song.info : null;
   // breath and mind (test): the practice (gate), the effortless guide and Zhiyi's remedies – off for tests, the monitor and 'Classic guide only';
   // the guide gate when the ringing-in-the-ears test runs (it is built around the guide's phases)
-  const plain = CALIB || RHYTHM || MONITOR || $('only').value === 'classic'; GATE = plain ? { gate: 'guide', why: 'test' } : $('tinnOn').checked ? { gate: 'guide', why: 'ringing test' } : pickGate();
-  const chantN = !plain && $('chantOn').checked ? (len >= 480 ? 5 : len >= 300 ? 3 : 0) : 0, chant = chantN > 0;   // the chant ending needs time: 3 tones in a 5 min session, none in 3 min
+  const plain = CALIB || RHYTHM || MONITOR || $('only').value === 'classic'; GATE = plain ? { gate: 'guide', why: 'test' } : $('gate').value === 'glow' ? { gate: 'glow', why: 'chosen' } : $('tinnOn').checked ? { gate: 'guide', why: 'ringing test' } : pickGate();
+  const GLOW = GATE.gate === 'glow';   // afterglow: a bell to start, then only the faint floor – no Oms, music, birds, body tour, chant or test tones
+  const chantN = !plain && !GLOW && $('chantOn').checked ? (len >= 480 ? 5 : len >= 300 ? 3 : 0) : 0, chant = chantN > 0;   // the chant ending needs time: 3 tones in a 5 min session, none in 3 min
   // short sessions (3 and 5 min): every part shorter, in the same order – 3 min: opening 20 s, your own breathing ~30 s, guide ~30 s, release 20 s,
   // silence 35 s, closing 25 s; 5 min: 30 / 40 / ~80 / 40 / 60 / 50 (with the chant)
   const shortOpts = CALIB || len > 300 ? {} : len <= 180 ? { openS: 20, mirrorS: 30, releaseS: 20, silenceS: 35, closeS: 25, listenMaxS: 60 } : { openS: 30, mirrorS: 40, releaseS: 40, silenceS: 60, closeS: chant ? 50 : 35, listenMaxS: 90 };
-  cond = new Conductor.Conductor({ bed: bedSel, only: CALIB ? 'classic' : $('only').value, seed: (Date.now() & 0xffff) + 1, songF: si ? si.f : undefined, songMinor: si ? si.mode === 'minor' : false, chant, chantN });   // calibration: just the bed and the guide
-  const coachOpts = { silenceS: cond.on.silence ? undefined : 0, braceHold: cond.on.brace, ...(CALIB ? { calib: CAL_PLAN, openS: 0, closeS: 0 } : { prev: lastProgress() }), ...(plain ? {} : { gate: GATE.gate, effortless: true, remedies: true, calmRef: exertCalmRef(), ...(chant && len >= 480 ? { closeS: 75 } : {}) }), ...shortOpts };
+  cond = new Conductor.Conductor({ bed: bedSel, only: CALIB ? 'classic' : GLOW ? 'silence' : $('only').value, seed: (Date.now() & 0xffff) + 1, songF: si ? si.f : undefined, songMinor: si ? si.mode === 'minor' : false, chant, chantN });   // calibration: just the bed and the guide
+  const coachOpts = { silenceS: cond.on.silence ? undefined : 0, braceHold: cond.on.brace, ...(CALIB ? { calib: CAL_PLAN, openS: 0, closeS: 0 } : { prev: lastProgress() }), ...(plain ? {} : { gate: GATE.gate, effortless: true, remedies: true, calmRef: GLOW ? null : exertCalmRef(), own: ownCalm(), ...(chant && len >= 480 ? { closeS: 75 } : {}) }), ...shortOpts, ...(GLOW ? { openS: 15, closeS: 25, silenceS: len - 40 } : {}) };
   if (shortOpts.silenceS !== undefined && !cond.on.silence) coachOpts.silenceS = 0;   // tests: no opening, measuring from the first second
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: NATIVE || CONTACT ? 'playback' : 'interactive' });
   if (!NATIVE && !CONTACT) stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
@@ -3483,10 +3553,11 @@ async function start(calib = false, plan = null, opts = {}) {
   omGain = ctx.createGain();
   // tests: only the pace's tap and bell (guided steps), straight to the limiter at the set volume – the rest of the sound is off
   if (CALIB) { omGain.gain.value = 0.75 * therapyVol(); omGain.connect(lim); } else { omGain.gain.value = 0.75; omGain.connect(master); }
-  if (!CALIB && $('tinnOn').checked) Tinn.begin(ctx, outVol); else Tinn.off();   // ringing in the ears (test): its own path, past the 7 kHz filters
+  if (!CALIB && !GLOW && $('tinnOn').checked) Tinn.begin(ctx, outVol); else Tinn.off();   // ringing in the ears (test): its own path, past the 7 kHz filters
   // opening: three Oms and a bell (sessions only)
   const t0 = ctx.currentTime + 1; startT = t0;
-  if (!CALIB) { for (let i = 0; i < 3; i++) Sound.om(ctx, omGain, t0 + 11.5 * i, 9.5, cond.song ? cond.songBase : undefined); Sound.bell(ctx, omGain, t0 + 34.5, cond.song ? 2 * cond.songBase : undefined); }   // your song: the Oms on its home note
+  if (GLOW) Sound.bell(ctx, omGain, t0 + 2);
+  else if (!CALIB) { for (let i = 0; i < 3; i++) Sound.om(ctx, omGain, t0 + 11.5 * i, 9.5, cond.song ? cond.songBase : undefined); Sound.bell(ctx, omGain, t0 + 34.5, cond.song ? 2 * cond.songBase : undefined); }   // your song: the Oms on its home note
   volScale = 1; micHot = 0; promptLog = []; promptLast = {}; promptN = {}; duckUntil = 0; deafSince = null; quietSince = null; noBreathSince = null; $('prompt').textContent = ''; audioInfo0 = nativeAudioInfo();
   running = true; wake();
   $('setup').style.display = 'none'; $('summary').style.display = 'none'; $('session').style.display = 'block'; $('dbg').style.display = $('showDbg').checked ? 'block' : 'none';
@@ -3595,26 +3666,49 @@ const PHASE_TEXT = { opening: 'Opening', listening: 'Listening to your breath', 
 // Mind view: the breath read (Hemachandra's four states), Zhiyi's four breaths, the remedy now and the practice – nothing else
 let MINDVIEW = false;
 const MIND_RUNG = { catching: 'Breath catching', coarse: 'Breath coarse', even: 'Breath even', subtle: 'Breath subtle', faded: 'Breath faded – arrived' };
-const MIND_REM = { count: 'Soft ticks are counting your breaths, one to ten', lift: 'The sound brightens a little (drowsy)', quiet: 'The sound goes quieter (tense)' };
+const MIND_REM = { warm: 'A warm low sound helps the calm come back', count: 'Soft ticks are counting your breaths, one to ten', lift: 'The sound brightens a little (drowsy)', quiet: 'The sound goes quieter (tense)' };
 const MIND_EX = { smaller: 'Over-breathing – smaller, quieter breaths', release: 'Pushing breath – the sound falls away on each breath-out', low: 'Breath riding high – a warm low sound settles it' };
 function mindView(st) {
   const V = st.vr || {}, M = st.mind || {}, cap = w => w ? w[0].toUpperCase() + w.slice(1) : '';
   $('mindWord').textContent = V.word ? cap(V.word) : M.base ? 'Reading…' : 'Learning your breath…';
   $('mindRung').textContent = V.rung ? MIND_RUNG[V.rung] || V.rung : '';
   const X = V.ex || {}, clk = coach && coach.ex && coach.ex.spell ? `Recovery clock ${fmt(coach.lastTickT - coach.ex.spell.t0)}` : '';
-  $('mindNote').textContent = [V.remedy ? MIND_REM[V.remedy] : '', ...['smaller', 'release', 'low'].filter(k => X[k]).map(k => MIND_EX[k]), clk, coach ? `Practice: ${{ guide: 'Guide', count: 'Count', follow: 'Follow', stop: 'Stop', hum: 'Hum' }[coach.gate] || coach.gate}` : ''].filter(Boolean).join(' · ');
+  $('mindNote').textContent = [V.remedy ? MIND_REM[V.remedy] : '', ...['smaller', 'release', 'low'].filter(k => X[k]).map(k => MIND_EX[k]), clk, coach ? `Practice: ${{ guide: 'Guide', count: 'Count', follow: 'Follow', stop: 'Stop', hum: 'Hum', glow: 'Afterglow' }[coach.gate] || coach.gate}` : ''].filter(Boolean).join(' · ');
 }
 // exertion and anger (20 Dec): the recovery clock is the tinnitus score – how long from a heated spell (over-breathing or a pushing breath) back to
 // your calm breath; your usual calm rate and past clocks are kept on the phone (localStorage breathe.exert), nothing is asked
 function exertStore() { try { return JSON.parse(localStorage.getItem('breathe.exert') || '{}') || {}; } catch (e) { return {}; } }
-function exertCalmRef() { const S = exertStore(); return S.calm && S.calm.length >= 2 ? { rate: Coach.med(S.calm) } : null; }
+// Fair baselines (22 Dec): your own usual calm, from the calmest half of your unguided breathing in each session (localStorage breathe.calm: rate, breath surprise, cut-short in-breaths).
+// It leans on the last week or so (weight halves every 7 days), so a slow drift – a cycle's second half with its slightly faster breath, a season, age – moves the measure with you; it can't
+// stray more than 15% from your last 4 months, so weeks of strain don't become 'normal'. Nothing is asked. Used by the over-breathing meter (rate) and the breath read (how even is even for you).
+const DAY = 864e5;
+function calmStore() { try { const v = JSON.parse(localStorage.getItem('breathe.calm') || '[]'); return Array.isArray(v) ? v.filter(q => q && q.at && q.rate > 3 && q.rate < 40) : []; } catch (e) { return []; } }
+function wPct(L, k, q, now) { const A = L.filter(x => x[k] > 0).map(x => [x[k], Math.pow(0.5, Math.max(0, now - x.at) / (7 * DAY))]).sort((a, b) => a[0] - b[0]), W = A.reduce((s, x) => s + x[1], 0); if (!A.length) return null; let s = 0; for (const x of A) { s += x[1]; if (s >= q * W) return x[0]; } return A[A.length - 1][0]; }
+function fairCalm(L = calmStore(), now = Date.now()) {
+  const R = L.filter(q => now - q.at < 120 * DAY && now >= q.at - DAY); if (R.length < 3) return { n: R.length, rate: null };
+  const long = Coach.med(R.map(q => q.rate)), lim = v => Math.max(0.85 * long, Math.min(1.15 * long, v)), was = R.filter(q => now - q.at > 21 * DAY && now - q.at < 50 * DAY), rate = lim(wPct(R, 'rate', 0.5, now));
+  return { n: R.length, rate, lo: Math.min(rate, wPct(R, 'rate', 0.2, now)), hi: Math.max(rate, wPct(R, 'rate', 0.8, now)), long, s: wPct(R, 's', 0.5, now), e: wPct(R, 'e', 0.5, now), drift: was.length >= 2 ? rate - Coach.med(was.map(q => q.rate)) : null };
+}
+function exertCalmRef() { const F = fairCalm(); if (F.rate) return { rate: F.rate }; const S = exertStore(); return S.calm && S.calm.length >= 2 ? { rate: Coach.med(S.calm) } : null; }
+function ownCalm() { const F = fairCalm(); return F.rate && F.s ? { s: +F.s.toFixed(3), e: F.e ? +F.e.toFixed(2) : 0 } : null; }
+function calmOf(c) {   // this session's calm: unguided seconds outside a heated spell, the half with the most even breath
+  if (!c || !c.log || c.gate === 'glow') return null; const L = c.log.filter(r => r.vs !== null && r.vs !== undefined && r.rate && !r.xo && !r.xpu && r.xclk === null && (r.phase === 'mirroring' || r.phase === 'silence' || r.phase === 'listening')); if (L.length < 60) return null;
+  const m = Coach.med(L.map(r => r.vs)), H = L.filter(r => r.vs <= m); return { rate: +Coach.med(H.map(r => r.rate)).toFixed(2), s: +Coach.med(H.map(r => r.vs)).toFixed(3), e: +Coach.mean(H.map(r => r.ve)).toFixed(2), n: L.length };
+}
+function calmRow(c) {   // the end-screen row; read before this session is added
+  if (c._calmRow) return c._calmRow; const q = calmOf(c), F = fairCalm(); if (!q) return [];
+  const usual = F.rate ? `your usual lately ${F.rate.toFixed(1)} (${F.lo.toFixed(1)}–${F.hi.toFixed(1)}, ${F.n} sessions)` : `learning your usual: ${Math.min(3, F.n + 1)} of 3 sessions`, off = F.rate ? q.rate / F.rate : null;
+  const word = off === null ? '' : off > 1.1 ? ' – faster than your own calm today' : off < 0.9 ? ' – slower than your own calm today' : ' – your own calm';
+  return c._calmRow = [['Your own calm (test)', `${q.rate.toFixed(1)} breaths a minute when calmest · ${usual}${word}${F.drift !== null && F.drift !== undefined && Math.abs(F.drift) >= 0.3 ? ` · your usual has moved ${F.drift > 0 ? '+' : '−'}${Math.abs(F.drift).toFixed(1)} over the last month, and the measure moved with it` : ''}`]];
+}
+function saveCalm(c) { if (!c || CALIB || RHYTHM || MONITOR) return; const q = calmOf(c); if (!q) return; try { localStorage.setItem('breathe.calm', JSON.stringify([...calmStore(), { at: Date.now(), ...q }].slice(-150))); } catch (e) { } }
 function saveExert(c) {
   if (!c || CALIB || RHYTHM || MONITOR || !c.ex) return;
   try { const S = exertStore(), x = Coach.Coach.exertSummary(c);
     // your calm rate this session: seconds read steady or absorbed, no heated spell running, not guided (your own pace)
     const C = c.log.filter(r => (r.vw === 'steady' || r.vw === 'absorbed') && !r.xo && !r.xpu && r.xclk === null && (r.phase === 'mirroring' || r.phase === 'silence' || r.phase === 'listening') && r.rate);
-    if (C.length >= 60) { S.calm = [...(S.calm || []), +Coach.med(C.map(r => r.rate)).toFixed(2)].slice(-20); }
-    if (x && x.spells.length) S.clocks = [...(S.clocks || []), ...x.spells.map(s => ({ s: Math.round(s.settleS), at: new Date().toISOString().slice(0, 10) }))].slice(-30);
+    if (C.length >= 60 && c.gate !== 'glow') { S.calm = [...(S.calm || []), +Coach.med(C.map(r => r.rate)).toFixed(2)].slice(-20); }
+    if (x && x.spells.length && c.gate !== 'glow') S.clocks = [...(S.clocks || []), ...x.spells.map(s => ({ s: Math.round(s.settleS), at: new Date().toISOString().slice(0, 10) }))].slice(-30);
     localStorage.setItem('breathe.exert', JSON.stringify(S)); } catch (e) { }
 }
 function exertRows(c) {
@@ -3629,17 +3723,18 @@ function exertRows(c) {
 // the end screen in Mind view: how the breath read and the four breaths went over the session, the remedies used, and the release test
 function mindRows(c) {
   const L = c.log, W = L.filter(r => r.vw), G = L.filter(r => r.rg), sh = (A, k, w) => A.length ? A.filter(r => r[k] === w).length / A.length : 0, pc = v => Math.round(100 * v) + '%';
-  const words = ['absorbed', 'steady', 'comes and goes', 'scattered'], rungs = ['faded', 'subtle', 'even', 'coarse', 'catching'], rem = { count: 0, lift: 0, quiet: 0 }; for (const r of L) if (r.rem) rem[r.rem]++;
+  const words = ['absorbed', 'steady', 'comes and goes', 'scattered'], rungs = ['faded', 'subtle', 'even', 'coarse', 'catching'], rem = { count: 0, lift: 0, quiet: 0, warm: 0 }; for (const r of L) if (r.rem) rem[r.rem]++;
   const top = W.length ? words.slice().sort((a, b) => sh(W, 'vw', b) - sh(W, 'vw', a))[0] : null;
   const rows = [];
   rows.push(['Breath read', W.length ? words.map(w => `${w} ${pc(sh(W, 'vw', w))}`).join(' · ') + ` (of ${fmt(W.length)} read)` : 'not read – too few clear breaths']);
   if (G.length) rows.push(['Four breaths', rungs.map(w => `${w} ${pc(sh(G, 'rg', w))}`).join(' · ')]);
   rows.push(...exertRows(c));
-  rows.push(['Remedies', rem.count + rem.lift + rem.quiet ? [rem.count ? `counting ticks ${fmt(rem.count)}` : '', rem.lift ? `brighter (drowsy) ${fmt(rem.lift)}` : '', rem.quiet ? `quieter (tense) ${fmt(rem.quiet)}` : ''].filter(Boolean).join(' · ') : 'none needed']);
+  rows.push(['Remedies', rem.count + rem.lift + rem.quiet + rem.warm ? [rem.warm ? `warm low sound ${fmt(rem.warm)}` : '', rem.count ? `counting ticks ${fmt(rem.count)}` : '', rem.lift ? `brighter (drowsy) ${fmt(rem.lift)}` : '', rem.quiet ? `quieter (tense) ${fmt(rem.quiet)}` : ''].filter(Boolean).join(' · ') : 'none needed']);
   return { rows, top };
 }
 function phaseText(st) {
   const V = st.vr || {};
+  if (coach && coach.gate === 'glow' && (st.phase === 'opening' || st.phase === 'silence')) return 'Afterglow · nothing to follow, just rest';
   if (st.phase === 'mirroring' && coach && coach.gate === 'count') return 'Count each breath with the tick – one to ten';
   if (st.phase === 'mirroring' && coach && coach.gate === 'stop') return 'Rest – the sound will go quiet';
   if (st.phase === 'mirroring' && coach && coach.gate === 'hum') return 'Hum softly as you breathe out – let the hum carry the breath-out';
@@ -3685,7 +3780,7 @@ function step() {
     if (Math.floor(e) % 30 === 0 && Math.floor(e) !== sv.logged) { sv.logged = Math.floor(e); cev(tS, `song: u ${cond.u.toFixed(2)}, tempo ×${a.rate.toFixed(2)}${a.beats ? ` (${a.beats} beats a breath)` : ''}, drums ${Math.round(100 * a.hits)}%, wash ${Math.round(100 * a.wash)}%, low-pass ${Math.round(a.cut)} Hz`); }
   }
   if (humV) { humV.g.gain.setTargetAtTime(0.55 * lv.hum, now, 0.3); humV.lp.frequency.setTargetAtTime(lv.humCut, now, 0.5); humV.sg.gain.setTargetAtTime(0.07 * lv.solf, now, 0.5); humV.setDet(lv.humDet, now); }
-  for (const c of cues) playCue(c, Math.max(now + 0.03, c.at + aOff));
+  for (const c of cues) if (!(c.type === 'om' && coach.gate === 'glow')) playCue(c, Math.max(now + 0.03, c.at + aOff));   // afterglow ends with the bell alone
   Tinn.step(st, tS, now);
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
   // (in the app with the speaker held at full, the app steps the beeps down itself instead)
@@ -4094,18 +4189,20 @@ function showSummary(s, early) {
     const F = coach.log.filter(r => r.flame !== null && r.flame !== undefined).map(r => r.flame), Z = coach.allBreaths.filter(b => !b.half && b.pz !== undefined).map(b => b.pz), dS = coach.log.filter(r => r.vik).length;
     if (F.length) rows.push(['Flame (test)', `typical ${Coach.med(F).toFixed(2)} · best ${Math.max(...F).toFixed(2)} (0–1: still body, even breath) · distracted ${dS ? `${dS} s` : 'never'}${Z.length ? ` · pause after breathing out ${Coach.med(Z).toFixed(1)} s` : ''}`]);
   }
-  if (coach && !CALIB && !RHYTHM && !MONITOR) { const r = Coach.Coach.releaseTest(coach); saveGate(r);
+  if (coach && coach.gate === 'glow') { const g = Coach.Coach.glowSummary(coach);
+    rows.push(['Practice', 'Afterglow']); rows.push(['Afterglow (test)', g.readS < 60 ? `not scored: only ${fmt(g.readS)} of clear breathing read` : `${g.at === null ? 'no steady calm for 45 s in a row this time' : `the calm came after ${fmt(g.at)} and held ${fmt(g.longest)} at its longest${g.breaks ? ` · it broke ${g.breaks}×${g.back !== null ? `, back after ${fmt(g.back)}` : ''}` : ' · it never broke'}`} · steady or absorbed ${Math.round(100 * g.calmS / g.readS)}% of the ${fmt(g.readS)} read${g.rate0 && g.rate1 ? ` · breath ${g.rate0.toFixed(1)} → ${g.rate1.toFixed(1)} /min from the first to the last 2 min` : ''}${g.warmS ? ` · warm low sound ${fmt(g.warmS)}` : ''}`]); }
+  else if (coach && !CALIB && !RHYTHM && !MONITOR) { const r = Coach.Coach.releaseTest(coach); saveGate(r);
     const pc = v => v === null || v === undefined ? '–' : Math.round(100 * v) + '%', side = x => `breath surprise ${x.s.toFixed(2)}${x.e ? ` · ${x.e.toFixed(1)} cut-short in-breaths a minute` : ''} · steady or absorbed ${pc((x.words.steady || 0) + (x.words.absorbed || 0))} · subtle ${pc((x.rungs.subtle || 0) + (x.rungs.faded || 0))}`;
-    rows.push(['Practice', `${{ guide: 'Guide', count: 'Count', follow: 'Follow', stop: 'Stop', hum: 'Hum' }[coach.gate] || coach.gate}${GATE.why && GATE.why !== 'chosen' ? ` (${GATE.why})` : ''}`]);
+    rows.push(['Practice', `${{ guide: 'Guide', count: 'Count', follow: 'Follow', stop: 'Stop', hum: 'Hum', glow: 'Afterglow' }[coach.gate] || coach.gate}${GATE.why && GATE.why !== 'chosen' ? ` (${GATE.why})` : ''}`]);
     if (!r || !r.before || !r.after) rows.push(['Release test (test)', `${coach.L <= 300 ? 'this session was too short to score it' : 'not scored'}: it needs about 20 s of breaths read in the 2 min before the ${coach.gate === 'guide' ? 'guide' : 'practice'} let go and 20 s after${r ? ` (read: ${r.before ? r.before.n : 0} s before, ${r.after ? r.after.n : 0} s after)` : ''}`]);
     if (r && r.before && r.after) rows.push(['Release test (test)', `${r.verdict ? r.verdict + ': ' : ''}${r.before ? 'before it let go ' + side(r.before) : 'too few breaths read before it let go'} → ${r.after ? `after (from ${Math.round(r.skip)} s past the let-go until the closing${r.remS ? `, leaving out ${fmt(r.remS)} around remedies` : ''}) ` + side(r.after) : 'too few breaths read after'}${r.silRemedies ? ` · remedies in the silence ${r.silRemedies}×` : ''}${r.fadedS ? ` · breath faded (arrival) ${fmt(r.fadedS)}` : ''}${r.softRestarts + r.catchRestarts ? ` · after long pauses the breath restarted softly ${r.softRestarts}×, with a catch ${r.catchRestarts}×` : ''}${r.strainAt !== null ? ` · the guide stepped back at ${fmt(r.strainAt)} (${r.strainWhy})` : ''} (calm judged in the minutes after the practice, from how foreseeable your breath is)`]); }
   if (coach) { const m = Coach.Coach.mindSummary(coach); if (m) rows.push(['Mind (test)', `${m.first !== null && m.last !== null ? `calm ${m.first.toFixed(2)} at the start → ${m.last.toFixed(2)} at the end · ` : ''}settled ${pctTxt(m.settled)} · stirred ${pctTxt(m.stirred)} of the time read${m.checked ? ` · sigh resets ${m.resets} of ${m.checked}` : ''}${m.focusS ? ` · steady focus ${fmt(m.focusS)}` : ''}${m.drowsyS ? ` · drowsy ${fmt(m.drowsyS)}` : ''} (from breath alone, against your own first clear breaths)`]); }
-  if (coach && !CALIB && !RHYTHM && !MONITOR) { rows.push(...exertRows(coach)); saveExert(coach); }
+  if (coach && !CALIB && !RHYTHM && !MONITOR) { rows.push(...exertRows(coach)); rows.push(...calmRow(coach)); saveExert(coach); saveCalm(coach); }
   if (!CALIB) rows.push(...Tinn.rows());
   const cs = cond ? cond.summary() : null;
   if (cs && !RHYTHM && !MONITOR) rows.push(['Sound', [cs.phrase ? `${cs.phrase} flute phrases` : '', cs.bird ? `${cs.bird} birds` : '', cs.tour ? `body tour ${cs.tourDone ? 'complete' : cs.tour + '/8'}` : '', cs.rockSettleS ? `rocking came to rest after ${cs.rockSettleS.toFixed(0)} s` : '', cs.growth ? `warmth ${pctTxt(cs.growth)}` : ''].filter(Boolean).join(' · ') || '–']);
   if (MINDVIEW && coach) {   // Mind view: only the mind results, the rest stays in the CSV
-    const mv = mindRows(coach), keep = rows.filter(r => r[0] === 'Practice' || r[0].startsWith('Release test') || r[0] === 'Mind (test)'), rt = Coach.Coach.releaseTest(coach);
+    const mv = mindRows(coach), keep = rows.filter(r => r[0] === 'Practice' || r[0] === 'Your own calm (test)' || r[0].startsWith('Afterglow') || r[0].startsWith('Release test') || r[0] === 'Mind (test)'), rt = coach.gate === 'glow' ? null : Coach.Coach.releaseTest(coach);
     const headM = mv.top ? `Mostly ${mv.top}${rt && rt.verdict ? ` · ${rt.verdict} after it let go` : ''}` : 'Too few clear breaths to read the mind';
     $('sumBox').innerHTML = `<div class="muted">${early ? 'Stopped early' : 'Session complete'} · ${s.minutes.toFixed(1)} min · your mind, read from your breath</div><div class="big">${headM}</div><table>${[...mv.rows, ...keep].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><div class="muted" style="margin-top:6px">Sit for a moment, then rise slowly.</div>`;
     $('sumRateBox').style.display = 'none'; $('events').textContent = coach.events.map(x => `${fmt(x.e)}  ${x.text}`).join('\n'); renderPulseSum(); return;
@@ -4135,8 +4232,8 @@ $('pulseLight').addEventListener('change', () => { try { localStorage.setItem('b
 function pulseLight(run, on, why) {
   if (!run.setLight || run.light === on) return;
   try { run.setLight(on); } catch (e) { return; }
-  run.light = on; run.P = new PulseCore.Pulse({ seconds: 40, settle: 4 }); run.darkSince = run.readSince = null;
-  if (why) $('pulseNote').textContent = why;
+  run.light = on; run.P = new PulseCore.Pulse({ seconds: run.secs || 40, settle: 4 }); run.darkSince = run.readSince = null; if (run.onReset) run.onReset();
+  if (why) (run.note || $('pulseNote')).textContent = why;
 }
 async function withPulse(go) {
   pulseRes = { before: null, after: null };
@@ -4159,6 +4256,13 @@ function pulseCheck(which) {
     run.tick = setInterval(() => pulseTick(run), 200);
   }).then(r => r === undefined ? pulseCheck(which) : r);
 }
+function autoLight(run, st, n, el) {   // auto: light on only when the room light isn't enough
+  if (run.light || !run.setLight || st.done) return;
+  run.darkSince = n && !st.finger && st.dark ? run.darkSince ?? el : null;
+  run.readSince = st.finger && !st.settling ? run.readSince ?? el : null;
+  if (run.darkSince !== null && el - run.darkSince > 1.5) pulseLight(run, true, 'Too dark through the finger – the camera light is now on.');
+  else if (run.readSince !== null && el - run.readSince > 8 && !st.hr) pulseLight(run, true, 'The pulse was too faint in this light – the camera light is now on.');
+}
 function pulseTick(run) {
   const st = run.P.status(), el = (performance.now() - run.t0) / 1000, n = run.P.T.length;
   $('pulseBar').style.width = Math.min(100, 100 * st.good / st.need) + '%';
@@ -4169,13 +4273,8 @@ function pulseTick(run) {
   else if (st.settling) msg = 'Good – hold still, light steady touch…';
   else msg = `Reading your pulse · ${Math.max(0, Math.ceil(st.need - st.good))} s left${st.hr ? ` · ♥ ${Math.round(st.hr)}/min` : ''}`;
   $('pulseMsg').textContent = msg;
-  if (lightMode() === 'auto' && !run.light && run.setLight && !st.done) {   // auto: light on only when the room light isn't enough
-    run.darkSince = n && !st.finger && st.dark ? run.darkSince ?? el : null;
-    run.readSince = st.finger && !st.settling ? run.readSince ?? el : null;
-    if (run.darkSince !== null && el - run.darkSince > 1.5) pulseLight(run, true, 'Too dark through the finger – the camera light is now on.');
-    else if (run.readSince !== null && el - run.readSince > 8 && !st.hr) pulseLight(run, true, 'The pulse was too faint in this light – the camera light is now on.');
-  }
-  drawPulseWave(st);
+  if (lightMode() === 'auto') autoLight(run, st, n, el);
+  drawPulseWave(st, $('pulseWave'));
   if (st.done) { run.stopCam(); clearInterval(run.tick); const r = run.res = run.P.result(); r.light = run.light ? 'on' : 'off'; showPulseResult(run, r); }
   else if (el > 120 && !run.timedOut) { run.timedOut = true; $('pulseMsg').textContent = 'Couldn’t get a steady pulse.'; $('pulseNote').textContent = 'Warm hands help; rest the hand on something; touch lightly – pressing hard squeezes the blood out.'; $('pulseRetry').style.display = ''; }
 }
@@ -4188,8 +4287,8 @@ function showPulseResult(run, r) {
   if (ok && run.which === 'before') { let k = 6; $('pulseGo').textContent = `Continue to the session (${k})`;   // carries on by itself: put the phone down
     run.auto = setInterval(() => { if (run.done) return clearInterval(run.auto); if (--k <= 0) { clearInterval(run.auto); run.finish(r); } else $('pulseGo').textContent = `Continue to the session (${k})`; }, 1000); }
 }
-function drawPulseWave(st) {
-  const c = $('pulseWave'), W = c.clientWidth, H = c.clientHeight; if (!W) return; const dpr = window.devicePixelRatio || 1;
+function drawPulseWave(st, c) {
+  const W = c.clientWidth, H = c.clientHeight; if (!W) return; const dpr = window.devicePixelRatio || 1;
   if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const y = st.wave; if (!y || y.length < 10) return;
@@ -4199,19 +4298,20 @@ function drawPulseWave(st) {
   g.fillStyle = cssVar('--text2'); for (const b of st.waveBeats || []) g.fillRect(b / (y.length / PulseCore.FS) * W - 1, H - 4, 2, 4);
 }
 function pulseCam(run) {
+  const note = run.note || $('pulseNote'), mode = () => run.lightMode ? run.lightMode() : lightMode();
   const push = a => { for (const q of a) run.P.push(q[0], q[1], q[2]); };
   if (NATIVE_PPG) {   // the app: frames arrive as window.__ppgIn({ppg:[[ms, red, green, luma], …]})
     window.__ppgIn = o => { if (pulseRun !== run || run.done) return;
-      if (o.perm) { run.err = null; const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) $('pulseNote').textContent = r; }
+      if (o.perm) { run.err = null; const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) note.textContent = r; }
       if (o.err) run.err = 'Camera: ' + o.err;
-      if (o.ppg) { run.err = null; push(o.ppg); } };
+      if (o.ppg) { run.err = null; push(o.ppg); const L = o.ppg[o.ppg.length - 1]; if (L) run.clock = Math.min(run.clock ?? Infinity, performance.now() - L[0]); } };   // clock: the camera's own time against the page's (the least delay seen)
     run.stopCam = () => { try { NativeSonar.ppgStop(); } catch (e) { } };
-    if (typeof NativeSonar.ppgTorch === 'function') { run.light = lightMode() === 'on'; run.setLight = on => NativeSonar.ppgTorch(on); NativeSonar.ppgTorch(run.light); }
+    if (typeof NativeSonar.ppgTorch === 'function') { run.light = mode() === 'on'; run.setLight = on => NativeSonar.ppgTorch(on); NativeSonar.ppgTorch(run.light); }
     else run.light = true;   // an older app build: torch always on
-    const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) { $('pulseNote').textContent = r; run.setLight = null; run.light = false; }
+    const r = NativeSonar.ppgStart(); if (r && !/^no torch/.test(r)) run.err = r; else if (r) { note.textContent = r; run.setLight = null; run.light = false; }
     return;
   }
-  if (NATIVE) { run.err = 'The pulse check needs the new app.'; $('pulseNote').innerHTML = `Install it from <a href="${APK_URL}">${APK_URL}</a>, or skip.`; return; }
+  if (NATIVE) { run.err = 'The pulse check needs the new app.'; note.innerHTML = `Install it from <a href="${APK_URL}">${APK_URL}</a>, or skip.`; return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { run.err = 'This browser gives no camera access.'; return; }
   navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }, audio: false }).then(async stream => {
     if (run.done) { stream.getTracks().forEach(t => t.stop()); return; }
@@ -4219,8 +4319,8 @@ function pulseCam(run) {
     run.stopCam = () => { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; };
     run.light = false;
     try { const caps = track.getCapabilities ? track.getCapabilities() : {};
-      if (caps.torch) { run.setLight = on => { track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => { }); }; if (lightMode() === 'on') { await track.applyConstraints({ advanced: [{ torch: true }] }); run.light = true; } }
-      else if (lightMode() !== 'off') $('pulseNote').textContent = 'This browser can’t switch the light on – hold your fingertip over the camera facing a bright lamp or window.'; } catch (e) { }
+      if (caps.torch) { run.setLight = on => { track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => { }); }; if (mode() === 'on') { await track.applyConstraints({ advanced: [{ torch: true }] }); run.light = true; } }
+      else if (mode() !== 'off') note.textContent = 'This browser can’t switch the light on – hold your fingertip over the camera facing a bright lamp or window.'; } catch (e) { }
     await v.play().catch(() => { });
     const cv = document.createElement('canvas'); cv.width = 32; cv.height = 24; const g = cv.getContext('2d', { willReadFrequently: true });
     const grab = (now, meta) => { if (run.done) return;
@@ -4258,6 +4358,99 @@ function pulseCsv(L) {
   L.push('', '# pulse frames (camera frame mean colour 0–255)', 'check,time_ms,red,green');
   for (const [w, r] of P) { const t0 = r.frames && r.frames.length ? r.frames[0][0] : 0; for (const q of r.frames || []) L.push([w, f(q[0] - t0, 1), f(q[1], 2), f(q[2], 2)].join(',')); }
 }
+// ---------- Heart and breath (22 Dec, from the 21 Dec body-rhythm research): one unbroken reading of 3–10 min, fingertip on the back camera, phone on the belly ----------
+// The camera gives the heartbeats and the size of the pulse, the phone's tilt gives the breath; heart_breath.js reads them together. Three things come out: warm hands (blood flow to the
+// fingertip), the sleep ladder (how long the heart keeps step with the breath, added up over readings in localStorage breathe.body) and breath age (a game). What isn't clear is said, not guessed.
+let BODY = null;
+const bodyStore = () => { try { const v = JSON.parse(localStorage.getItem('breathe.body') || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+const bodyRecent = () => bodyStore().filter(r => Date.now() - r.at < 60 * DAY);
+try { const v = localStorage.getItem('breathe.bodyLen'); if (v && [...$('bodyLen').options].some(o => o.value === v)) $('bodyLen').value = v; const w = localStorage.getItem('breathe.bodyLight'); if (w === 'on' || w === 'off' || w === 'auto') $('bodyLight').value = w; } catch (e) { }
+$('bodyLen').addEventListener('change', () => { try { localStorage.setItem('breathe.bodyLen', $('bodyLen').value); } catch (e) { } });
+$('bodyLight').addEventListener('change', () => { try { localStorage.setItem('breathe.bodyLight', $('bodyLight').value); } catch (e) { } });
+window.addEventListener('devicemotion', e => {   // the belly tilts the phone: the direction of gravity, averaged over 0.25 s
+  const run = BODY, a = e.accelerationIncludingGravity; if (!run || run.done || !a || a.x == null) return; const t = performance.now() / 1000, b = Math.floor(t * 4), c = run.bin;
+  if (c && c.b !== b) { run.M.push([(c.b + 0.5) / 4, c.x / c.n, c.y / c.n, c.z / c.n]); run.bin = null; } const q = run.bin || (run.bin = { b, n: 0, x: 0, y: 0, z: 0 }); q.n++; q.x += a.x; q.y += a.y; q.z += a.z; });
+const bodyMotion = run => { const d = run.clock !== undefined ? run.clock / 1000 : 0; return d ? run.M.map(q => [q[0] - d, q[1], q[2], q[3]]) : run.M; };   // on the camera's clock
+holdButton($('bodyHold'), 1200, () => bodyStart());
+async function bodyStart() {
+  $('err').textContent = ''; if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
+  for (const id of ['setup', 'summary', 'session', 'pulse']) $(id).style.display = 'none'; $('body').style.display = ''; window.scrollTo(0, 0);
+  for (const id of ['bodyRes', 'bodyCsv', 'bodyDone']) $(id).style.display = 'none'; for (const id of ['bodyLive', 'bodyWave', 'bodyStop']) $(id).style.display = '';
+  $('bodyNote').textContent = $('bodySave').textContent = ''; $('bodyHands').textContent = $('bodyLock').textContent = '– after about a minute'; $('bodyBar').style.width = '0';
+  const secs = +$('bodyLen').value, run = BODY = pulseRun = { which: 'body', secs, P: new PulseCore.Pulse({ seconds: secs, settle: 4 }), t0: performance.now(), done: false, stopCam: () => { }, note: $('bodyNote'), lightMode: () => $('bodyLight').value, M: [], bin: null, live: null, hist: [], liveAt: 0, from: null };
+  run.onReset = () => { run.hist = []; run.from = null; run.pieces = []; }; run.pieces = [];
+  wake(); pulseCam(run); run.tick = setInterval(() => bodyTick(run), 250);
+}
+function bodyEnd(run) { run.done = true; clearInterval(run.tick); run.stopCam(); if (pulseRun === run) pulseRun = null; if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; } }
+$('bodyStop').onclick = () => { const run = BODY; if (!run || run.done) return showSetup(); const S = run.P.stretches(), L = S.length ? Math.max(...S.map(s => (s.T[s.T.length - 1] - s.T[0]) / 1000)) : 0; bodyEnd(run); if (L >= 60) bodyResult(run); else { BODY = null; showSetup(); } };
+$('bodyDone').onclick = () => { showSetup(); bodySoFar(); };
+function bodyTick(run) {
+  if (run.done) return; const st = run.P.status(), n = run.P.T.length, el = (performance.now() - run.t0) / 1000, S = run.P.stretches(), len = s => (s.T[s.T.length - 1] - s.T[0]) / 1000, cur = S.length && st.finger ? S[S.length - 1] : null, best = S.length ? Math.max(...S.map(len)) : 0;
+  $('bodyBar').style.width = Math.min(100, 100 * Math.max(best, 0) / run.secs) + '%';
+  let msg; if (run.err) msg = run.err; else if (!n) msg = el > 8 ? 'No picture from the camera yet…' : 'Starting the camera…';
+  else if (!st.finger) msg = best >= 20 ? 'Your finger lifted. Rest it on the camera again: the reading starts over from there' : st.dark ? 'Cover the back camera with your fingertip' : st.clipped ? 'Too bright – cover the light fully, a little more firmly' : 'Cover the camera fully with your fingertip';
+  else if (st.settling || !cur) msg = 'Good – keep the finger light and still…'; else msg = `${fmt(Math.max(0, run.secs - len(cur))).replace(/^0/, '')} left${st.hr ? ` · ♥ ${Math.round(st.hr)}` : ''} · breathe as it comes`;
+  $('bodyMsg').textContent = msg; if (run.lightMode() === 'auto') autoLight(run, st, n, el); drawPulseWave(st, $('bodyWave'));
+  if (cur && el - run.liveAt >= 5 && len(cur) >= 15) { run.liveAt = el; if (run.from !== cur.start) { run.from = cur.start; run.pieces = []; run.hist = []; } try { bodyLive(run, cur); } catch (e) { run.liveErr = String(e); } }
+  if (cur && len(cur) >= run.secs) { bodyEnd(run); return bodyResult(run); }
+  if (el > 2 * run.secs + 120) { bodyEnd(run); if (best >= 60) bodyResult(run); else { BODY = null; $('err').textContent = 'No steady fingertip pulse this time. Warm hands help, and a light touch.'; showSetup(); } }
+}
+const pcTxt = x => `${x >= 1 ? '+' : '−'}${Math.round(100 * Math.abs(x - 1))}%`;
+function bodyLive(run, cur) {
+  const F = cur.T.map((t, i) => [t / 1000, cur.R[i], cur.G[i]]), h = HeartBreath.hands(F, { live: true, pieces: run.pieces }), tE = F[F.length - 1][0], o = { hands: h, rate: null, lock: null };
+  if (tE - F[0][0] >= 62) { const P = new PulseCore.Pulse({ seconds: 90, settle: 0 }); for (const q of F) if (q[0] >= tE - 90) P.push(1000 * q[0], q[1], q[2]);
+    const Q = HeartBreath.prepare(P), B = Q ? HeartBreath.breath(Q.beats, Q.F, bodyMotion(run), Q.t0, Q.t1) : { ok: false };
+    if (B.ok) { o.rate = B.rate; const T = Q.beats.filter(b => b.r > 0.5).map(b => b.t), l = HeartBreath.lock(T, B), s = l.spans[l.spans.length - 1], rr = HeartBreath.med(Q.beats.filter(b => b.ok).map(b => b.ms)); o.per = 60000 / rr / B.rate; if (s && T[T.length - 1] - s.t1 < 4) o.lock = s; } else o.why = B.why; }
+  run.live = o; run.hist.push({ t: tE - F[0][0], rate: o.rate });
+  $('bodyHands').textContent = h.x ? `${pcTxt(h.x)} blood flow to the fingertip${h.word === 'opening' ? ' · opening' : h.word === 'closing' ? ' · tightening' : ' · steady'}` : tE - F[0][0] < 62 ? '– after about a minute' : `– ${h.why}`;
+  $('bodyLock').textContent = o.rate ? `breath ${o.rate.toFixed(1)} · ${o.per.toFixed(1)} beats a breath · ${o.lock ? `in step, ${o.lock.ratio.replace(':', ' beats to ')} breath${/:1$/.test(o.lock.ratio) ? '' : 's'}` : 'not in step now'}` : tE - F[0][0] < 62 ? '– after about a minute' : '– breath not clear enough right now';
+  drawBody($('bodyChart'), h.series || [], F[0][0], run.hist, run.secs);
+}
+function drawBody(c, series, t0, hist, secs) {   // red: fingertip pulse ÷ its start (log scale, ½× to 2×); blue: breaths a minute (6–24)
+  const W = c.clientWidth, H = c.clientHeight; if (!W) return; const dpr = window.devicePixelRatio || 1; c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const L = 34, R = 26, X = t => L + (W - L - R) * Math.min(1, t / secs), Y = x => H / 2 - (H / 2 - 10) * Math.max(-1, Math.min(1, Math.log2(x))), Yb = r => H - 8 - (H - 16) * Math.max(0, Math.min(1, (r - 6) / 18)); g.font = '10px system-ui'; g.textBaseline = 'middle';
+  for (const [x, w] of [[2, '2×'], [1, 'start'], [0.5, '½×']]) { g.strokeStyle = cssVar('--line'); g.lineWidth = 1; g.beginPath(); g.moveTo(L, Y(x)); g.lineTo(W - R, Y(x)); g.stroke(); g.fillStyle = cssVar('--text2'); g.textAlign = 'right'; g.fillText(w, L - 4, Y(x)); }
+  g.textAlign = 'left'; for (const r of [6, 15, 24]) g.fillText(String(r), W - R + 4, Yb(r));
+  const line = (P, col) => { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); let up = true; for (const [x, y] of P) { if (y === null) { up = true; continue; } up ? g.moveTo(x, y) : g.lineTo(x, y); up = false; } g.stroke(); };
+  line(hist.map(q => [X(q.t), q.rate ? Yb(q.rate) : null]), cssVar('--blue')); line(series.map(q => [X(q.t - t0), q.x ? Y(q.x) : null]), cssVar('--red'));
+}
+function bodyLadder(L) {   // the four rungs of sleep, yours marked once 30 min are gathered
+  const min = v => `${Math.round(v / 60)} min`; if (!L.allS) return '<div><b>Sleep ladder</b> · nothing gathered yet: it fills from readings where your breath is clear</div>'; if (!L.ready) return `<div><b>Sleep ladder</b> · ${min(L.allS)} of ${min(L.needS)} gathered, then your rung shows</div><div style="height:8px;border-radius:4px;background:var(--track);margin:6px 0;overflow:hidden"><div style="height:100%;width:${Math.min(100, 100 * L.allS / L.needS).toFixed(0)}%;background:var(--green)"></div></div>`;
+  const pc = v => `${(100 * v).toFixed(v < 0.0995 ? 1 : 0)}%`, rows = HeartBreath.RUNGS.slice().reverse().map(r => { const me = r.k === L.rung; return `<div style="display:flex;align-items:center;gap:8px;padding:5px 8px;margin:3px 0;border-radius:6px;border:1px solid ${me ? 'var(--green)' : 'var(--line)'};${me ? 'font-weight:600' : 'color:var(--text2)'}"><span style="flex:1">${r.k[0].toUpperCase() + r.k.slice(1)}</span><span>${pc(r.p)}</span>${me ? '<span>← you</span>' : ''}</div>`; }).join('');
+  return `<div><b>Sleep ladder</b> · in step ${pc(L.share)} of ${min(L.allS)}</div>${rows}<div class="muted" style="font-size:12px">Could be anywhere from ${L.from} to ${L.to} with this much time. ${L.byChance ? 'This is about what chance alone gives with your two rhythms' : 'Chance alone would give'} ${L.byChance ? `(${pc(L.chance)}).` : `${pc(L.chance)}.`}${L.conscious ? ' Awake with a deep-sleep lock: Yukteswar’s conscious sleep.' : ''}</div>`;
+}
+function bodySoFar() {
+  const R = bodyRecent(), Y = R.filter(r => r.years), L = HeartBreath.ladder(R); if (!R.length) { $('bodySoFar').innerHTML = ''; return; }
+  $('bodySoFar').innerHTML = `<div style="margin-top:8px">${bodyLadder(L)}</div>${Y.length ? `<div style="margin-top:8px"><b>Breath age</b> · last ${ageTxt(Y[Y.length - 1].years)}${Y.length >= 3 ? ` · your usual ${ageTxt(Math.round(Coach.med(Y.map(r => r.years))))}` : ''}</div>` : ''}`;
+}
+const ageTxt = y => y <= 19 ? 'under 20' : y >= 62 ? 'over 60' : `about ${y}`;
+function bodyResult(run) {
+  const o = run.res = HeartBreath.read(run.P, bodyMotion(run)), rows = [], h = o.hands || {}, past = bodyRecent().filter(r => r.years);
+  for (const id of ['bodyLive', 'bodyWave', 'bodyStop']) $(id).style.display = 'none'; for (const id of ['bodyRes', 'bodyCsv', 'bodyDone']) $(id).style.display = ''; $('bodyMsg').textContent = o.ok ? 'Your reading' : `No reading: ${o.why}`; $('bodyNote').textContent = '';
+  if (o.ok) {
+    const H = run.hist.filter(q => q.rate), k = Math.max(1, Math.floor(H.length / 3)), b0 = H.length >= 4 ? Coach.med(H.slice(0, k).map(q => q.rate)) : null, b1 = H.length >= 4 ? Coach.med(H.slice(-k).map(q => q.rate)) : null, br = b0 === null || !o.rate ? '' : b0 - b1 >= 1 ? ` while your breath settled from ${b0.toFixed(0)} to ${b1.toFixed(0)} a minute` : b1 - b0 >= 1 ? ` while your breath quickened from ${b0.toFixed(0)} to ${b1.toFixed(0)} a minute` : ` with your breath steady at ${b1.toFixed(0)} a minute`;
+    rows.push(['Warm hands', !h.x ? `not shown: ${h.why}` : h.word === 'opening' ? `<b>${pcTxt(h.x)}</b> – more blood reached your fingertip by the end${br}` : h.word === 'closing' ? `<b>${pcTxt(h.x)}</b> – less blood reached your fingertip by the end${br}` : `<b>steady</b> (${pcTxt(h.x)}, within its usual wander)${br}`]);
+    if (o.lock) { const l = o.lock, L = l.spans.slice().sort((a, b) => (b.t1 - b.t0) - (a.t1 - a.t0))[0]; rows.push(['Heart in step with breath', `${l.onS >= 1 ? `<b>${fmt(l.onS).replace(/^0/, '')}</b> of ${fmt(l.allS).replace(/^0/, '')} (${L.ratio.replace(':', ' beats to ')} breath${/:1$/.test(L.ratio) ? '' : 's'})` : `not for 30 s in a row this time, as in most short readings`} · ♥ ${Math.round(o.hr)} · breath ${o.rate.toFixed(1)} · ${o.perBreath.toFixed(1)} beats a breath`]); }
+    else rows.push(['Heart in step with breath', `not shown: ${o.heartWhy || o.breathWhy}`]);
+    const A = o.age, U = past.length >= 3 ? Math.round(Coach.med(past.map(r => r.years))) : null, d = A && A.years && U ? U - A.years : 0;
+    rows.push(['Breath age (a game)', !A ? `not shown: ${o.heartWhy || o.breathWhy}` : !A.years ? `not shown: ${A.why}` : `your breath rhythm acts like that of someone <b>${A.text}</b>${Math.abs(d) >= 5 ? ` – ${Math.abs(d)} years ${d > 0 ? 'younger' : 'older'} than your usual` : U ? ' – your usual' : ''}<br><span class="muted">off by about 9 years as a rule, sometimes far more; nothing about your health</span>`]);
+    const rec = { at: Date.now(), s: Math.round(o.seconds), hr: +o.hr.toFixed(1), rate: o.rate ? +o.rate.toFixed(1) : null, onS: o.lock ? +o.lock.onS.toFixed(1) : 0, allS: o.lock ? +o.lock.allS.toFixed(1) : 0, chance: o.lock && o.lock.chance !== null ? +o.lock.chance.toFixed(4) : 0, years: A && A.years ? A.years : null, swing: o.swing ? +o.swing.ms.toFixed(1) : null, hands: h.x ? +h.x.toFixed(2) : null };
+    try { localStorage.setItem('breathe.body', JSON.stringify([...bodyStore(), rec].slice(-300))); } catch (e) { }
+  }
+  $('bodyRes').innerHTML = `<table>${rows.map(r => `<tr><td style="padding:4px 10px 6px 0;vertical-align:top;color:var(--text2)">${r[0]}</td><td style="padding:4px 0 6px">${r[1]}</td></tr>`).join('')}</table><div style="margin-top:8px">${bodyLadder(HeartBreath.ladder(bodyRecent()))}</div>`;
+}
+$('bodyCsv').onclick = () => {
+  const run = BODY, o = run && run.res; if (!o) return; const f = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d), L = [`# breathe heart-and-breath export ${new Date().toISOString()}`, `# ${NATIVE ? 'app' : 'browser'}; length ${run.secs} s; camera light ${run.light ? 'on' : 'off'}; clock offset ${f(run.clock, 0)} ms`, '# result', 'what,value'], S = run.P.stretches().sort((a, b) => b.T.length - a.T.length)[0], h = o.hands || {};
+  L.push(`seconds,${f(o.seconds, 1)}`, `heart_per_min,${f(o.hr, 1)}`, `clean_beats,${f(o.clean, 3)}`, `hands_growth,${f(h.x, 3)}`, `hands_word,"${h.word || h.why || ''}"`, `hands_red,${f(h.red, 3)}`, `hands_green,${f(h.green, 3)}`, `brightness_change_red,${f(h.redDc, 3)}`, `brightness_change_green,${f(h.greenDc, 3)}`, `breath_per_min,${f(o.rate)}`, `breath_read_from,"${o.from || ''}"`, `breath_agrees_with,"${o.by || ''}"`, `breath_agreement,${f(o.agree, 3)}`, `why_no_breath,"${o.breathWhy || o.heartWhy || o.why || ''}"`,
+    `swing_ms,${o.swing ? f(o.swing.ms, 1) : ''}`, `swing_noise_ms,${o.swing ? f(o.swing.noise, 1) : ''}`, `breath_age,${o.age && o.age.years ? o.age.years : ''}`, `in_step_s,${o.lock ? f(o.lock.onS, 1) : ''}`, `in_step_of_s,${o.lock ? f(o.lock.allS, 1) : ''}`, `in_step_by_chance,${o.lock ? f(o.lock.chance, 4) : ''}`);
+  if (o.breaths) { L.push('', '# ways the breath was read (clear: share of the signal at one rate; agrees: with the best other way)', 'piece,way,clear,rate_per_min,agrees,with'); o.breaths.forEach((b, i) => (b.all || []).forEach(q => L.push([i + 1, q.name, f(q.c), f(q.rate, 1), f(q.g), q.by || ''].join(',')))); }
+  L.push('', '# fingertip pulse, 15 s pieces (size = average beat, share of the brightness)', 'time_s,red_size,red_brightness,red_shape,green_size,green_brightness,green_shape'); for (const q of h.pieces || []) L.push([f(q.t - (o.t0 || 0), 1), q.red ? f(q.red.size, 5) : '', q.red ? f(q.red.dc, 1) : '', q.red ? f(q.red.r) : '', q.green ? f(q.green.size, 5) : '', q.green ? f(q.green.dc, 1) : '', q.green ? f(q.green.r) : ''].join(','));
+  L.push('', '# beats', 'time_s,interval_ms,ok'); for (const q of o.beats || []) L.push([f(q.t - o.t0, 3), f(q.ms, 1), q.ok ? 1 : 0].join(','));
+  L.push('', '# phone tilt (gravity, m/s², 4 a second, camera clock)', 'time_s,x,y,z'); for (const q of bodyMotion(run)) L.push([f(q[0] - (o.t0 || 0), 2), f(q[1], 4), f(q[2], 4), f(q[3], 4)].join(','));
+  L.push('', '# camera frames (mean colour 0–255)', 'time_s,red,green'); if (S) S.T.forEach((t, i) => L.push([f(t / 1000 - (o.t0 || 0), 3), f(S.R[i], 2), f(S.G[i], 2)].join(',')));
+  const name = `heart_breath_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`; if (NATIVE) { $('bodySave').textContent = NativeSonar.saveText(name, L.join('\n')); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/csv' })); a.download = name; a.click(); $('bodySave').textContent = 'Saved ' + name;
+};
 if (window.Theme) { Theme.picker($('themeSel')); Theme.onChange(() => { if (coach && $('summary').style.display === '' && $('sumRateBox').style.display === '') drawRates($('sumRate'), coach, sumPal()); if (MONITOR && mon && $('summary').style.display === '' && $('monSumBox').style.display === '') drawMon($('monSum'), mon, sumPal(), null); }); }
 $('againBtn').onclick = showSetup;
 $('wavBtn').onclick = () => { $('saveMsg').textContent = 'Saving…'; setTimeout(() => { $('saveMsg').textContent = saveRecording(120); }, 30); };   // a whole test can take a few seconds
@@ -4306,6 +4499,9 @@ function makeCsv() {
   { const x = CALIB || RHYTHM || MONITOR ? null : Coach.Coach.exertSummary(coach), g = (v, d = 3) => v === null || v === undefined || !isFinite(v) ? '' : (+v).toFixed(d);   // exertion and anger (20 Dec)
     L.push(`exert_calm_rate_ref,${g(x && x.calmRef && x.calmRef.rate, 2)}`, `exert_rate_vs_calm_median,${g(x && x.rrMed)}`, `exert_air_max,${g(x && x.ventMax)}`, `exert_over_breathing_s,${x ? x.overS : ''}`, `exert_pushing_s,${x ? x.pushS : ''}`, `exert_riding_high_s,${x ? x.highS : ''}`,
       `exert_remedy_smaller_s,${x ? x.smallerS : ''}`, `exert_remedy_release_s,${x ? x.releaseS : ''}`, `exert_remedy_low_s,${x ? x.lowS : ''}`, `recovery_clock_s,"${x ? x.spells.map(s => Math.round(s.settleS)).join(' ') : ''}"`, `recovery_spell_starts_s,"${x ? x.spells.map(s => Math.round(s.t0)).join(' ') : ''}"`, `recovery_unsettled_at_end_s,${x && x.open ? Math.round(x.open.forS) : ''}`); }
+  if (!CALIB && !RHYTHM && !MONITOR) { const q = calmOf(coach), w = coach.fair && coach.fair.own, G = Coach.Coach.glowSummary(coach), v = (x, d) => x === null || x === undefined || !isFinite(x) ? '' : (+x).toFixed(d);   // fair baselines and afterglow (22 Dec)
+    L.push(`own_calm_rate_now,${q ? q.rate : ''}`, `own_calm_surprise_now,${q ? q.s : ''}`, `own_calm_surprise_usual,${w ? w.s : ''}`, `read_limits_scattered_comes_absorbed,"${coach.fair ? [coach.fair.sHi, coach.fair.sMid, coach.fair.sLo].map(x => x.toFixed(3)).join(' ') : ''}"`);
+    if (G) L.push(`afterglow_calm_after_s,${v(G.at, 0)}`, `afterglow_longest_s,${G.longest}`, `afterglow_breaks,${G.breaks}`, `afterglow_back_s,${v(G.back, 0)}`, `afterglow_calm_share,${v(G.readS ? G.calmS / G.readS : null, 3)}`, `afterglow_rate_first,${v(G.rate0, 2)}`, `afterglow_rate_last,${v(G.rate1, 2)}`, `afterglow_warm_sound_s,${G.warmS}`); }
   const sigAll = !CONTACT && beepLog.length ? Coach.med(beepLog.map(b => b[1] ?? 0)) : null;
   L.push(`sonar_signal_median_db,${sigAll !== null ? sigAll.toFixed(1) : ''}`, `beep_volume,${$('bvol').value}`, `app_volume,"${appVolInfo ? (appVolInfo.held ? `held: music step ${appVolInfo.level}/${appVolInfo.max} (gain ${appVolInfo.g.toFixed(4)}${appVolInfo.curve ? ', ' + appVolInfo.curve + ' curve' : ''}), beeps step ${appVolInfo.beepStep}` : 'not held') : ''}"`, `voice_prompts,${$('voice').value}`, `prompts_given,${promptLog.length}`);
   if (audioInfo0) L.push(`media_volume_at_start,${audioInfo0.mediaVol}/${audioInfo0.mediaMax}`, `mic_muted,${audioInfo0.micMuted ? 1 : 0}`, `connected_outputs,"${(audioInfo0.connected || []).join(' ')}"`, `routes,"${audioInfo0.routes || ''}"`);
