@@ -329,6 +329,7 @@
 
 <script src="pulse_core.js"></script>
 <script src="heart_breath.js"></script>
+<script src="safe-phase.js"></script>
 <!-- ================= Coach: turns the sonar's view of one person into a breathing guide (no DOM; also run by the Node tests) ================= -->
 <script id="coach">
 const Coach = (() => {
@@ -3500,6 +3501,7 @@ $('bed').addEventListener('change', songRowShow); songRowShow();
 $('songFile').addEventListener('change', () => Song.pick($('songFile').files[0]));
 let CALIB = false, RHYTHM = false, MONITOR = false, mon = null, calCue = { ph: null, idx: -1, said: -2 };
 async function start(calib = false, plan = null, opts = {}) {
+  if (window.SafePhase) SafePhase.reset();
   CALIB = calib; MONITOR = !!opts.monitor; RHYTHM = !!plan && !MONITOR; mon = null; calCue = { ph: null, idx: -1, said: -2 }; tel = null; if (plan) CAL_PLAN = plan; else if (CALIB) calPaceChanged();
   $('err').textContent = '';
   if (!calib && !plan && $('bed').value === 'song' && !Song.info && $('gate').value !== 'glow') { $('err').textContent = Song.busy ? 'Your song is still getting ready – a moment.' : 'Pick your song first (under Sound).'; return; }
@@ -3819,6 +3821,7 @@ function step() {
   if (tel && tS - (tel.lastInfo || -1e9) >= 1) { tel.lastInfo = tS; telInfo(tS); }
   // every layer's level comes from the conductor (breath, guide, stillness, phase); cues are on the coach clock → audio clock
   const { lv, cues } = cond.update(coach, st, tS), aOff = now - tS, mix = st.swell * st.pos + (1 - st.swell) * 0.35;
+  if (window.SafePhase) SafePhase.levels(lv, st);   // safe-sounding opening: loudness, brightness and position may only creep up
   bedGain.gain.setTargetAtTime(lv.bed, now, 0.2);
   bedFilter.frequency.setTargetAtTime(lv.cut, now, 0.2);
   if (bedPan.pan) bedPan.pan.setTargetAtTime(lv.pan, now, 0.08);
@@ -3835,7 +3838,7 @@ function step() {
     if (Math.floor(e) % 30 === 0 && Math.floor(e) !== sv.logged) { sv.logged = Math.floor(e); cev(tS, `song: u ${cond.u.toFixed(2)}, tempo ×${a.rate.toFixed(2)}${a.beats ? ` (${a.beats} beats a breath)` : ''}, drums ${Math.round(100 * a.hits)}%, wash ${Math.round(100 * a.wash)}%, low-pass ${Math.round(a.cut)} Hz`); }
   }
   if (humV) { humV.g.gain.setTargetAtTime(0.55 * lv.hum, now, 0.3); humV.lp.frequency.setTargetAtTime(lv.humCut, now, 0.5); humV.sg.gain.setTargetAtTime(0.07 * lv.solf, now, 0.5); humV.setDet(lv.humDet, now); }
-  for (const c of cues) if (!(c.type === 'om' && coach.gate === 'glow')) playCue(c, Math.max(now + 0.03, c.at + aOff));   // afterglow ends with the bell alone
+  for (const c of (window.SafePhase ? SafePhase.cues(cues, coach, st) : cues)) if (!(c.type === 'om' && coach.gate === 'glow')) playCue(c, Math.max(now + 0.03, c.at + aOff));   // afterglow ends with the bell alone
   Tinn.step(st, tS, now);
   // mic overload guard: if the phone's own sound clips the microphone, the sonar can't hear echoes – turn the therapy sound down
   // (in the app with the speaker held at full, the app steps the beeps down itself instead)
