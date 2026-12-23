@@ -187,6 +187,7 @@
     </details>
   </div>
   <button id="hold"><div class="fill"></div><span>Press and hold to begin</span></button>
+  <div id="easeLink"><a class="box" href="ease.html" style="display:block;text-decoration:none;color:var(--text)"><b>Something hurts? Ease a sore place →</b><br><span class="muted">any body part: a soft buzz and a falling sound lead your breath through it (test)</span></a></div>
   <label style="display:block;margin-top:12px;font-size:14px">Calibration pace <select id="calPace">
     <option value="18:90,14:120,10:120,6:120" selected>All four: 18 → 14 → 10 → 6 a minute</option>
     <option value="6:180">Only 6 a minute</option><option value="8:180">Only 8 a minute</option><option value="10:180">Only 10 a minute</option>
@@ -3089,12 +3090,12 @@ const RH_PLANS = { natural: [{ rate: 0, s: 180, silent: true }],
   full: [{ rate: 0, s: 150, silent: true }, { rate: 7, s: 75 }, { rate: 7, s: 60, silent: true }, { rate: 6, s: 75 }, { rate: 6, s: 60, silent: true }, { rate: 5, s: 75 }, { rate: 5, s: 60, silent: true }] };
 if (TEST_RHYTHM) {
   document.querySelector('h1').textContent = document.title = 'Your natural rhythm';
-  for (const el of [$('bed').parentElement, $('songRow'), $('len').parentElement, $('target').parentElement, $('only').closest('details'), $('hold'), $('calPace').parentElement, $('calHold'), $('calNote'), $('howDetails'), $('rhLink'), $('heartLink'), $('viewLink')]) if (el) el.style.display = 'none';
+  for (const el of [$('bed').parentElement, $('songRow'), $('len').parentElement, $('target').parentElement, $('only').closest('details'), $('hold'), $('calPace').parentElement, $('calHold'), $('calNote'), $('howDetails'), $('rhLink'), $('easeLink'), $('heartLink'), $('viewLink')]) if (el) el.style.display = 'none';
   $('rhythmBox').style.display = '';
 }
 // tabs (15 Dec): Guided session | Monitor · no guide. The monitor hides everything about the guide and its sound; ?test=monitor opens it.
 const MON_HIDE = () => [$('bed').closest('.row'), $('songRow'), $('target').closest('.row'), $('showLive').closest('label'), $('pondOn').closest('label'), $('tinnOn').closest('label'),
-  $('roughRate').closest('label'), $('only').closest('details'), $('pulseOpt'), $('hold'), $('calPace').closest('label'), $('calHold'), $('calNote'), $('rhLink'), $('tinnLink'), $('heartLink'), $('howDetails'), $('followNote')];
+  $('roughRate').closest('label'), $('only').closest('details'), $('pulseOpt'), $('hold'), $('calPace').closest('label'), $('calHold'), $('calNote'), $('rhLink'), $('easeLink'), $('tinnLink'), $('heartLink'), $('howDetails'), $('followNote')];
 const BODY_HIDE = () => [...document.querySelectorAll('#setup > .box'), $('viewLink')];   // the two boxes about the sonar and its settings: not for the fingertip reading
 function setTab(which) {   // 'guided' | 'monitor' | 'body' (22 Dec: Heart and breath)
   const mon = which === 'monitor', body = which === 'body';
