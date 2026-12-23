@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ease a sore place</title>
+<script src="theme.js"></script>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --bg: #fafafa; --text: #191919; --text2: #666666; --accent: #1a7f37; --line: #dddddd; --btn: #ffffff; --btnLine: #888888; --track: #e6e8eb; --link: #1a5fb4; --red: #b42318; --skin: #e3e6ea; --press: rgba(255,255,255,0.28); }
+  :root[data-theme=dark] { color-scheme: dark; --surface: #1b1e22; --bg: #111316; --text: #e4e7ea; --text2: #9aa4ae; --accent: #238636; --line: #2d3238; --btn: #24282d; --btnLine: #4b535c; --track: #2d3238; --link: #79b8ff; --red: #ff7b72; --skin: #2d3238; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-size: 16px; max-width: 640px; }
+  a { color: var(--link); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .top select { font-size: 13px; padding: 2px; color: var(--text2); background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+  h1 { font-size: 21px; margin: 4px 0 8px; }
+  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+  .muted { color: var(--text2); font-size: 14px; } .warn { color: var(--red); font-size: 15px; font-weight: 600; margin-top: 8px; }
+  .pick { display: flex; gap: 12px; align-items: flex-start; } #fig { flex: none; width: 118px; height: auto; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chips button { font-size: 15px; padding: 9px 11px; border: 1px solid var(--btnLine); border-radius: 18px; background: var(--btn); color: var(--text); } .chips button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; } .row select { font-size: 16px; padding: 5px; max-width: 100%; }
+  label.opt { display: flex; gap: 10px; align-items: center; margin: 8px 0; } label.opt input { width: 21px; height: 21px; flex: none; }
+  button.main { font-size: 19px; font-weight: 600; padding: 17px; width: 100%; margin: 8px 0; border: none; border-radius: 12px; background: var(--accent); color: #fff; }
+  button.small { font-size: 15px; padding: 9px 14px; border: 1px solid var(--btnLine); border-radius: 10px; background: var(--btn); color: var(--text); }
+  .rate { display: flex; gap: 4px; margin: 8px 0 2px; } .rate button { flex: 1; min-width: 0; font-size: 15px; padding: 9px 0; border: 1px solid var(--btnLine); border-radius: 8px; background: var(--btn); color: var(--text); } .rate button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .scale { display: flex; justify-content: space-between; font-size: 13px; color: var(--text2); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; } td { padding: 5px 6px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  summary { cursor: pointer; font-weight: 600; } li { margin: 5px 0; font-size: 15px; } ul { padding-left: 20px; margin: 8px 0; }
+  .body path, .body line { fill: none; stroke: var(--skin); stroke-linecap: round; stroke-linejoin: round; } .body circle { fill: var(--skin); }
+  #play { display: none; position: fixed; inset: 0; background: #05080d; color: #a9bccd; text-align: center; overflow-y: auto; z-index: 10; }
+  #play .body path, #play .body line { stroke: #17212c; } #play .body circle { fill: #17212c; }
+  #figPlay { height: min(56vh, 430px); margin: 4vh auto 6px; display: block; } #say { font-size: 22px; min-height: 1.3em; color: #d4e3f2; margin: 0 16px; } #sub { font-size: 15px; color: #7b90a3; min-height: 2.6em; margin: 6px 20px; } #clock { font-size: 14px; color: #5d7184; font-variant-numeric: tabular-nums; }
+  #play input { width: 200px; } #stop { margin: 14px 0 24px; background: transparent; color: #a9bccd; border: 1px solid #2a3a4a; font-size: 17px; padding: 13px 34px; border-radius: 12px; }
+</style>
+</head>
+<body>
+<div class="top"><h1>Ease a sore place</h1><select id="themeSel" aria-label="Light or dark"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
+
+<div id="home">
+  <div class="box">
+    <div style="margin-bottom:10px">Where does it hurt? Tap it, or just press Start.</div>
+    <div class="pick"><svg id="fig" viewBox="20 0 160 400" role="img" aria-label="Your chosen place on the body"></svg><div class="chips" id="chips"></div></div>
+  </div>
+  <div class="box">
+    <div id="put" style="font-weight:600"></div><div id="way" style="margin-top:6px"></div>
+    <label class="opt" id="soreRow"><input type="checkbox" id="tooSore"> Too sore to touch</label>
+    <div class="warn" id="warn"></div>
+  </div>
+  <div class="box">
+    <div class="row"><label>Use <select id="mode"><option value="both">Sound and buzz</option><option value="sound">Sound only</option><option value="buzz">Buzz only</option></select></label>
+      <label>Length <select id="len"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="20">20 min</option></select></label></div>
+    <div class="row" id="buzzRow"><label>Buzz <select id="kind"><option value="wave">On each breath out</option><option value="steady">Steady</option></select></label>
+      <label>Strength <select id="str"><option value="gentle">Gentle</option><option value="medium" selected>Medium</option><option value="strong">Strong</option></select></label><button class="small" id="tryBuzz">Try it</button></div>
+    <div class="muted" id="noBuzz" style="display:none">This phone’s browser can’t buzz, so you get the sound only. Chrome on Android and the Breathe app can.</div>
+    <div style="margin-top:10px">How sore is it now? <span class="muted">Optional. It shows what helps you.</span></div>
+    <div class="rate" id="before"></div><div class="scale"><span>not at all</span><span>worst</span></div>
+  </div>
+  <button class="main" id="start">Start</button>
+  <div class="muted">For comfort, not a cure. Don’t buzz over a swollen or hot joint, a wound, a fresh injury or fracture, a blood clot, numb skin, the eyes, the front of the neck, or in pregnancy over the belly. With a pacemaker or other implant, keep the phone 15 cm away from it. Unplug the charger. See a doctor for pain that is new and strong, came with a fall, fever or numbness, or doesn’t get better.</div>
+  <div class="box" id="histBox" style="display:none"><b>What helped you</b><table id="tally"></table><div class="muted" id="tallyNote" style="margin-top:6px"></div><button class="small" id="csvBtn" style="margin-top:8px">Save CSV</button> <span class="muted" id="saved"></span></div>
+  <details class="box"><summary>How it works, and what it can’t do</summary>
+    <ul>
+      <li><b>The buzz</b> eases pain while it runs, by giving the nerves a busier message than the ache. In tests, vibration cut heat pain by about half at the sore spot and by a third from the other arm; in another test it was only a tenth. That is why the other side works when a place is too sore to touch. A phone is much gentler than a massage machine, and nobody has tested one for aches like yours.</li>
+      <li><b>The sound</b> leads your breath. It falls on each breath out, passes the sore place without stopping there, and leaves the body. In a test with 48 people, a slow breath with a longer breath out eased pain most. A phone speaker can’t shake the body, so the sound works through your breath and attention only.</li>
+      <li><b>The way of the breath</b> is old. The Rig Veda speaks of two winds, one that brings strength and one that blows the harm away (10.137), of healing hands laid on, and of driving illness out from head to toe (10.163). The Thai forest teacher Ajahn Lee breathed through a painful knee and out of the foot, never stopping at the knee.</li>
+      <li><b>Your pace:</b> for the first 40 seconds nothing guides you. If the phone rests on your belly it reads your pace from its tilt; otherwise it uses your usual calm breath from Breathe, or 13 a minute. The guide starts there and slows a little. Breathe softly, no deeper than usual; one big gulp of air narrows the small blood vessels for a moment.</li>
+      <li><b>Not tested yet</b> on a person in pain. Keep the screen on and the page open: the buzz stops when the screen goes dark.</li>
+    </ul>
+  </details>
+  <div class="muted" style="margin:10px 2px"><a href="breathe.html">← Breathe with sound</a></div>
+</div>
+
+<div id="play">
+  <svg id="figPlay" viewBox="20 0 160 400" role="img" aria-label="The way of your breath through the body"></svg>
+  <div id="say" aria-live="off"></div><div id="sub"></div><div id="clock"></div>
+  <div id="volRow" style="margin-top:12px"><label>Volume <input id="vol" type="range" min="0" max="100" value="60" style="vertical-align:middle"></label></div>
+  <button id="stop">Stop</button>
+</div>
+
+<div id="after" style="display:none">
+  <div class="box"><b id="afterTitle">Done</b><div id="afterMsg" style="margin-top:6px"></div>
+    <div style="margin-top:12px">How sore is it now?</div><div class="rate" id="afterRate"></div><div class="scale"><span>not at all</span><span>worst</span></div></div>
+  <button class="main" id="afterOk">Finish</button>
+</div>
+
+<script src="pulse_core.js"></script>
+<script src="heart_breath.js"></script>
+<script src="ease_core.js"></script>
+<script>
+Theme.picker(document.getElementById('themeSel'));
+const $ = id => document.getElementById(id), E = EaseCore, KEY = 'ease.v1', CAN_BUZZ = typeof navigator.vibrate === 'function', NATIVE = typeof window.NativeSonar !== 'undefined';
+let S = { place: 'all', tooSore: false, mode: 'both', len: '10', kind: 'wave', str: 'medium', vol: 60, hist: [] };
+try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { } if (!E.PLACES[S.place]) S.place = 'all'; if (!Array.isArray(S.hist)) S.hist = [];
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } };
+const mode = () => CAN_BUZZ ? S.mode : 'sound', buzz = pat => { try { return CAN_BUZZ && navigator.vibrate(pat); } catch (e) { return false; } };
+
+// ---------- the figure ----------
+const NS = 'http://www.w3.org/2000/svg', el = (n, a, p) => { const x = document.createElementNS(NS, n); for (const k in a) x.setAttribute(k, a[k]); if (p) p.appendChild(x); return x; };
+function drawBody(svg) {
+  svg.textContent = ''; const g = el('g', { class: 'body' }, svg); el('circle', { cx: 100, cy: 36, r: 23 }, g); el('line', { x1: 100, y1: 60, x2: 100, y2: 80, 'stroke-width': 18 }, g); el('path', { d: 'M100 106 L100 190', 'stroke-width': 58 }, g);
+  for (const s of [-1, 1]) { const X = v => 100 + s * v; el('path', { d: `M${X(28)} 92 L${X(50)} 150 L${X(60)} 212`, 'stroke-width': 17 }, g); el('path', { d: `M${X(17)} 206 L${X(18)} 294 L${X(18)} 372 L${X(24)} 382`, 'stroke-width': 26 }, g); }
+  return { way: el('polyline', { fill: 'none', stroke: '#5aa2f0', 'stroke-width': 2, 'stroke-dasharray': '3 5', opacity: 0.8 }, svg), spot: el('circle', { r: 9, fill: '#e0a030', opacity: 0.9 }, svg), dot: el('circle', { r: 7, fill: '#bfe0ff', opacity: 0 }, svg) };
+}
+const F1 = drawBody($('fig')), F2 = drawBody($('figPlay'));
+function drawWay(F, w, spot = true) { F.way.setAttribute('points', w.pts.map(p => p.join(',')).join(' ')); const p = E.pointAt(w, w.at); F.spot.setAttribute('cx', p[0]); F.spot.setAttribute('cy', p[1]); F.spot.setAttribute('opacity', spot ? 0.9 : 0); }
+
+// ---------- choosing ----------
+for (const id in E.PLACES) { const b = document.createElement('button'); b.textContent = E.PLACES[id].name; b.dataset.id = id; b.onclick = () => { S.place = id; S.tooSore = false; save(); render(); }; $('chips').appendChild(b); }
+function rater(box, get, set) { box.textContent = ''; for (let i = 0; i <= 10; i++) { const b = document.createElement('button'); b.textContent = i; b.setAttribute('aria-pressed', get() === i); b.onclick = () => { set(get() === i ? null : i); rater(box, get, set); }; box.appendChild(b); } }
+let before = null, after = null;
+function render() {
+  const p = E.PLACES[S.place], m = mode();
+  for (const b of $('chips').children) b.setAttribute('aria-pressed', b.dataset.id === S.place);
+  $('put').textContent = m === 'sound' ? 'Put the phone beside you and lie or sit comfortably.' : E.putText(S.place, S.tooSore); $('way').textContent = p.say; $('warn').textContent = p.warn || '';
+  $('soreRow').style.display = p.on === 'here' && m !== 'sound' ? '' : 'none'; $('tooSore').checked = S.tooSore; drawWay(F1, E.wayOf(S.place, 17), !!p.way);
+  $('mode').value = m; $('mode').disabled = !CAN_BUZZ; $('noBuzz').style.display = CAN_BUZZ ? 'none' : ''; $('buzzRow').style.display = m === 'sound' ? 'none' : ''; $('len').value = S.len; $('kind').value = S.kind; $('str').value = S.str; $('vol').value = S.vol;
+  rater($('before'), () => before, v => { before = v; });
+  const T = E.tally(S.hist).filter(q => q.n); $('histBox').style.display = S.hist.length ? '' : 'none';
+  $('tally').innerHTML = T.map(q => `<tr><td>${q.name}</td><td>${q.n} time${q.n > 1 ? 's' : ''}</td><td>${q.n < 3 ? 'too few to tell' : Math.abs(q.mean) < 0.25 ? 'no change on average' : `${Math.abs(q.mean).toFixed(1)} ${q.mean < 0 ? 'less' : 'more'} sore on average`}</td></tr>`).join('');
+  $('tallyNote').textContent = T.length ? 'Pain also comes and goes by itself, so small differences mean little.' : 'Rate the soreness before and after, and this shows what helps you.';
+}
+$('tooSore').onchange = () => { S.tooSore = $('tooSore').checked; save(); render(); };
+for (const [id, k] of [['mode', 'mode'], ['len', 'len'], ['kind', 'kind'], ['str', 'str']]) $(id).onchange = () => { S[k] = $(id).value; save(); render(); };
+$('tryBuzz').onclick = () => buzz(S.kind === 'wave' ? E.wavePattern(4, S.str) : E.steadyPattern(3, S.str));
+
+// ---------- the sound: each breath is made beforehand as samples (ease_core.js) and played at its time ----------
+let ac = null, master = null, volG = null;
+async function audio() {
+  if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); const lim = ac.createDynamicsCompressor(); lim.threshold.value = -10; lim.knee.value = 8; lim.ratio.value = 12; lim.attack.value = 0.005; lim.release.value = 0.25; volG = ac.createGain(); master = ac.createGain(); master.gain.value = 0; master.connect(volG); volG.connect(lim); lim.connect(ac.destination); }
+  if (ac.state !== 'running') await ac.resume(); setVol(); return ac;
+}
+const setVol = () => { if (volG) volG.gain.setTargetAtTime(1.6 * Math.pow(S.vol / 100, 2), ac.currentTime, 0.1); };
+$('vol').oninput = () => { S.vol = +$('vol').value; save(); setVol(); };
+function playWave(x, at, loop) { const b = ac.createBuffer(1, x.length, ac.sampleRate); b.getChannelData(0).set(x); const n = ac.createBufferSource(); n.buffer = b; n.loop = !!loop; n.connect(master); n.start(at); run.nodes.push(n); n.onended = () => { run && (run.nodes = run.nodes.filter(q => q !== n)); try { n.disconnect(); } catch (e) { } }; return n; }
+
+// ---------- the phone's tilt (your own pace) ----------
+let motion = null;
+window.addEventListener('devicemotion', e => { if (!motion || !run) return; const a = e.accelerationIncludingGravity; if (a && a.x !== null) motion.push([run.now(), a.x, a.y, a.z]); });
+function usualPace() { try { const L = JSON.parse(localStorage.getItem('breathe.calm') || '[]').filter(q => q && q.rate > 3 && q.rate < 40).slice(-7).map(q => q.rate).sort((a, b) => a - b); return L.length >= 3 ? L[L.length >> 1] : null; } catch (e) { return null; } }
+
+// ---------- a session ----------
+let run = null, wakeLock = null;
+async function wake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { } }
+document.addEventListener('visibilitychange', () => { if (!run) return; if (document.visibilityState === 'visible') wake(); else buzz(0); });
+$('start').onclick = async () => {
+  if (run) return; const m = mode(), min = +S.len; buzz(20);   // a buzz from the tap: the browser allows buzzing from then on
+  if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') { try { await DeviceMotionEvent.requestPermission(); } catch (e) { } }
+  if (m !== 'buzz') { try { await audio(); } catch (e) { } }
+  const u = usualPace(), R = { place: S.place, mode: m, kind: m === 'sound' ? '' : S.kind, str: m === 'sound' ? '' : S.str, where: m === 'sound' ? '' : E.where(S.place, S.tooSore), min, usual: u, P: E.plan({ min, rate: u || undefined }), nodes: [], made: 0, buzzed: 0, k: -1, p0: null, t: Date.now() };
+  const t0 = m !== 'buzz' && ac ? ac.currentTime + 0.1 : 0, w0 = performance.now() + 100; R.audio = m !== 'buzz' && !!ac; R.t0 = t0; R.now = () => (performance.now() - w0) / 1000; motion = []; run = R; await wake();
+  if (R.audio) { master.gain.cancelScheduledValues(0); master.gain.setValueAtTime(0, ac.currentTime); playWave(E.bedWave(ac.sampleRate), t0, true); }
+  $('volRow').style.display = R.audio ? '' : 'none'; $('home').style.display = 'none'; $('play').style.display = 'block'; R.iv = setInterval(tick, 100); tick();
+};
+function tick() {
+  const R = run; if (!R) return; const t = R.now(), P = R.P;
+  // sound and picture share one clock; if the audio clock has drifted (a call, a busy phone) the next breaths follow the wall clock
+  if (R.audio) master.gain.setTargetAtTime(E.level(P, t), ac.currentTime, 0.4);
+  if (R.p0 === null && t >= E.SETTLE - 1.5) {   // your own pace, read while nothing guided you; the breaths are laid out from it
+    const q = R.where === 'here' && R.place !== 'belly' ? null : E.pace(motion, 4, E.SETTLE - 2); R.p0 = q ? q.rate : 0; motion = []; if (q) R.P = E.plan({ min: R.min, rate: q.rate });
+  }
+  const B = R.P.breaths;
+  if (R.p0 !== null) {
+    if (R.audio) while (R.made < B.length && B[R.made].t < t + 2) { const b = B[R.made++], at = ac.currentTime + (b.t - R.now()); if (at > ac.currentTime) playWave(E.breathWave(b, E.wayOf(R.place, b.k), ac.sampleRate), at); }
+    if (R.mode !== 'sound') { if (!document.hidden) for (const z of E.buzzes(R.P, Math.max(R.buzzed, t - 0.4), t + 0.05, R.kind, R.str)) buzz(z.pattern); R.buzzed = t + 0.05; }
+  }
+  const q = E.phaseAt(R.P, t); draw(q, t); if (t >= R.P.guideEnd && !R.quietAt) { R.quietAt = t; motion = []; buzz(0); } if (q.name === 'done') finish(true);
+}
+const LINE = { settle: ['Settle in', 'Put the phone in place and breathe as it comes.'], quiet: ['Rest', 'Nothing to follow now. Breathe as it comes.'] };
+function draw(q, t) {
+  const R = run, id = R.place, left = Math.max(0, R.P.len - t); $('clock').textContent = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+  if (q.b) {
+    const w = E.wayOf(id, q.b.k); if (R.k !== q.b.k) { R.k = q.b.k; drawWay(F2, w); $('sub').textContent = id === 'all' ? `Through ${w.word}` : q.b.k < 3 ? 'Soft breaths, no deeper than usual.' : q.b.k < 8 ? E.PLACES[id].say : ''; }
+    $('say').textContent = q.name === 'in' ? 'In, softly' : q.name === 'out' ? 'Out, and through' : 'Rest'; const p = E.pointAt(w, q.name === 'out' ? q.u : 0); F2.dot.setAttribute('cx', p[0]); F2.dot.setAttribute('cy', p[1]); F2.dot.setAttribute('r', q.name === 'in' ? 4 + 5 * q.u : 9 - (q.name === 'out' ? 3 * q.u : 5)); F2.dot.setAttribute('opacity', q.name === 'in' ? 0.25 + 0.65 * q.u : q.name === 'out' ? 0.9 * (1 - Math.pow(q.u, 5)) : 0);
+  } else if (LINE[q.name] && R.line !== q.name) { R.line = q.name; $('say').textContent = LINE[q.name][0]; $('sub').textContent = LINE[q.name][1]; drawWay(F2, E.wayOf(id, 17), !!E.PLACES[id].way); F2.dot.setAttribute('opacity', 0); }
+}
+function finish(full) {
+  const R = run; if (!R) return; const did = Math.min(R.now(), R.P.len), qEnd = full && R.quietAt && !(R.where === 'here' && R.place !== 'belly') ? E.pace(motion, R.quietAt + 6, R.P.len - 1) : null; clearInterval(R.iv); buzz(0);
+  if (R.audio) { master.gain.cancelScheduledValues(0); master.gain.setTargetAtTime(0, ac.currentTime, 0.25); const N = R.nodes.slice(); setTimeout(() => { for (const n of N) { try { n.stop(); } catch (e) { } } }, 1200); }
+  run = null; motion = null; if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; } $('play').style.display = 'none';
+  if (did < E.SETTLE) { $('home').style.display = ''; render(); return; }   // stopped before it began: nothing to keep
+  const h = { t: R.t, place: R.place, mode: R.mode, kind: R.kind, str: R.str, where: R.where, min: R.min, did, full, before, after: null, p0: R.p0 || null, p1: qEnd ? qEnd.rate : null, r0: R.P.r0, r1: R.P.r1 }; S.hist.push(h); if (S.hist.length > 300) S.hist.shift(); save();
+  $('afterTitle').textContent = full ? 'Done' : 'Stopped'; $('afterMsg').textContent = h.p0 && h.p1 ? `Your own breath went from ${h.p0.toFixed(0)} to ${h.p1.toFixed(0)} a minute.` : 'Move the sore part gently before you get up.'; after = null; rater($('afterRate'), () => after, v => { after = v; h.after = v; save(); }); $('after').style.display = '';
+}
+$('stop').onclick = () => finish(false);
+$('afterOk').onclick = () => { before = null; $('after').style.display = 'none'; $('home').style.display = ''; render(); window.scrollTo(0, 0); };
+$('csvBtn').onclick = () => { const name = `ease_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`, text = E.csv(S.hist); if (NATIVE && NativeSonar.saveText) { $('saved').textContent = NativeSonar.saveText(name, text); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name; a.click(); $('saved').textContent = 'Saved.'; };
+{ const q = new URLSearchParams(location.search).get('place'); if (q && E.PLACES[q]) S.place = q; }
+render();
+</script>
+</body>
+</html>
