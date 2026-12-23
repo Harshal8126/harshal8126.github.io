@@ -6,6 +6,7 @@ for (const id of ids) { const p = E.PLACES[id]; t(p.name && p.put && p.say, id +
 for (const id of ['head', 'neck', 'chest', 'upback', 'lowback', 'all']) for (const s of [false, true]) t(E.where(id, s) === 'far', id + ' never buzzes on the place');
 t(E.where('knee', true) === 'other' && E.where('knee', false) === 'here' && E.where('belly', true) === 'far', 'too sore: other side, or the hand');
 t(/other side/.test(E.putText('knee', true)) && /hand/.test(E.putText('belly', true)) && /belly/.test(E.putText('lowback', true)), 'where to put it');
+t(E.nearest(82, 294) === 'knee' && E.nearest(118, 300) === 'knee' && E.nearest(100, 30) === 'head' && E.nearest(42, 208) === 'hand' && E.nearest(100, 165) === 'belly' && E.nearest(25, 390) === null, 'a tap on the figure, either side');
 console.log('breaths');
 for (const min of [3, 5, 10, 20]) for (const rate of [undefined, 4, 6, 9, 13, 16, 20, 30]) {
   const P = E.plan({ min, rate }), B = P.breaths, tag = `${min} min from ${rate}`; t(B.length > 5, tag + ' has breaths'); t(P.guideEnd <= P.len - E.QUIET + 1e-6 && P.guideEnd > P.len - E.QUIET - 15, tag + ' leaves a quiet end');

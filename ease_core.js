@@ -51,6 +51,10 @@
   }
   function pointAt(w, s) { s = clamp(s, 0, 1); let i = 0; while (i < w.s.length - 2 && w.s[i + 1] < s) i++; const u = (s - w.s[i]) / Math.max(1e-9, w.s[i + 1] - w.s[i]); return [w.pts[i][0] + u * (w.pts[i + 1][0] - w.pts[i][0]), w.pts[i][1] + u * (w.pts[i + 1][1] - w.pts[i][1])]; }
 
+  // a tap on the figure (its own coordinates, either side of the body) → the nearest place
+  const TAP = [['head', 100, 36], ['neck', 100, 70], ['shoulder', 128, 92], ['arm', 150, 150], ['hand', 160, 210], ['chest', 100, 112], ['belly', 100, 162], ['hip', 122, 204], ['thigh', 118, 248], ['knee', 118, 294], ['calf', 118, 334], ['foot', 121, 378]];
+  function nearest(x, y) { const X = 100 + Math.abs(x - 100); let b = null; for (const [id, a, c] of TAP) { const d = Math.hypot(a - X, c - y); if (!b || d < b.d) b = { id, d }; } return b.d < 45 ? b.id : null; }
+
   // ---------- the breaths ----------
   const SETTLE = 40, QUIET = 60, CREEP = 45, R_MIN = 4.5, R_MAX = 20, R_DEF = 13;
   function plan(o = {}) {
@@ -137,6 +141,6 @@
   }
   function csv(H) { return ['time,place,mode,buzz_kind,buzz_strength,buzz_where,minutes_planned,minutes_done,finished,sore_before,sore_after,own_pace_start,own_pace_end,guide_start,guide_end', ...H.map(h => [new Date(h.t).toISOString(), h.place, h.mode, h.kind || '', h.str || '', h.where || '', h.min, (h.did / 60).toFixed(1), h.full ? 1 : 0, h.before ?? '', h.after ?? '', h.p0 ? h.p0.toFixed(1) : '', h.p1 ? h.p1.toFixed(1) : '', h.r0 ? h.r0.toFixed(1) : '', h.r1 ? h.r1.toFixed(1) : ''].join(','))].join('\n') + '\n'; }
 
-  const api = { PLACES, PARTS, MODES, STR, SETTLE, QUIET, CREEP, STEADY, MAX_N, R_DEF, plan, phaseAt, level, wayOf, pointAt, glide, breathWave, bedWave, wavePattern, steadyPattern, buzzes, where, putText, pace, tally, csv };
+  const api = { PLACES, PARTS, MODES, STR, SETTLE, QUIET, CREEP, STEADY, MAX_N, R_DEF, nearest, plan, phaseAt, level, wayOf, pointAt, glide, breathWave, bedWave, wavePattern, steadyPattern, buzzes, where, putText, pace, tally, csv };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.EaseCore = api;
 })(this);

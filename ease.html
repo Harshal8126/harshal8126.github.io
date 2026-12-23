@@ -14,7 +14,7 @@
   h1 { font-size: 21px; margin: 4px 0 8px; }
   .box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
   .muted { color: var(--text2); font-size: 14px; } .warn { color: var(--red); font-size: 15px; font-weight: 600; margin-top: 8px; }
-  .pick { display: flex; gap: 12px; align-items: flex-start; } #fig { flex: none; width: 118px; height: auto; }
+  .pick { display: flex; gap: 12px; align-items: flex-start; } #fig { cursor: pointer; flex: none; width: 118px; height: auto; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chips button { font-size: 15px; padding: 9px 11px; border: 1px solid var(--btnLine); border-radius: 18px; background: var(--btn); color: var(--text); } .chips button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; } .row select { font-size: 16px; padding: 5px; max-width: 100%; }
   label.opt { display: flex; gap: 10px; align-items: center; margin: 8px 0; } label.opt input { width: 21px; height: 21px; flex: none; }
@@ -104,6 +104,7 @@ function drawWay(F, w, spot = true) { F.way.setAttribute('points', w.pts.map(p =
 
 // ---------- choosing ----------
 for (const id in E.PLACES) { const b = document.createElement('button'); b.textContent = E.PLACES[id].name; b.dataset.id = id; b.onclick = () => { S.place = id; S.tooSore = false; save(); render(); }; $('chips').appendChild(b); }
+$('fig').onclick = e => { const r = $('fig').getBoundingClientRect(); if (!r.width) return; const id = E.nearest(20 + 160 * (e.clientX - r.left) / r.width, 400 * (e.clientY - r.top) / r.height); if (id) { S.place = id; S.tooSore = false; save(); render(); } };
 function rater(box, get, set) { box.textContent = ''; for (let i = 0; i <= 10; i++) { const b = document.createElement('button'); b.textContent = i; b.setAttribute('aria-pressed', get() === i); b.onclick = () => { set(get() === i ? null : i); rater(box, get, set); }; box.appendChild(b); } }
 let before = null, after = null;
 function render() {
