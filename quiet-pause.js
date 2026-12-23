@@ -57,7 +57,7 @@ const QuietPause = (() => {
   function span(S, p, from) { const a = []; for (let k = S.length - 1; k >= 0 && S[k].t >= from; k--) a.push(p * S[k].v); a.sort((x, y) => x - y); return [a[Math.floor(0.05 * a.length)], a[Math.floor(0.95 * a.length)]]; }
   function stop(t) { if (on === null) return; const d = t - on; rests.push({ t: on, d }); if (rests.length > 3000) rests.shift(); endT = t; on = null; low = null; }
   const resting = () => on !== null, restFor = t => on === null ? 0 : Math.max(0, t - on), long = t => restFor(t) >= LONG;
-  const guided = st => st.phase === 'guiding';
+  const guided = st => st.phase === 'guiding' && !st.ownGuide;   // the Guide practice goes with your own breath (own-breath.js), so it has no beat to keep through a rest
 
   // --- the timed sounds ---
   function cues(list, coach, st, t, phaseAt) {   // phaseAt: SafePhase.breathPhase, so a held Peeling tone still comes on a breath out
